@@ -42,11 +42,11 @@ class Tests(unittest.TestCase):
         with patch.object(d,'fetch',side_effect=AssertionError('network')),patch.object(local_ai,'request',side_effect=AssertionError('LLM')):
             self.assertEqual(d.reply('阿C，現在幾點？',now=datetime(2026,12,3,16,29)),'現在是16點29分。')
             self.assertIn('星期四',d.reply('今天星期幾',now=datetime(2026,12,3)))
-            self.assertIn('現在是',local_ai.chat([],'現在幾點'))
+            self.assertIn('现在是',local_ai.chat([],'現在幾點'))
     def test_weather_followup(self):
         h=[]
         with patch.object(d,'weather',return_value='台北晴天') as weather,patch.object(local_ai,'request',side_effect=AssertionError('LLM')):
-            self.assertIn('哪個城市',local_ai.chat(h,'明天天氣如何'));self.assertEqual(local_ai.chat(h,'台北'),'台北晴天');weather.assert_called_once_with('台北',1)
+            self.assertIn('哪个城市',local_ai.chat(h,'明天天氣如何'));self.assertEqual(local_ai.chat(h,'台北'),'台北晴天');weather.assert_called_once_with('台北',1)
         with patch.object(d,'weather',return_value='晴天') as weather:
             self.assertEqual(d.reply('今天天氣',settings={'city':'Chicago'}),'晴天');weather.assert_called_once_with('Chicago',0)
     def test_weather_data(self):
@@ -60,7 +60,7 @@ class Tests(unittest.TestCase):
         with patch.object(d.web_lookup,'search',side_effect=d.web_lookup.SearchUnavailable),patch.object(d,'get_json',return_value={'query':{'search':[{'title':'變色龍','snippet':'<b>爬行動物</b>'}]}}):self.assertIn('爬行動物',d.reply('搜尋一下變色龍'))
     def test_offline_and_optout(self):
         with patch.object(d,'fetch',side_effect=OSError('offline')),patch.object(local_ai,'request',side_effect=AssertionError('no invented result')):
-            for text in ('台北天氣','今天新聞','搜尋一下變色龍'):self.assertIn('暫時',local_ai.chat([],text))
+            for text in ('台北天氣','今天新聞','搜尋一下變色龍'):self.assertIn('暂时',local_ai.chat([],text))
         with patch.object(d,'fetch',side_effect=AssertionError('disabled')):
             for text in ('台北天氣','今天新聞','搜尋一下變色龍'):self.assertIn('已關閉',d.reply(text,settings={'enabled':False}))
 if __name__=='__main__':unittest.main(verbosity=2)

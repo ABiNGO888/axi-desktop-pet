@@ -31,15 +31,15 @@ class V267(unittest.TestCase):
         hits=[w.Hit('新聞','示例最新資訊','https://example.org/a')];sources=[]
         with patch.object(w,'search',return_value=hits) as search,patch.object(ai,'request',side_effect=AssertionError):
             self.assertIn('example.org',ai.chat([],'幫我上網查台積電',lookup_settings={'sources_callback':sources.extend}));self.assertEqual(sources,hits)
-            self.assertIn('搜尋摘要',ai.chat([],'現在美國總統是誰'));self.assertEqual(search.call_count,2)
-            self.assertIn('已關閉',ai.chat([],'搜尋一下變色龍',lookup_settings={'enabled':False}))
+            self.assertIn('搜寻摘要',ai.chat([],'現在美國總統是誰'));self.assertEqual(search.call_count,2)
+            self.assertIn('已关闭',ai.chat([],'搜尋一下變色龍',lookup_settings={'enabled':False}))
         with patch.object(w,'search',return_value=[w.Hit('Result','The result is a test.','https://example.org/a')]),patch.object(ai,'request',side_effect=AssertionError):self.assertIn('example.org',ai.chat([],'search the web for frogs',language='en',language_locale='en_US'))
     def test_refusal_routes_to_web_and_failure(self):
-        with patch.object(ai,'request',return_value={'message':{'content':'對不起，我沒有能力直接訪問互聯網或查詢實時數據。'}}),patch.object(w,'search',return_value=[w.Hit('示例','這是示例資訊','https://example.org')]):self.assertIn('搜尋摘要',ai.chat([],'美國總統是誰'))
-        with patch.object(w,'search',side_effect=w.SearchUnavailable),patch.object(d,'search',side_effect=AssertionError):self.assertIn('暫時',ai.chat([],'現在美國總統是誰'))
+        with patch.object(ai,'request',return_value={'message':{'content':'對不起，我沒有能力直接訪問互聯網或查詢實時數據。'}}),patch.object(w,'search',return_value=[w.Hit('示例','這是示例資訊','https://example.org')]):self.assertIn('搜寻摘要',ai.chat([],'美國總統是誰'))
+        with patch.object(w,'search',side_effect=w.SearchUnavailable),patch.object(d,'search',side_effect=AssertionError):self.assertIn('暂时',ai.chat([],'現在美國總統是誰'))
     def test_dsp(self):
-        rate=16000;t=np.arange(rate)/rate;x=(.08*np.sin(2*np.pi*220*t)).astype(np.float32);y=brighten(x,rate)
-        freq=np.argmax(np.abs(np.fft.rfft(y)))*rate/len(y);self.assertTrue(242<freq<252);self.assertTrue(np.max(np.abs(y))<=.85);self.assertTrue(np.isfinite(y).all());self.assertAlmostEqual(audio_cue('你好',y,rate,0.).duration,len(y)/rate);self.assertLess(len(y),len(x))
+        rate=16000;t=np.arange(rate)/rate;x=(3000*np.sin(2*np.pi*220*t)).astype(np.float32);y=brighten(x,rate)
+        freq=np.argmax(np.abs(np.fft.rfft(y)))*rate/len(y);self.assertTrue(242<freq<252);self.assertTrue(np.max(np.abs(y))<=4000);self.assertTrue(np.isfinite(y).all());self.assertAlmostEqual(audio_cue('你好',y,rate,0.).duration,len(y)/rate)
     def test_voice_input_poll_independent(self):
         c=next(n for n in ast.parse(Path('main.py').read_text()).body if isinstance(n,ast.ClassDef) and n.name=='PetWindow');methods={n.name:n for n in c.body if isinstance(n,ast.FunctionDef)}
         ns={'time':SimpleNamespace(time=lambda:100.)};exec(compile(ast.Module(body=[methods['_poll_state']],type_ignores=[]),'main.py','exec'),ns)

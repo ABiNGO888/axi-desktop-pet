@@ -193,6 +193,8 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
         emit('status','正在播放本地招呼…');speak(greeting,stop,events)
         if stop.is_set():return
         emit('status','正在加载本地语音识别模型…');recognizer(policy.active);deadline=time.monotonic()+seconds
+        # AI 连接就绪：模型加载完成、招呼播放完毕、可开始对话
+        emit('ai_connected', {'source': 'local', 'message': 'AI 对话已就绪'})
         while not stop.is_set() and time.monotonic()<deadline:
             emit('status','正在聆听…')
             audio,rate=capture(stop,wait=min(idle_seconds,max(.1,deadline-time.monotonic())),threshold=threshold)

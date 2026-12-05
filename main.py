@@ -377,6 +377,7 @@ class PetWindow(QWidget):
         self.sign_state="hidden"; self.sign_t=0.; self.sign_cooldown_until=0.
         self._sign_frame=None
         self._task_paths=[];self._task_active=False;self._task_poll_at=0.;self._task_pixmap=None;self._task_index=-1
+        self._ext_paths=[];self._ext_message="";self._ext_source="";self._ext_poll_at=0.
         ic=self.cfg.get("idle_actions",{})
         self._idle_cycle=IdleCycle(ic.get("wait_seconds",[12.,25.]),ic.get("sleep_seconds",[12.,22.]),ic.get("look_seconds",5.6),curious=ic.get("curious_seconds",6.4),allow_curious=ic.get("curious_enabled",True))
         self._idle_tongue_pm=QPixmap(os.path.join(BASE_DIR,ic.get("tongue_tip_file","assets/props/idle_tongue_tip.png")))
@@ -1073,6 +1074,9 @@ class PetWindow(QWidget):
             if self._task_index!=index:
                 self._task_pixmap=QPixmap(os.path.join(BASE_DIR,'assets/props/task_sign',self._sign_manifest['frames'][index]));self._task_index=index
             if self._task_pixmap is not None and not self._task_pixmap.isNull():im=self._task_pixmap
+        elif getattr(self,"_ext_paths",[]) and not front:
+            # External/AI-connected notification: use same frames but with different caption
+            pass  # Frames stay the same, caption handled in _sync_chat_caption
         p.save();p.setTransform(QTransform(),False)
         p.setRenderHint(QPainter.SmoothPixmapTransform,True)
         m=self._sign_manifest
@@ -2413,14 +2417,46 @@ class PetWindow(QWidget):
                 paths=task_notify.pending()
                 if paths and self._sign_cycle.trigger(mono,persistent=True):
                     self._task_paths=paths;self._task_active=True;self.sign_state='rise';self.sign_t=0.;self._quiet_pose(now)
+        # External notifications (ANGIN, etc.)
+        if mono>=getattr(self,'_ext_poll_at',0):
+            self._ext_poll_at=mono+1.0
+            if self.sign_state=='hidden' and not self._chat_focus() and not getattr(self,'_ai_open',False) and not self._queued_wake and not self._task_active:
+                try:
+                    import external_notify
+                    paths=external_notify.pending()
+                    if paths:
+                        data=external_notify.read_notification(paths[0])
+                        if data:
+                            self._ext_message=data.get('message','外部通知')
+                            self._ext_source=data.get('source','external')
+                            self._ext_paths=[paths[0]]
+                            if self._sign_cycle.trigger(mono,persistent=True):
+                                self.sign_state='rise';self.sign_t=0.;self._quiet_pose(now)
+                except Exception:
+                    pass
 
     def _simulate_task(self):
         task_notify.publish()
 
+    def _simulate_external(self):
+        try:
+            import external_notify
+            external_notify.publish("ANGIN 联动测试：任务已完成", "ANGIN")
+        except Exception:
+            pass
+
     def _ack_task(self):
         if not self._task_active or self._sign_cycle.released is not None:return False
         # Acknowledge only the notifications represented by this sign; later arrivals remain queued.
-        task_notify.acknowledge(self._task_paths);self._task_paths=[]
+        if self._task_paths:
+            task_notify.acknowledge(self._task_paths);self._task_paths=[]
+        if self._ext_paths:
+            try:
+                import external_notify
+                external_notify.acknowledge(self._ext_paths)
+            except Exception:
+                pass
+            self._ext_paths=[];self._ext_message="";self._ext_source=""
         self._sign_cycle.release(time.monotonic());self._wake_gate.reset();self.update();return True
 
     def _tick_idle_actions(self):
@@ -2721,6 +2757,13 @@ class PetWindow(QWidget):
                 self._set_voice_level(0. if session.stop.is_set() else value)
                 if self._ai_voice_level>.035 and not session.stop.is_set():self._voice_status="正在回答…"
                 elif self._voice_status=="正在回答…":self._voice_status="正在聆听…"
+            elif kind=="ai_connected":
+                # AI 连接成功：触发举牌提示
+                if self.sign_state=='hidden' and self._sign_cycle.trigger(time.monotonic(), persistent=True):
+                    self._ext_message = value.get('message', 'AI 对话已就绪')
+                    self._ext_source = value.get('source', 'local')
+                    self._ext_paths = []
+                    self.sign_state='rise';self.sign_t=0.;self._quiet_pose(time.time())
             elif kind=="error":
                 self._last_local_error=str(value);self._wake_greeting_text=""
                 print(VERSION_LABEL+" · "+str(value),flush=True)
@@ -2767,9 +2810,13 @@ class PetWindow(QWidget):
         if self.sign_state != "hidden":
             if self._wake_gate.pending(now):self._caption_window.sync("？");return
             if getattr(self,"_task_active",False):self._caption_window.sync("");return
-            promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}))
-            if promo:self._caption_window.sync(promo, fixed_lines=True)
-            else:self._caption_window.sync("？" if self._wake_gate.pending(now) else "")
+            if getattr(self,"_ext_paths",[]):
+                # External/AI-connected notification
+                promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}),getattr(self,"_ext_message",""))
+                if promo:self._caption_window.sync(promo, fixed_lines=True)
+            else:
+                promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}))
+                if promo:self._caption_window.sync(promo, fixed_lines=True)
             return
         # Only the deliberate first-click prompt is allowed besides replies.
         if getattr(self,"_queued_wake",False):
@@ -2807,7 +2854,17 @@ class PetWindow(QWidget):
             self.show_menu(e.globalPosition().toPoint())
 
     def mouseDoubleClickEvent(self,e):
-        # Qt sends this INSTEAD of the second press for fast double-clicks.
+        # 双击头部直接开启 AI 对话
+        if self._head_hit(e.position()):
+            if self._voice_session is not None:
+                self._voice_caption_cancelled=True;self._wake_greeting_text="";self._voice_session.cancel();self._sentence_playback.reset();self._playback.reset();self._reset_voice_mouth();self._voice_status="正在结束对话…";self._greeting_until=0.
+            else:
+                self._wake_gate.reset()
+                self._interrupt_sign_for_voice()
+                self._start_head_voice()
+            e.accept()
+            return
+        # 非头部区域双击走普通逻辑
         self.mousePressEvent(e)
 
     def mouseMoveEvent(self,e):
@@ -2936,6 +2993,8 @@ class PetWindow(QWidget):
         sources_act.triggered.connect(self._show_web_sources);menu.addAction(sources_act)
         task_act=QAction("测试：任务已完成（点击阿蜥收牌）",self)
         task_act.triggered.connect(self._simulate_task);menu.addAction(task_act)
+        ext_act=QAction("测试：外部联动通知（ANGIN等）",self)
+        ext_act.triggered.connect(self._simulate_external);menu.addAction(ext_act)
         quit_act = QAction("退出", self)
         quit_act.triggered.connect(QApplication.quit)
         menu.addAction(quit_act)
@@ -3034,6 +3093,8 @@ class PetWindow(QWidget):
         sources_act.triggered.connect(self._show_web_sources);menu.addAction(sources_act)
         task_act=QAction("测试：任务已完成（点击阿蜥收牌）",self)
         task_act.triggered.connect(self._simulate_task);menu.addAction(task_act)
+        ext_act=QAction("测试：外部联动通知（ANGIN等）",self)
+        ext_act.triggered.connect(self._simulate_external);menu.addAction(ext_act)
         quit_act = QAction("退出", self)
         quit_act.triggered.connect(QApplication.quit)
         menu.addAction(quit_act)

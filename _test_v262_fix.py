@@ -12,7 +12,7 @@ class FixTests(unittest.TestCase):
             root=Path(tmp);env=root/'.venv';py=env/'bin/python';py.parent.mkdir(parents=True);py.touch()
             req=root/'requirements.txt';req.write_text('')
             (env/'.axi-requirements').write_text(launch.hashlib.sha256(req.read_bytes()).hexdigest())
-            with patch.object(launch,'BASE',root),patch.object(launch.sys,'version_info',(3,11,9,'final',0)),patch.object(launch.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='',stderr='')),patch.object(launch.subprocess,'call',return_value=1) as call:
+            with patch.object(launch,'BASE',root),patch.object(launch.sys,'version_info',(3,11,9,'final',0)),patch.object(launch.subprocess,'run',return_value=SimpleNamespace(returncode=1, stdout='')),patch.object(launch.subprocess,'call') as call:
                 self.assertEqual(launch.main(),1);call.assert_not_called()
     def test_question_only(self):
         src=Path('main.py').read_text(encoding='utf-8');tree=ast.parse(src)
