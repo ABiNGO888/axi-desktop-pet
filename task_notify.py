@@ -4,7 +4,7 @@ import argparse,json,time,uuid,unicodedata,os,secrets,re
 ROOT=Path(__file__).resolve().parent/'task_notifications'
 DEFAULTS={'completed':'任務已完成！','needs_confirmation':'需要你確認！','failed':'任務遇到問題！'}
 STATUSES=tuple(DEFAULTS)
-AGENT_NAMES={'workbuddy':'WorkBuddy','codebuddy':'WorkBuddy Code CLI','claude':'Claude Code','codex':'Codex','cursor':'Cursor','other':'其他 Agent'}
+AGENT_NAMES={'workbuddy':'WorkBuddy','codebuddy':'WorkBuddy Code CLI','claude':'Claude Code','codex':'Codex','cursor':'Cursor','doubao':'豆包工作','other':'其他 Agent'}
 VERIFY_TTL=900
 
 def _verify_file(root,key):
@@ -93,7 +93,7 @@ def heartbeat(root=ROOT):
     try:
         root.mkdir(parents=True,exist_ok=True)
         tmp=root/('.heartbeat-'+uuid.uuid4().hex+'.tmp')
-        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.16'}),encoding='utf-8')
+        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.17'}),encoding='utf-8')
         tmp.replace(root/'desktop_heartbeat.json')
     except OSError:pass
 
@@ -101,7 +101,7 @@ def desktop_active(root=ROOT,now=None):
     try:
         data=json.loads((Path(root)/'desktop_heartbeat.json').read_text(encoding='utf-8'))
         age=(time.time() if now is None else now)-float(data['at'])
-        return data.get('version')=='2.6.16' and -1<=age<=8
+        return data.get('version')=='2.6.17' and -1<=age<=8
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return False
 
 def desktop_status(root=ROOT):

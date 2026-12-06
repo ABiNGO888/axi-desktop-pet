@@ -49,20 +49,20 @@ class Tests(unittest.TestCase):
         pending=tn.pending(self.mail)
         self.assertEqual(len(pending),1)
         self.assertEqual(tn.read(pending[0])['title'],'正常任務')
-    def test_ui_has_five_steps_and_manual_trust_restart(self):
+    def test_ui_has_four_program_checked_lights(self):
         src=(BASE/'agent_connect.py').read_text(encoding='utf-8')
-        for phrase in ('準備並加入 MCP 配置','在 Agent 裡信任並啟用 axi','重新開啟一個全新的 Agent 會話','讓 Agent 真正呼叫 axi_verify','阿蜥舉牌，確認連動成功'):
+        for phrase in ('本機 MCP 服務自檢','把 axi 接進 Agent','Agent 真實回執','阿蜥舉牌收尾'):
             self.assertIn(phrase,src)
-        self.assertIn('trust_btn.setEnabled(configured and not trusted)',src)
-        self.assertIn('session_btn.setEnabled(trusted and not new_session)',src)
+        self.assertNotIn('trust_btn',src)
+        self.assertNotIn('session_btn',src)
         self.assertIn('notify.mark_verification_painted',(BASE/'main.py').read_text(encoding='utf-8'))
     def test_old_session_guidance(self):
         src=(BASE/'agent_connect.py').read_text(encoding='utf-8')
-        self.assertIn('舊會話不會自動載入剛新增的 MCP 工具',src)
+        self.assertIn('關掉舊對話',src)
         self.assertIn('axi_verify',src)
         self.assertIn('QProgressBar',src)
         self.assertIn('目前完成 ',src)
-        self.assertIn('我已關閉舊對話並建立新會話',src)
-        self.assertIn('3/3 個工具已啟用',src)
+        self.assertIn('全新對話再貼一次',src)
+        self.assertIn('3/3',src)
 
 if __name__=='__main__':unittest.main(verbosity=2)

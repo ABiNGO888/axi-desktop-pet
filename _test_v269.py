@@ -39,7 +39,9 @@ class GuideTests(unittest.TestCase):
         app=QApplication.instance() or QApplication([]);p=QWidget();p.cfg={};errors=[]
         def exercise():
             try:
-                d=app.activeModalWidget();self.assertIsInstance(d,QDialog);combo=d.findChild(QComboBox);self.assertEqual(combo.count(),4);combo.setCurrentIndex(2);self.assertIn('codex',d.findChildren(QPlainTextEdit)[0].toPlainText())
+                d=app.activeModalWidget();self.assertIsInstance(d,QDialog);combo=d.findChild(QComboBox)
+                self.assertEqual(combo.count(),len(g.AGENTS))
+                self.assertIn('豆包工作',[combo.itemText(i) for i in range(combo.count())])
                 b=next(b for b in d.findChildren(QPushButton) if b.text()=='本機 MCP 自檢');b.click()
             except Exception as e:errors.append(e)
             finally:

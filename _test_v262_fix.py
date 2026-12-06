@@ -23,6 +23,6 @@ class FixTests(unittest.TestCase):
         ns['_sync_chat_caption'](p);self.assertEqual(result,['？'])
     def test_local_only(self):
         c=json.loads(Path('config.json').read_text(encoding='utf-8'));self.assertFalse(c['local_wake']['single_phrase']);self.assertTrue(c['local_wake']['enabled'])
-        src=Path('main.py').read_text(encoding='utf-8');self.assertIn('partial(local_ai.live_run',src);self.assertIn('V2.6.16',src)
+        src=Path('main.py').read_text(encoding='utf-8');self.assertIn('partial(local_ai.live_run',src);self.assertIn('V2.6.17',src)
         self.assertFalse(Path('moss_service.py').exists());self.assertNotIn('moss_service',src)
 if __name__=='__main__':unittest.main(verbosity=2)

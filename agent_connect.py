@@ -4,7 +4,7 @@ from pathlib import Path
 import agent_guide as guide
 import task_notify as notify
 
-NAMES={'workbuddy':'WorkBuddy 桌面版','codebuddy':'WorkBuddy Code CLI','claude':'Claude Code','codex':'Codex','cursor':'Cursor','other':'其他 Agent'}
+NAMES={'workbuddy':'WorkBuddy 桌面版','doubao':'豆包工作','codebuddy':'WorkBuddy Code CLI','claude':'Claude Code','codex':'Codex','cursor':'Cursor','other':'其他 Agent'}
 
 def locations(home=None):
     h=Path(home or Path.home())
@@ -18,8 +18,14 @@ def locations(home=None):
 
 def detect(home=None):
     h=Path(home or Path.home()); loc=locations(h)
-    apps=[h/'Applications'/'WorkBuddy.app',Path('/Applications/WorkBuddy.app'),h/'AppData/Local/Programs/WorkBuddy',h/'AppData/Local/WorkBuddy',h/'.workbuddy']
-    return {k:(any(p.exists() for p in apps) if k=='workbuddy' else bool(k!='other' and (shutil.which(k if k!='codebuddy' else 'codebuddy') or loc[k][0].exists() or loc[k][0].parent!=h and loc[k][0].parent.is_dir()))) for k in NAMES}
+    wb=[h/'Applications'/'WorkBuddy.app',Path('/Applications/WorkBuddy.app'),h/'AppData/Local/Programs/WorkBuddy',h/'AppData/Local/WorkBuddy',h/'.workbuddy']
+    out={}
+    for k in NAMES:
+        if k=='workbuddy':out[k]=any(p.exists() for p in wb)
+        elif k=='doubao':out[k]=True
+        elif k=='other':out[k]=False
+        else:out[k]=bool(shutil.which(k) or loc[k][0].exists() or loc[k][0].parent.is_dir())
+    return out
 
 def server(base=guide.BASE,python=None,key=None):
     return {'command':str(python or sys.executable),'args':[str(Path(base).resolve()/'agent_mcp.py')]+(['--agent',key] if key else [])}
@@ -78,7 +84,7 @@ def repair_codex(path,entry):
     backup(path);atomic_write(path,new)
 
 def install(key,home=None,base=guide.BASE,python=None):
-    if key in ('workbuddy','other'):return '需要客戶端確認：已可複製本機配置與長期通知規則，不會修改未知設定檔。'
+    if key in ('workbuddy','doubao','other'):return '需要客戶端確認：已可複製本機配置與長期通知規則，不會修改未知設定檔。'
     path,rule=locations(home)[key];entry=server(base,python,key)
     if key=='codex':
         data=tomllib.loads(path.read_text(encoding='utf-8')) if path.exists() else {};old=data.get('mcp_servers',{}).get('axi')
@@ -111,7 +117,7 @@ def recovery_prompt(key):
             '請勿使用終端腳本、axi_notify 或文字模擬代替；必須由 Agent 真正呼叫 axi_verify。')
 
 def assistance(key):
-    mapped={'codebuddy':'workbuddy','cursor':'other'}.get(key,key)
+    mapped={'codebuddy':'workbuddy','cursor':'other','doubao':'doubao'}.get(key,key)
     text=guide.assistance_prompt(mapped)
     if key!=mapped:
         text=text.replace(guide.configuration(mapped),json.dumps({'mcpServers':{'axi':server(key=key)}},ensure_ascii=False,indent=2))
@@ -139,218 +145,217 @@ def _wizard_config_text(key):
         return '[mcp_servers.axi]\ncommand = '+json.dumps(entry['command'])+'\nargs = '+json.dumps(entry['args'],ensure_ascii=False)+'\n'
     return json.dumps({'mcpServers':{'axi':entry}},ensure_ascii=False,indent=2)
 
+
+GRAY='#9aa0a6';AMBER='#e6a23c';GREEN='#2fb344';RED='#e5484d'
+
+def doubao_form(key='doubao'):
+    """Field-by-field values for Doubao Work's 'new custom connector' (STDIO) dialog."""
+    entry=server(key=key)
+    args=' '.join(('"'+a+'"') if (' ' in a or '\t' in a) else a for a in entry['args'])
+    return ('伺服器名稱：axi\n'
+            '傳輸類型：STDIO（連接本機執行的程式）\n'
+            '運行命令：'+entry['command']+'\n'
+            '參數：'+args+'\n'
+            '環境變數：留空\n')
+
+
+def _manual(key):
+    """Agents configured inside their own UI; we never touch undocumented files."""
+    return key in ('workbuddy','doubao','other')
+
+
 def show(parent,first=False):
-    """Five-step, evidence-based MCP wizard. Manual steps are acknowledged explicitly;
-    only an actual axi_verify call and a painted sign can complete steps 4 and 5.
+    """One-choice, self-verifying wizard.
+
+    The user only picks an Agent and presses one button. Every light is driven by a
+    program-side check: a real stdio probe for the 3 tools, the configuration that was
+    actually produced, and the Agent's real axi_verify receipt. A failing light turns
+    red and carries the one action that fixes it; nothing is self-reported.
     """
-    from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QLabel,
-        QPushButton,QPlainTextEdit,QMessageBox,QComboBox,QGroupBox,QScrollArea,QWidget,QProgressBar)
+    import html
     from PySide6.QtCore import Qt,QTimer
-    d=QDialog(parent);d.setWindowTitle('阿蜥｜首次連動' if first else '阿蜥｜AI Agent 五步驟連動');d.resize(740,700)
-    v=QVBoxLayout(d);v.setSpacing(8)
-    title=QLabel('跟著 1 → 5 完成連動。每一步都有明確操作；只有收到 Agent 真正的 MCP 回執並由阿蜥舉牌，才算成功。')
+    from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,
+                                   QPlainTextEdit,QPushButton,QProgressBar,QFrame,QCheckBox)
+
+    home=Path.home()
+    setup=parent.cfg.setdefault('agent_setup',{})
+    start=setup.get('agent') if setup.get('agent') in NAMES else 'workbuddy'
+    q=QDialog(parent)
+    q.setWindowTitle('阿蜥｜首次連動' if first else '阿蜥｜一鍵連動中心')
+    q.resize(880,760)
+    v=QVBoxLayout(q)
+
+    title=QLabel('<b>只選一個 Agent，按一下開始；其他交給阿蜥。</b><br>'
+                 '每一步由程式自己判定：通過亮綠燈，沒通過亮紅燈並給出下一步該點哪裡。不需要你回報「我看到綠燈了」。')
     title.setWordWrap(True);v.addWidget(title)
-    progress_row=QHBoxLayout();v.addLayout(progress_row)
-    progress_label=QLabel('目前完成 0 / 5 步');progress_row.addWidget(progress_label)
-    progress=QProgressBar();progress.setRange(0,5);progress.setValue(0);progress.setTextVisible(False);progress.setMaximumHeight(10);progress_row.addWidget(progress,1)
 
-    top=QHBoxLayout();v.addLayout(top);top.addWidget(QLabel('選擇 Agent：'))
-    choice=QComboBox()
-    for k,n in NAMES.items():choice.addItem(n,k)
-    top.addWidget(choice,1)
+    top=QHBoxLayout()
+    top.addWidget(QLabel('要連動的 Agent'))
+    combo=QComboBox();keys=list(NAMES)
+    for k in keys:combo.addItem(NAMES[k],k)
+    combo.setCurrentIndex(keys.index(start))
+    top.addWidget(combo,1)
+    go=QPushButton('開始連動');go.setMinimumWidth(120);top.addWidget(go)
+    v.addLayout(top)
 
-    detected=detect()
-    first_detected=next((k for k,x in detected.items() if x),'workbuddy')
-    choice.setCurrentIndex(choice.findData(first_detected))
-    detected_names='、'.join(NAMES[k] for k,x in detected.items() if x)
-    detect_label=QLabel('本機偵測（只代表找到可能的安裝，不代表已連線）： '+(detected_names or '未偵測到，仍可手動選擇'))
-    detect_label.setWordWrap(True);detect_label.setStyleSheet('color:#777;');v.addWidget(detect_label)
-    scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    content=QWidget();steps_layout=QVBoxLayout(content);steps_layout.setContentsMargins(2,2,8,2);steps_layout.setSpacing(7)
-    scroll.setWidget(content);v.addWidget(scroll,1)
+    bar=QProgressBar();bar.setRange(0,4);bar.setValue(0);bar.setTextVisible(False);v.addWidget(bar)
+    summary=QLabel('目前完成 0/4 步');summary.setStyleSheet('color:#555')
+    v.addWidget(summary)
 
-    def step_box(number,heading,detail):
-        box=QGroupBox();layout=QVBoxLayout(box);layout.setContentsMargins(10,8,10,8)
-        row=QHBoxLayout();layout.addLayout(row)
-        num=QLabel(number);num.setFixedWidth(28);num.setAlignment(Qt.AlignCenter);num.setStyleSheet('font-size:16px;font-weight:bold;border:1px solid #888;border-radius:14px;padding:3px;')
-        row.addWidget(num)
-        name=QLabel(heading);name.setStyleSheet('font-weight:bold;font-size:13px;');row.addWidget(name,1)
-        mark=QLabel('○ 尚未完成');mark.setStyleSheet('color:#a87820;');row.addWidget(mark)
-        desc=QLabel(detail);desc.setWordWrap(True);layout.addWidget(desc)
-        steps_layout.addWidget(box)
-        return box,mark,desc,layout
+    def card(no,name):
+        f=QFrame();f.setFrameShape(QFrame.StyledPanel)
+        h=QHBoxLayout(f)
+        n=QLabel(str(no));n.setFixedWidth(20);h.addWidget(n)
+        col=QVBoxLayout();col.setSpacing(2)
+        t=QLabel('<b>'+name+'</b>');col.addWidget(t)
+        msg=QLabel('待開始');msg.setWordWrap(True);msg.setTextFormat(Qt.RichText);col.addWidget(msg)
+        h.addLayout(col,1)
+        light=QLabel('●');light.setStyleSheet('color:'+GRAY+';font-size:22px');h.addWidget(light)
+        btn=QPushButton();btn.setVisible(False);h.addWidget(btn)
+        v.addWidget(f)
+        return {'light':light,'msg':msg,'btn':btn}
 
-    _,m1,d1,l1=step_box('1','準備並加入 MCP 配置','阿蜥會依照目前安裝位置產生配置。WorkBuddy 桌面版需貼入 MCP 管理頁；支援本機配置檔的 Agent 由阿蜥自動寫入並備份。')
-    config=QPlainTextEdit();config.setReadOnly(True);config.setMaximumHeight(92);config.setPlaceholderText('選擇 Agent 後，這裡會顯示本機專屬配置。');l1.addWidget(config)
-    row1=QHBoxLayout();l1.addLayout(row1)
-    prepare_btn=QPushButton('一鍵準備 / 修復配置');row1.addWidget(prepare_btn)
-    copy_config_btn=QPushButton('複製 MCP 配置');row1.addWidget(copy_config_btn)
-    confirm_config_btn=QPushButton('我已加入並儲存配置');row1.addWidget(confirm_config_btn)
+    c1=card(1,'本機 MCP 服務自檢（程式自動）')
+    c2=card(2,'把 axi 接進 Agent（程式產生配置）')
+    c3=card(3,'Agent 真實回執（程式監聽，不需你回報）')
+    c4=card(4,'阿蜥舉牌收尾（程式確認牌面已繪製）')
 
-    _,m2,d2,l2=step_box('2','在 Agent 裡信任並啟用 axi','WorkBuddy：開啟「MCP 服務管理」→ 找到 axi → 確認右側開關是綠色，並顯示「3/3 個工具已啟用」。這只代表 MCP 服務已啟用，還不代表目前對話已載入工具。其他 Agent 也請在 MCP 管理頁確認 axi 已信任、啟用。')
-    trust_btn=QPushButton('我已看到 axi 綠色開關＋3/3 工具');l2.addWidget(trust_btn)
+    preview=QPlainTextEdit();preview.setReadOnly(True);preview.setMaximumHeight(150);preview.setVisible(False)
+    v.addWidget(preview)
+    toggle=QCheckBox('顯示要貼進 Agent 的配置內容');v.addWidget(toggle)
 
-    _,m3,d3,l3=step_box('3','重新開啟一個全新的 Agent 會話（先關閉舊對話）','MCP 工具通常在會話開始時載入。請先結束/關閉舊對話，再按 Agent 的「新對話 / New Chat」建立一個全新會話。舊會話不會自動載入剛新增的 MCP 工具；即使 MCP 管理頁已顯示 3/3，舊對話仍可能找不到 axi_verify。')
-    session_btn=QPushButton('我已關閉舊對話並建立新會話');l3.addWidget(session_btn)
+    bottom=QHBoxLayout()
+    diag=QPushButton('通知收件診斷');assist=QPushButton('複製「請 Agent 協助」全文');close=QPushButton('關閉')
+    for b in (diag,assist):bottom.addWidget(b)
+    bottom.addStretch(1);bottom.addWidget(close);v.addLayout(bottom)
 
-    _,m4,d4,l4=step_box('4','讓 Agent 真正呼叫 axi_verify','點擊複製，把指令貼到剛建立的新會話並送出。Agent 必須實際呼叫 axi_verify；只回覆「已連接」或呼叫 axi_notify 都不算驗證。驗證碼產生後 15 分鐘有效。')
-    row4=QHBoxLayout();l4.addLayout(row4)
-    verify_btn=QPushButton('複製專屬驗證指令（15 分鐘有效）');row4.addWidget(verify_btn)
-    recovery_btn=QPushButton('找不到 axi_verify？複製修復步驟');row4.addWidget(recovery_btn)
+    st={'key':combo.currentData(),'l1':None,'l2':False,'l3':False,'l4':False,
+        'deadline':0,'token':'','manual':False,'waiting':False}
+    timer=QTimer(q);timer.setInterval(700);timer.start()
 
-    _,m5,d5,l5=step_box('5','阿蜥舉牌，確認連動成功','收到回執後請關閉本視窗，讓阿蜥回到桌面顯示實名成功牌。牌面實際繪製後才會打勾；重新打開連動中心可查看最終結果。')
-    final_note=QLabel('成功牌面分成三行顯示：「與」／「WorkBuddy」／「連動成功！」；英文單字不會從中間拆開。');final_note.setWordWrap(True);l5.addWidget(final_note)
+    def paint(c,color,text):
+        c['light'].setStyleSheet('color:'+color+';font-size:22px')
+        c['msg'].setText(text)
 
-    status=QLabel('尚未開始。請先選擇 Agent，按第 1 步。');status.setWordWrap(True);status.setTextFormat(Qt.PlainText);status.setStyleSheet('padding:6px;background:rgba(120,120,120,0.08);');v.addWidget(status)
-    bottom=QHBoxLayout();v.addLayout(bottom)
-    assistance_btn=QPushButton('複製請自己的 Agent 協助設定');bottom.addWidget(assistance_btn)
-    diagnostics_btn=QPushButton('通知收件診斷');bottom.addWidget(diagnostics_btn)
-    bottom.addStretch(1)
-    close_btn=QPushButton('稍後 / 關閉');bottom.addWidget(close_btn)
+    def bump():
+        done=sum(bool(st[k]) for k in ('l1','l2','l3','l4'))
+        bar.setValue(done)
+        summary.setText('目前完成 %d/4 步'%done+(('　連動完成，收工。') if done==4 else ''))
 
-    def selected():return choice.currentData()
-    def state(key):return _wizard_record(parent,key)
-    def set_mark(widget,done,text_done,text_wait='○ 尚未完成'):
-        widget.setText(('✓ '+text_done) if done else text_wait)
-        widget.setStyleSheet('color:#16833b;font-weight:bold;' if done else 'color:#a87820;')
-    def safe_set_checked(box,value):
-        box.blockSignals(True);box.setChecked(bool(value));box.blockSignals(False)
-    def refresh():
-        key=selected();rec=state(key);record=notify.verification(notify.ROOT,key);vstate=notify.verification_state(key)
-        prepared=bool(rec.get('prepared'));configured=bool(rec.get('configured'));trusted=bool(rec.get('trusted'));new_session=bool(rec.get('new_session'))
-        queued=vstate in ('已收到回執，等待舉牌','已驗證：阿蜥已舉牌')
-        painted=vstate=='已驗證：阿蜥已舉牌'
-        set_mark(m1,configured,'配置已加入並儲存','○ 尚未完成')
-        set_mark(m2,trusted,'已確認信任並啟用 axi','○ 等待確認')
-        set_mark(m3,new_session,'已建立全新會話','○ 等待建立新會話')
-        set_mark(m4,queued,'已收到 Agent 真正的 MCP 回執',('○ 等待 Agent 呼叫 axi_verify' if record else '○ 尚未產生驗證碼'))
-        set_mark(m5,painted,'阿蜥已實際舉牌：連動成功！','○ 等待阿蜥在桌面舉牌')
-        done_count=sum((configured,trusted,new_session,queued,painted))
-        progress.setValue(done_count);progress_label.setText(f'目前完成 {done_count} / 5 步')
-        d1.setText(('配置已寫入：'+str(rec.get('config_path','')) if rec.get('config_path') else ('已產生 WorkBuddy 專屬配置，且阿蜥本機三工具檢查通過；請貼入 MCP 管理頁並儲存。' if key=='workbuddy' else '已產生本機配置，阿蜥本機三工具檢查通過；請完成儲存。')) if prepared else '按「一鍵準備 / 修復配置」後，阿蜥會產生或更新此 Agent 的 MCP 配置。')
-        d2.setText('請到 MCP 服務管理頁找到 axi，確認右側是綠色開關，且顯示 3/3 個工具已啟用。完成後再按下方確認。')
-        d3.setText('請關閉目前舊對話，再按「新對話 / New Chat」。新會話才會載入剛啟用的 MCP 工具。完成後再按下方確認。')
-        if queued:
-            d4.setText('已收到真正的 axi_verify 回執。請關閉本視窗，讓阿蜥回到桌面舉牌；不要再重複呼叫。')
-        elif vstate=='驗證逾時，請重新測試':
-            d4.setText('驗證碼已逾時。請確認新會話中的 axi 工具已載入，再重新產生一組驗證碼。')
-        elif record:
-            d4.setText('驗證碼已建立（15 分鐘有效）。請將剪貼簿中的指令貼到所選 Agent 的全新會話並送出。若 Agent 說找不到 axi_verify，先按右側「複製修復步驟」。狀態：'+vstate)
-        else:
-            d4.setText('完成第 2、3 步後，才會產生一次性驗證碼，避免你還沒重開會話就先過期。若新會話仍說找不到 axi_verify：回第 1 步核對 server command/args 是否指向本機 agent_mcp.py 並帶有 --agent '+key+'，再重載 MCP 並重新開新會話。')
-        if painted:
-            status.setText('✓ '+NAMES[key]+' 已收到真實 MCP 回執，且阿蜥已完成牌面繪製。這個 Agent 的連動驗證成功。')
-        elif queued:
-            status.setText('✓ 已收到 '+NAMES[key]+' 的真實工具回執。現在請關閉本視窗，讓阿蜥實際舉牌；舉牌完成後第 5 步會打勾。')
-        elif vstate=='驗證逾時，請重新測試':status.setText('驗證逾時。請重新產生驗證碼，不要使用舊指令。')
-        elif record and vstate=='等待 Agent 實際呼叫':status.setText('已產生並複製專屬驗證指令。請貼到剛建立的新會話並送出，等待阿蜥收到真實工具回執。')
-        elif new_session and trusted:status.setText('前 3 步已完成，可以產生專屬驗證指令。')
-        elif configured:status.setText('MCP 配置已準備。請依序確認信任/啟用，再建立全新會話。')
-        else:status.setText('請依照 1 → 5 操作。只有最後看到阿蜥舉起該 Agent 的成功牌，才算真正連線。')
-        trust_btn.setEnabled(configured and not trusted)
-        session_btn.setEnabled(trusted and not new_session)
-        verify_btn.setEnabled(wizard_ready(rec) and not queued and vstate!='已驗證：阿蜥已舉牌')
-        recovery_btn.setEnabled(prepared)
-        copy_config_btn.setEnabled(prepared)
-        confirm_config_btn.setVisible(key in ('workbuddy','other'))
-        confirm_config_btn.setEnabled(prepared and not configured)
-        if painted:close_btn.setText('完成 / 關閉')
-        elif queued:close_btn.setText('關閉視窗，查看阿蜥舉牌')
-        else:close_btn.setText('稍後 / 關閉')
+    def reset(key):
+        st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False)
+        for c in (c1,c2,c3,c4):paint(c,GRAY,'待開始');c['btn'].setVisible(False)
+        preview.setPlainText('');bump()
 
-    def on_agent_change():
-        key=selected()
-        config.setPlainText(_wizard_config_text(key))
-        rec=state(key)
-        if rec.get('prepared') and rec.get('config_preview'):
-            config.setPlainText(rec['config_preview'])
-        else:
-            config.setPlainText(_wizard_config_text(key))
-        refresh()
-
-    def prepare():
-        key=selected()
+    def probe():
+        key=st['key']
+        paint(c1,AMBER,'正在啟動本機 axi 服務並讀取工具清單…')
+        QApplication.processEvents()
         try:
-            if key not in ('workbuddy','other'):
-                targets='\n'.join(str(p) for p in locations()[key] if p)
-                answer=QMessageBox.question(d,'同意配置','阿蜥將先備份，再新增或更新此 Agent 的 axi MCP 配置及必要的長期通知規則；其他 MCP 服務與原有文字會保留。\n\n將修改：\n'+targets+'\n\n是否繼續？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
-                if answer!=QMessageBox.Yes:return
-            result=install(key)
-            # Verify the agent-bound server exposes the verification tool locally;
-            # this is package validation only, not proof the external client loaded it.
             guide.probe(agent=key)
-            preview=_wizard_config_text(key)
-            path=''
-            if key in locations():
-                path='；'.join(str(p) for p in locations()[key] if p)
-            rec=_wizard_set(parent,key,prepared=True,configured=key not in ('workbuddy','other'),trusted=False,new_session=False,config_preview=preview,config_path=path,prepare_result=result)
-            notify.reset_verification(key)
-            config.setPlainText(preview)
-            if key in ('workbuddy','other'):
-                QApplication.clipboard().setText(preview)
-                status.setText('阿蜥本機 MCP 三工具檢查成功（axi_notify／axi_deleted／axi_verify）；這不代表 WorkBuddy 已載入。'+result+' 已將專屬配置複製到剪貼簿；請貼到 Agent 的 MCP 管理頁，只新增/更新 axi，不要覆蓋其他服務。儲存後按「我已加入並儲存配置」。')
-            else:
-                status.setText('阿蜥本機 MCP 三工具檢查成功（axi_notify／axi_deleted／axi_verify）；這不代表外部 Agent 已載入。'+result+' 已核對本機配置位置：'+(path or '由 Agent CLI 管理')+'。第 1 步已自動打勾。')
-            refresh()
-        except Exception as e:
-            status.setText('配置準備失敗：'+str(e)+'。沒有標記完成，請查看進階教學。')
+            st['l1']=True
+            paint(c1,GREEN,'綠燈：本機服務正常，3/3 工具可用（axi_notify、axi_deleted、axi_verify）。')
+        except Exception as exc:
+            st['l1']=False
+            reason=str(exc) or exc.__class__.__name__
+            paint(c1,RED,'紅燈：本機服務起不來。<br>原因：'+html.escape(reason[:220])+
+                  '<br>要做的只有一件事：按右邊「重試」；仍紅就按「複製協助全文」交給你的 Agent 修。')
+            c1['btn'].setText('重試');c1['btn'].setVisible(True)
+        bump();return st['l1']
 
-    def confirm_config():
-        key=selected();rec=state(key)
-        if not rec.get('prepared'):return
-        _wizard_set(parent,key,configured=True,trusted=False,new_session=False)
-        status.setText('已記錄你確認配置已加入並儲存。接著請到 MCP 管理頁信任並啟用 axi。')
-        refresh()
-
-    def confirm_trust():
-        key=selected();rec=state(key)
-        if not rec.get('configured'):return
-        _wizard_set(parent,key,trusted=True,new_session=False)
-        refresh()
-
-    def confirm_session():
-        key=selected();rec=state(key)
-        if not rec.get('trusted'):return
-        _wizard_set(parent,key,new_session=True)
-        refresh()
-
-    def copy_verify():
-        key=selected();rec=state(key)
-        if not wizard_ready(rec):return
-        old=notify.verification(notify.ROOT,key);vstate=notify.verification_state(key)
-        if vstate in ('等待 Agent 實際呼叫','已收到回執，等待舉牌'):
-            record=old
+    def configured():
+        key=st['key'];name=NAMES[key]
+        if _manual(key):
+            text=doubao_form(key) if key=='doubao' else _wizard_config_text(key)
+            QApplication.clipboard().setText(text);preview.setPlainText(text)
+            st['l2']=True
+            how=('豆包工作：左側「技能·連接器·夥伴」→ 插件 → 右上「+ 添加」→「新建自定義連接器」→ 傳輸類型選 STDIO，'
+                 '把命令與參數貼上（環境變數留空）→ 儲存 → 啟用 → 點名稱確認「包含的操作」有 3 個工具。'
+                 ) if key=='doubao' else ('在 '+name+' 的 MCP／連接器管理頁新增 axi（stdio），貼上已複製的配置，儲存並啟用。')
+            paint(c2,GREEN,'綠燈：配置已產生並複製到剪貼簿。<br>'+how)
         else:
-            name=None
-            if key=='other':
-                from PySide6.QtWidgets import QInputDialog
-                name,ok=QInputDialog.getText(d,'自訂 Agent 名稱','請輸入 Agent 實際名稱：')
-                if not ok or not name.strip():return
-            record=notify.start_verification(key,name=name)
+            target,rule=locations(home)[key]
+            try:
+                already=False
+                if target.exists():
+                    raw=target.read_text(encoding='utf-8')
+                    already=is_axi(raw)
+                if already:
+                    st['l2']=True
+                    paint(c2,GREEN,'綠燈：偵測到既有 axi 設定，未重複寫入。<br>'+html.escape(str(target)))
+                else:
+                    note=install(key)
+                    st['l2']=True
+                    paint(c2,GREEN,'綠燈：已寫入 '+html.escape(str(target))+'。<br>'+html.escape(note))
+            except Exception as exc:
+                st['l2']=False
+                paint(c2,RED,'紅燈：配置沒寫進去。<br>原因：'+html.escape((str(exc) or exc.__class__.__name__)[:220])+
+                      '<br>按右邊「重試寫入」；或改用「複製協助全文」讓 Agent 自己接。')
+                c2['btn'].setText('重試寫入');c2['btn'].setVisible(True)
+        preview.setPlainText((doubao_form(key) if key=='doubao' else _wizard_config_text(key)))
+        bump();return st['l2']
+
+    def begin_verify():
+        key=st['key']
+        notify.reset_verification(key)
+        record=notify.start_verification(key,name=NAMES[key])
+        st['token']=record['token'];st['waiting']=True;st['deadline']=time.time()+180
         QApplication.clipboard().setText(verification_prompt(key,record))
-        status.setText('已複製 '+record.get('name',NAMES[key])+' 的專屬一次性驗證指令（15 分鐘有效）。請貼到剛建立的新會話並送出，必須由 Agent 實際呼叫 axi_verify。')
-        refresh()
+        paint(c3,AMBER,'等待中：驗證指令已複製。貼進 '+NAMES[key]+' 的<u>新對話</u>送出即可，這裡會自己變綠（180 秒）。')
+        c3['btn'].setText('重新產生驗證碼');c3['btn'].setVisible(True)
+        bump()
 
-    def copy_recovery():
-        key=selected();QApplication.clipboard().setText(recovery_prompt(key))
-        status.setText('已複製 '+NAMES[key]+' 的 MCP 工具載入修復步驟。請先確認綠燈與 3/3，再重開新會話；不要使用舊驗證碼。')
+    def start():
+        reset(combo.currentData())
+        setup['agent']=st['key'];_wizard_save(parent)
+        timer.start()
+        if not probe():return
+        if not configured():return
+        if _manual(st['key']):
+            paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
+            c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
+        else:
+            begin_verify()
 
-    def copy_assistance():
-        key=selected();QApplication.clipboard().setText(assistance(key))
-        status.setText('已複製 '+NAMES[key]+' 配置協助指令。請貼給自己的 Agent，依指引完成配置；最後仍要回到第 4 步實際呼叫 axi_verify。')
+    def tick():
+        if not st['l1'] or not st['key']:return
+        key=st['key']
+        label=notify.verification_state(key)
+        if label.startswith('已驗證'):
+            if not st['l3']:
+                paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
+            st['l3']=True;st['l4']=True;st['waiting']=False
+            paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
+            bump();return
+        if label.startswith('已收到'):
+            st['l3']=True;st['waiting']=False
+            paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執（不是自報）。')
+            paint(c4,AMBER,'阿蜥正在舉牌…');bump();return
+        if st['waiting'] and time.time()>st['deadline']:
+            st['waiting']=False;st['l3']=False
+            paint(c3,RED,'紅燈：180 秒內沒收到回執。<br>依序只做這三件事：① 確認剛才那條訊息真的送出了；'
+                  '② 在 Agent 的 MCP 頁確認 axi 是「已啟用」且工具 3/3；③ 關掉舊對話，開全新對話再貼一次。'
+                  '<br>按右邊「重新產生驗證碼」即可重來。')
+            c3['btn'].setText('重新產生驗證碼');c3['btn'].setVisible(True);bump()
 
-    prepare_btn.clicked.connect(prepare)
-    copy_config_btn.clicked.connect(lambda:QApplication.clipboard().setText(config.toPlainText()))
-    confirm_config_btn.clicked.connect(confirm_config)
-    trust_btn.clicked.connect(confirm_trust)
-    session_btn.clicked.connect(confirm_session)
-    verify_btn.clicked.connect(copy_verify)
-    recovery_btn.clicked.connect(copy_recovery)
-    assistance_btn.clicked.connect(copy_assistance)
-    diagnostics_btn.clicked.connect(lambda:guide.show_diagnostics(parent))
-    close_btn.clicked.connect(d.accept)
-    choice.currentIndexChanged.connect(on_agent_change)
-    timer=QTimer(d);timer.timeout.connect(refresh);timer.start(500)
-    on_agent_change()
-    d.exec();timer.stop()
-    parent.cfg.setdefault('agent_setup',{})['seen']=True;_wizard_save(parent)
+    def on_go():start()
+
+    def on_agent():
+        if st['key']==combo.currentData():return
+        reset(combo.currentData());setup['agent']=st['key'];_wizard_save(parent)
+
+    c1['btn'].clicked.connect(lambda:(probe() and configured()))
+    c2['btn'].clicked.connect(configured)
+    c3['btn'].clicked.connect(begin_verify)
+    go.clicked.connect(on_go)
+    combo.currentIndexChanged.connect(lambda _i:on_agent())
+    toggle.toggled.connect(lambda on:preview.setVisible(on))
+    diag.clicked.connect(lambda:guide.show_diagnostics(parent))
+    assist.clicked.connect(lambda:QApplication.clipboard().setText(assistance(st['key'])))
+    close.clicked.connect(q.accept)
+    timer.timeout.connect(tick)
+
+    reset(start)
+    q.finished.connect(timer.stop)
+    QTimer.singleShot(400,start)
+    q.exec()

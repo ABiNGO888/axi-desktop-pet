@@ -12,7 +12,7 @@ def handle(req):
     if 'id' not in req:return None
     try:
         if method=='initialize':
-            v=params.get('protocolVersion');result={'protocolVersion':v if v in VERSIONS else VERSIONS[-1],'capabilities':{'tools':{}},'serverInfo':{'name':'axi-desktop-pet','version':'2.6.16'}}
+            v=params.get('protocolVersion');result={'protocolVersion':v if v in VERSIONS else VERSIONS[-1],'capabilities':{'tools':{}},'serverInfo':{'name':'axi-desktop-pet','version':'2.6.17'}}
         elif method=='ping':result={}
         elif method=='tools/list':result={'tools':[TOOL,DELETE_TOOL]+([VERIFY_TOOL] if AGENT else [])}
         elif method=='tools/call':

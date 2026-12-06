@@ -51,7 +51,7 @@ from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.16 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
 
 
 def load_config():
@@ -3139,7 +3139,7 @@ def main():
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.16")
+    app.setApplicationVersion("2.6.17")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
     win.setWindowTitle(VERSION_LABEL)

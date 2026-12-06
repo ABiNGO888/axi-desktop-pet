@@ -164,7 +164,7 @@ class McpToolTests(unittest.TestCase):
     def test_server_version_is_2616(self):
         out = self.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
                         'params': {'protocolVersion': '2024-11-05'}})
-        self.assertEqual(out[0]['result']['serverInfo']['version'], '2.6.16')
+        self.assertEqual(out[0]['result']['serverInfo']['version'], '2.6.17')
 
     def test_missing_authorization_is_rejected(self):
         out = self.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
@@ -194,14 +194,14 @@ class WindowVisibilityTests(unittest.TestCase):
         self.assertIn('other.value != pid.value', src)    # ignore our own bubbles/board
 
     def test_version_strings_are_2616(self):
-        self.assertIn('V2.6.16', (BASE / 'main.py').read_text(encoding='utf-8'))
-        self.assertIn('2.6.16', (BASE / 'main.py').read_text(encoding='utf-8'))
-        self.assertIn('V2.6.16', (BASE / 'launch.py').read_text(encoding='utf-8'))
-        self.assertIn('V2.6.16', (BASE / 'agent_guide.py').read_text(encoding='utf-8'))
+        self.assertIn('V2.6.17', (BASE / 'main.py').read_text(encoding='utf-8'))
+        self.assertIn('2.6.17', (BASE / 'main.py').read_text(encoding='utf-8'))
+        self.assertIn('V2.6.17', (BASE / 'launch.py').read_text(encoding='utf-8'))
+        self.assertIn('V2.6.17', (BASE / 'agent_guide.py').read_text(encoding='utf-8'))
 
     def test_launchers_for_this_version_exist(self):
-        for name in ('START_AXI_2616_WINDOWS.bat', 'START_AXI_2616_LIGHT_WINDOWS.bat',
-                     'START_AXI_2616_MAC.command', 'START_AXI_2616_LIGHT_MAC.command'):
+        for name in ('START_AXI_2617_WINDOWS.bat', 'START_AXI_2617_LIGHT_WINDOWS.bat',
+                     'START_AXI_2617_MAC.command', 'START_AXI_2617_LIGHT_MAC.command'):
             self.assertTrue((BASE / name).is_file(), name)
 
 

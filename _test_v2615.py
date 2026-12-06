@@ -29,13 +29,13 @@ class V2615WizardTests(unittest.TestCase):
 
     def test_wizard_ui_guides_exact_actions_and_progress(self):
         src=(BASE/'agent_connect.py').read_text(encoding='utf-8')
-        for phrase in ('目前完成 0 / 5 步','我已看到 axi 綠色開關＋3/3 工具','我已關閉舊對話並建立新會話','找不到 axi_verify？複製修復步驟','progress.setValue(done_count)','guide.probe(agent=key)'):
+        for phrase in ('目前完成 %d/4 步','本機 MCP 服務自檢','Agent 真實回執','紅燈：180 秒內沒收到回執','bar.setValue(done)','guide.probe(agent=key)','notify.verification_state(key)'):
             self.assertIn(phrase,src)
 
     def test_server_probe_is_not_claimed_as_external_connection(self):
         src=(BASE/'agent_guide.py').read_text(encoding='utf-8')
-        self.assertIn('不代表外部 Agent 已載入',src)
-        self.assertIn('V2.6.16',src)
+        self.assertIn('not an external Agent connection',src)
+        self.assertIn('V2.6.17',src)
 
     def test_file_delete_requires_authorization_and_success(self):
         mcp=(BASE/'agent_mcp.py').read_text(encoding='utf-8')
