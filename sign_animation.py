@@ -37,13 +37,9 @@ class SignCycle:
 
 DEFAULT_SIGN_CAPTION = "无聊可以扫码\n玩玩我的小游戏"
 
-def sign_caption(state, config, ext_message=""):
+def sign_caption(state, config):
     """Local caption only during the full sign hold; never calls a model."""
-    if state != "hold":
-        return ""
-    if ext_message:
-        return str(ext_message).strip()
-    return str(config.get("caption", DEFAULT_SIGN_CAPTION)).replace("/", "\n").strip()
+    return str(config.get("caption", DEFAULT_SIGN_CAPTION)).replace("/", "\n").strip() if state == "hold" else ""
 
 
 def squint_weight(state, progress):

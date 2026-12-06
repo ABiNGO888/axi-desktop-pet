@@ -14,7 +14,7 @@ CODES={0:'晴天',1:'大致晴朗',2:'局部多雲',3:'陰天',45:'有霧',48:'�
 
 def fetch(url,params=None):
     if params:url+='?'+urllib.parse.urlencode(params)
-    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AXI-DesktopPet/2.6.7; personal lookup)'})
+    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AXI-DesktopPet/2.6.8; personal lookup)'})
     with urllib.request.urlopen(req,timeout=7) as r:
         raw=r.read(1_500_001)
     if len(raw)>1_500_000:raise ValueError('response too large')

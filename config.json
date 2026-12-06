@@ -641,7 +641,7 @@
     "keyboardVolume": 50,
     "mouseVolume": 50,
     "showKeyLabels": false,
-    "showKeyBubbles": false,
+    "showKeyBubbles": true,
     "privacyMode": false,
     "paused": false,
     "clickThrough": false,
@@ -866,9 +866,47 @@
     "threshold": 0.004,
     "language": "system"
   },
-  "mac_auto_follow": false,
+  "mac_auto_follow": true,
   "daily_lookup": {
     "enabled": true,
     "city": ""
-  }
+  },
+  "agent_notifications": {
+    "statuses": {
+      "completed": true,
+      "needs_confirmation": true,
+      "failed": true
+    },
+    "sources": {
+      "workbuddy": true,
+      "claude": true,
+      "codex": true,
+      "other": true
+    },
+    "labels": {
+      "completed": "任務已完成！",
+      "needs_confirmation": "需要你確認！",
+      "failed": "任務遇到問題！"
+    },
+    "voice": true,
+    "hold_seconds": 0
+  },
+  "agent_setup": {
+    "wizard": {
+      "workbuddy": {
+        "prepared": true,
+        "configured": true,
+        "trusted": true,
+        "new_session": true,
+        "config_preview": "{\n  \"mcpServers\": {\n    \"axi\": {\n      \"command\": \"E:\\\\development\\\\阿蜥的舌尖\\\\桌宠阿蜥\\\\runtime\\\\axi_v2614\\\\axi_v2614\\\\.venv\\\\Scripts\\\\python.exe\",\n      \"args\": [\n        \"E:\\\\development\\\\阿蜥的舌尖\\\\桌宠阿蜥\\\\runtime\\\\axi_v2614\\\\axi_v2614\\\\agent_mcp.py\",\n        \"--agent\",\n        \"workbuddy\"\n      ]\n    }\n  }\n}",
+        "config_path": "",
+        "prepare_result": "需要客戶端確認：已可複製本機配置與長期通知規則，不會修改未知設定檔。"
+      }
+    },
+    "seen": true
+  },
+  "window_position": [
+    2301,
+    955
+  ]
 }

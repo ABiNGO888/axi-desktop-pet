@@ -2,3 +2,17 @@
 __pycache__/
 models/*/
 assets/processed/
+
+task_notifications/
+PACKAGE_CHECK_RESULT.txt
+
+# 运行产物
+.venv/
+models/downloads/
+run_log.txt
+run_err.txt
+*.log
+task_notifications/
+__pycache__/
+*.pyc
+.axi-backup-*

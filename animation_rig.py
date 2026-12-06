@@ -210,23 +210,42 @@ def tongue_contact_texture(src, root, tips, thickness=9.5, quality=2, extension=
     axis=vec/length; normal=np.array([-axis[1],axis[0]])
     # The upper source fork maps to the tip on the negative-normal side.
     order=np.argsort((tips-mid)@normal); upper,lower=tips[order]
-    joint=mid-axis*min(12.*extension,length*.38)
+    # Keep the shaft perpendicular to its axis all the way to the fork.
+    # Rectify the artist's sloped centerline before extending the texture.
+    # Only the fork itself fans toward the two actual button contacts.
+    k=thickness/160.*290./h
     jx=1160./1397*w; jy=118./290*h
-    source=np.float32([[jx,jy],[1355./1397*w,28./290*h],[1386./1397*w,164./290*h]])
+    def center_y(x):
+        return np.interp(x/w*1397.,[0,20,100,200,400,600,800,1000,1160,1397],
+                         [177,177,180,177,166,153,140,128,118,103])*h/290.
+    tip_x=np.array([1355.,1386.])/1397*w
+    tip_y=np.array([28.,164.])/290*h
+    tip_v=tip_y-center_y(tip_x)
+    # Allow enough room for the fork even when the button pair is oblique.
+    span=abs(float((upper-lower)@axis))
+    setback=min(max(12.*extension,span*.5+7.*extension),length*.58)
+    joint=mid-axis*setback
+    source=np.float32([[0,0],[tip_x[0]-jx,tip_v[0]],[tip_x[1]-jx,tip_v[1]]])
     dest=np.float32([joint,upper,lower]); mat=cv2.getAffineTransform(source,dest)
     if abs(np.linalg.det(mat[:,:2]))<1e-7: return None
-    def fork(p): return mat[:,:2]@np.asarray(p)+mat[:,2]
-    # At the root use the source shaft centre. Near the fork gradually align
-    # the cross section to the exact shared edge of the two-tip transform.
-    xs=[0.,20./1397*w,100./1397*w,jx*.45,jx*.78,jx]
+    # Smooth, densely sampled cross sections eliminate the triangular kink
+    # in the previous six-section mesh. No affine shear on the shaft.
+    xs=np.unique(np.r_[np.linspace(0,jx,18),np.linspace(jx,w-1.,20),tip_x,20./1397*w])
     src_rows=[]; dst_rows=[]
     for x in xs:
-        u=(x-xs[1])/(jx-xs[1]); center=root+(joint-root)*u
-        cy=np.interp(x,[0,20./1397*w,100./1397*w,jx],[177,177,180,118])*h/290
-        blend=float(smoothstep((u-.65)/.35)); cross=normal*(thickness/160.)*(1-blend)+mat[:,1]*blend
-        if x==jx: center=joint; cy=jy
+        cy=center_y(x)
+        if x<=jx:
+            u=(x-20./1397*w)/(jx-20./1397*w)
+            center=root+(joint-root)*u
+            cross=normal*k
+        else:
+            d=x-jx; blend=float(smoothstep(d/(tip_x[0]-jx)))
+            # Centerline tangent stays aligned at the base, then joins the
+            # two-tip transform. The fork's cross section fans gradually.
+            forward=float(mat[:,0]@axis)
+            center=joint+axis*forward*d+(mat[:,0]-axis*forward)*d*blend
+            cross=normal*k*(1-blend)+mat[:,1]*blend
         src_rows.append([(x,0.),(x,h-1.)]); dst_rows.append([center-cross*cy,center+cross*(h-1.-cy)])
-    src_rows.append([(w-1.,0.),(w-1.,h-1.)]); dst_rows.append([fork(src_rows[-1][0]),fork(src_rows[-1][1])])
     allp=np.asarray(dst_rows); lo=np.floor(allp.min(axis=(0,1))-2).astype(int); hi=np.ceil(allp.max(axis=(0,1))+2).astype(int)
     W,H=(hi-lo)*q
     yy,xx=np.mgrid[:H,:W].astype(np.float32); xx=xx/q+lo[0]; yy=yy/q+lo[1]
@@ -235,10 +254,15 @@ def tongue_contact_texture(src, root, tips, thickness=9.5, quality=2, extension=
         for inds in [(0,1,2),(1,3,2)]:
             a=np.float32(src_rows[i]+src_rows[i+1])[list(inds)]; b=np.float32(dst_rows[i]+dst_rows[i+1])[list(inds)]
             if abs(float((b[1,0]-b[0,0])*(b[2,1]-b[0,1])-(b[1,1]-b[0,1])*(b[2,0]-b[0,0])))<1e-5: continue
-            inv=cv2.getAffineTransform(b,a); sx=inv[0,0]*xx+inv[0,1]*yy+inv[0,2]; sy=inv[1,0]*xx+inv[1,1]*yy+inv[1,2]
-            v=b[1]-b[0]; z=b[2]-b[0]; det=v[0]*z[1]-v[1]*z[0]; dx=xx-b[0,0]; dy=yy-b[0,1]
+            # Rasterize only the triangle's bounding box, not the full canvas.
+            blo=np.maximum(0,np.floor((b.min(axis=0)-lo)*q).astype(int))
+            bhi=np.minimum([W,H],np.ceil((b.max(axis=0)-lo)*q).astype(int)+1)
+            if np.any(bhi<=blo): continue
+            sl=(slice(blo[1],bhi[1]),slice(blo[0],bhi[0])); X=xx[sl]; Y=yy[sl]
+            inv=cv2.getAffineTransform(b,a); sx=inv[0,0]*X+inv[0,1]*Y+inv[0,2]; sy=inv[1,0]*X+inv[1,1]*Y+inv[1,2]
+            v=b[1]-b[0]; z=b[2]-b[0]; det=v[0]*z[1]-v[1]*z[0]; dx=X-b[0,0]; dy=Y-b[0,1]
             t=(dx*z[1]-dy*z[0])/det; s=(v[0]*dy-v[1]*dx)/det
-            mask=(t>=-1e-5)&(s>=-1e-5)&(t+s<=1.00001); mx[mask]=sx[mask]; my[mask]=sy[mask]
+            mask=(t>=-1e-5)&(s>=-1e-5)&(t+s<=1.00001); mx[sl][mask]=sx[mask]; my[sl][mask]=sy[mask]
     return remap(src,mx,my),(int(lo[0]),int(lo[1]),int(hi[0]-lo[0]),int(hi[1]-lo[1]))
 
 

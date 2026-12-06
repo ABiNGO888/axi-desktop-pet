@@ -36,6 +36,7 @@ from colorfix import correct_colors
 import animation_rig as rig
 import sign_animation as sr
 import task_notify
+import sign_text
 from idle_animation import IdleCycle, curious_wrist
 from speech_mouth import MouthMotion, deform as deform_speech_mouth
 from pet_interaction import WakeGate, VoiceSession, caption_content
@@ -46,9 +47,12 @@ from playback_sync import PlaybackState
 from caption_window import CaptionWindow
 from functools import partial
 import hand_animation as ha
+from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
+from file_delete_monitor import TrashMonitor
+import delete_visual
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.7 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.14 · 本地 AI"
 
 
 def load_config():
@@ -115,12 +119,17 @@ class PetWindow(QWidget):
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
+        self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.;self._trash_poll_at=0.;self._trash_monitor=TrashMonitor()
+        self._characters=CharacterRegistry();self._shift=ShiftChange()
         self.scale = cfg.get("scale", 1.0)
         self.drag_pos = None
         self.current = None
         self.pose_paths = {}
         self.tray = None
-        self.auto_follow = cfg.get("mac_auto_follow", False) if sys.platform=="darwin" else cfg.get("auto_follow", True)
+        self.auto_follow = True
+        cfg["auto_follow"]=cfg["mac_auto_follow"]=cfg["always_on_top"]=True
+        cfg.setdefault("settings",{})["showKeyBubbles"]=True
+        cfg.setdefault("letters",{})["enabled"]=True
 
         # 分层 pixmap
         self.body_pm = None
@@ -283,7 +292,7 @@ class PetWindow(QWidget):
         self.tail_next_swap = time.time() + random.uniform(
             *self.tail_cfg.get("swap_interval", [8.0, 20.0]))
 
-        self.show_pose(cfg.get("default_state", "idle"))
+        self.show_pose("idle")
         self._place_initial()
 
         self.monitor = StateMonitor(cfg.get("active_timeout", 1.5))
@@ -309,6 +318,8 @@ class PetWindow(QWidget):
         self.fx_timer = QTimer(self)
         self.fx_timer.timeout.connect(self._tick)
         self.fx_timer.start(int(self.cfg.get("rig", {}).get("render_interval_ms", 33)))
+        if not self.cfg.get("agent_setup",{}).get("seen",False):
+            QTimer.singleShot(900,lambda:self._agent_connect(first=True))
 
     # ---------- 素材 ----------
     def _prepare_assets(self):
@@ -377,7 +388,7 @@ class PetWindow(QWidget):
         self.sign_state="hidden"; self.sign_t=0.; self.sign_cooldown_until=0.
         self._sign_frame=None
         self._task_paths=[];self._task_active=False;self._task_poll_at=0.;self._task_pixmap=None;self._task_index=-1
-        self._ext_paths=[];self._ext_message="";self._ext_source="";self._ext_poll_at=0.
+        self._task_event=None;self._task_text="";self._task_frames={};self._task_spoken=set();self._task_hold_at=None;self._task_voice=False
         ic=self.cfg.get("idle_actions",{})
         self._idle_cycle=IdleCycle(ic.get("wait_seconds",[12.,25.]),ic.get("sleep_seconds",[12.,22.]),ic.get("look_seconds",5.6),curious=ic.get("curious_seconds",6.4),allow_curious=ic.get("curious_enabled",True))
         self._idle_tongue_pm=QPixmap(os.path.join(BASE_DIR,ic.get("tongue_tip_file","assets/props/idle_tongue_tip.png")))
@@ -397,7 +408,7 @@ class PetWindow(QWidget):
 
     # ---------- 状态轮询（33ms 输入帧） ----------
     def _poll_state(self):
-        if not self.auto_follow or getattr(self,"_ai_open",False) or self.sign_state!="hidden":
+        if not self.auto_follow or getattr(self,"_ai_open",False):
             return
         frame = self.monitor.frame()
         self.frame_data = frame
@@ -504,19 +515,30 @@ class PetWindow(QWidget):
             meta=self.arm_sprite_info.get(side,{}); kx=ac.get("sprite_w",.078)*self.scale; hs=ac.get("hand_scale",.93)
             held={ha.canonical(c) for c in frame.get("keys",()) if ha.hand_for(c,kb)==side}
             events=[(p.get("id",0),ha.canonical(p["code"])) for p in frame.get("pulses",()) if ha.hand_for(p.get("code",""),kb)==side and 0<=now*1000-p.get("atMs",0)<rc.get("key_hold_ms",230)]
-            code=channels[side].select(events,held,now,rc.get("hands_release_s",.23)); kp=self._key_pos(code) if code else None
+            # Once the input state leaves typing, discard unfinished visual-only key motions.
+            # Do not let a stale contact delay the resting pose.
+            channel=channels[side]
+            if state != "type":
+                channel.code=None; channel.queue.clear(); channel.contacted=False
+                code=None
+            else:
+                code=channel.select(events,held,now,rc.get("hands_release_s",.23))
+            kp=self._key_pos(code) if code else None
             active=kp is not None; fp=self.finger_press[side]
+            previous=self.__dict__.setdefault("_hand_was_active",{})
+            entering=active and not previous.get(side,False)
+            previous[side]=active
             if len(fp)!=4: fp=self.finger_press[side]=[0.]*4
             wanted=[0.]*4; angles=self.__dict__.setdefault("_wrist_angles",{}); angle=0.
             bends=self.__dict__.setdefault("_elbow_bends",{})
             desired=(-ac.get("typing_elbow_out_px",15.) if active else ac.get("bend_px",1.1))*self.scale
-            bends[side]=bends.get(side,ac.get("bend_px",1.1)*self.scale)+(desired-bends.get(side,ac.get("bend_px",1.1)*self.scale))*rig.ease(15.,dt)
+            bends[side]=desired if entering or not active else bends.get(side,desired)+(desired-bends.get(side,desired))*rig.ease(15.,dt)
             if active:
                 fi=ha.finger_for(code,side); target=(kp["x"]*w,kp["y"]*h)
                 bend=bends[side]
                 # Small rotation toward the key; solve with the same angle drawn below.
                 angle=float(np.clip((target[0]-shoulder[0])*.18,-8.,8.))
-                angles[side]=angles.get(side,0.)+(angle-angles.get(side,0.))*rig.ease(20.,dt)
+                angles[side]=angle if entering else angles.get(side,0.)+(angle-angles.get(side,0.))*rig.ease(20.,dt)
                 # First move to selected key, then flex the selected digit. Compensate
                 # for the changing finger length so the contact stays on that cap.
                 tx,ty=ha.contact_wrist(meta,fi,fp[fi],shoulder,target,side,kx,hs,bend,angles.get(side,0.))
@@ -533,13 +555,13 @@ class PetWindow(QWidget):
                 if self.dozing: ty=ry-.8*self.scale
                 angle=sign*(-12. if pose!=3 else -17.)
                 wanted=[.10*(.5+.5*math.sin(now*.8+i*1.9+idx*2.1)) for i in range(4)]
-                for i,t in enumerate(wanted): fp[i]+=(t-fp[i])*rig.ease(13.,dt)
+                for i,t in enumerate(wanted): fp[i]=t
             target={"x":tx/w,"y":ty/h}; self.hand_target[side]=target
             if self.hand_pos[side] is None:
                 self.hand_pos[side]={"x":rx/w,"y":ry/h}
-            k=rig.ease(rc.get("wrist_response",28.) if active else rc.get("rest_response",5.),dt)
+            k=1.0 if entering or not active else rig.ease(rc.get("wrist_response",28.),dt)
             for axis in ("x","y"): self.hand_pos[side][axis]+=(target[axis]-self.hand_pos[side][axis])*k
-            if not active: angles[side]=angles.get(side,0.)+(angle-angles.get(side,0.))*rig.ease(8.,dt)
+            if not active: angles[side]=angle
             self.hand_press[side]=max(fp) if active else 0.
 
     def _update_mouse_prop(self, frame, now):
@@ -708,6 +730,9 @@ class PetWindow(QWidget):
     # ---------- 帧刷新：脉冲消费 / 字母方块 / 手帧 / 眨眼 ----------
     def _tick(self):
         now = time.time()
+        if now >= getattr(self,"_agent_heartbeat_at",0.):
+            self._agent_heartbeat_at=now+2.
+            task_notify.heartbeat()
         now_ms = now * 1000
         dt = min(.1,max(.001,time.monotonic()-self._motion_clock)); self._motion_clock=time.monotonic()
         self._tick_head_chat()
@@ -720,8 +745,6 @@ class PetWindow(QWidget):
         self._tick_idle_actions()
         sign_busy=self.sign_state!="hidden"
         focused=self._chat_focus() or sign_busy
-        if sign_busy:
-            self._quiet_pose(now)
         if self.auto_follow or sign_busy:
             want = 1.0 if now_ms < self.tongue_until else 0.0
             self.tongue_t += (want-self.tongue_t)*rig.ease(19. if want else 12.,dt)
@@ -730,14 +753,28 @@ class PetWindow(QWidget):
         mouse_codes = {"MouseLeft", "MouseMiddle", "MouseRight", "WheelUp", "WheelDown"}
 
         # 消费新脉冲 -> 字母方块（鼠标键/滚轮不弹字符）
-        show_bub = self.settings.get("showKeyBubbles", True) and self.letters_cfg.get("enabled", True)
+        show_bub = True
         if frame:
             for p in frame["pulses"]:
                 if p["id"] > self.last_pulse_id and show_bub and p["code"] not in mouse_codes:
                     label = p.get("label") or p["code"]
+                    # Keyboard events (including Backspace/Delete) only drive key bubbles.
+                    # File-delete animation is triggered exclusively by a confirmed file-delete
+                    # event in the Agent mailbox, never by text editing or typing cancellation.
                     self._spawn_tile(label, p["id"], now_ms, p["code"])
-            self.last_pulse_id = max([p["id"] for p in frame["pulses"]], default=self.last_pulse_id)
+            self.last_pulse_id = max(self.last_pulse_id, max([p["id"] for p in frame["pulses"]], default=0))
 
+        mono=time.monotonic()
+        if mono>=self._delete_poll_at:
+            self._delete_poll_at=mono+.35
+            if task_notify.consume_deletions():self._delete_action.request(mono)
+        # The trash-throw animation is reserved for a real, authorized deletion
+        # reported by an Agent via axi_deleted (consume_deletions above).
+        # Watching the OS Recycle Bin made unrelated system deletions trigger it
+        # constantly, so that automatic polling is intentionally disabled.
+        eligible=(self.sign_state=="hidden" and not self._chat_focus() and not self._queued_wake and self.drag_pos is None and self._shift.start is None)
+        self._delete_pose=self._delete_action.step(mono,eligible and self._shift.current=="axi")
+        self._shift.step(mono,eligible and self._delete_pose is None)
         # Tiny torso compression, seat is kept fixed by the skinning field.
         self.body_bob += (1.2*max(self.hand_press.values())-self.body_bob)*rig.ease(12.,dt)
 
@@ -783,6 +820,8 @@ class PetWindow(QWidget):
         # 打瞌睡时缓慢呼吸起伏
         if focused and self.current!="type":
             self.eye_mode="normal";self.dozing=False;self.idle_accum=0.
+        if self._delete_pose is not None:
+            self.eye_mode="focus";self.dozing=False
         if self.dozing:
             self.body_bob += (1.0 + 1.1 * math.sin(now * 1.35) - self.body_bob)*rig.ease(5.,dt)
             if self.doze_start is None:
@@ -838,7 +877,7 @@ class PetWindow(QWidget):
             self.tail_flip+=(self.tail_flip_target-self.tail_flip)*rig.ease(tc.get("flip_speed",2.2),dt)
             self._tail_curl+=(self._tail_curl_target-self._tail_curl)*rig.ease(2.0,dt)
 
-        if not self.auto_follow or sign_busy:
+        if not self.auto_follow:
             self._update_hand_targets(self.current,None,now)
         self._update_blink(now)
         self._sync_chat_caption()
@@ -854,8 +893,8 @@ class PetWindow(QWidget):
             os.replace(tmp, os.path.join(BASE_DIR, "window_shot.png"))
 
     def _spawn_tile(self, ch, pulse_id, now_ms, code):
-        if len(self.tiles) >= self.letters_cfg.get("max_tiles", 7):
-            return
+        if len(self.tiles) >= max(1,self.letters_cfg.get("max_tiles", 7)):
+            self.tiles.pop(0)
         w = self._content_width()
         ax = self.letters_cfg.get("anchor_x", 0.5) * w
         ay = self.letters_cfg.get("anchor_y", 0.72) * (self.body_h or self.height())
@@ -1071,12 +1110,9 @@ class PetWindow(QWidget):
         index=sr.frame_index(self.sign_t,len(frames))
         im=frames[index]
         if self._task_active and not front:
-            if self._task_index!=index:
-                self._task_pixmap=QPixmap(os.path.join(BASE_DIR,'assets/props/task_sign',self._sign_manifest['frames'][index]));self._task_index=index
-            if self._task_pixmap is not None and not self._task_pixmap.isNull():im=self._task_pixmap
-        elif getattr(self,"_ext_paths",[]) and not front:
-            # External/AI-connected notification: use same frames but with different caption
-            pass  # Frames stay the same, caption handled in _sync_chat_caption
+            if index not in self._task_frames:
+                self._task_frames[index]=sign_text.render(im,self._sign_manifest,index,self._task_text)
+            im=self._task_frames[index]
         p.save();p.setTransform(QTransform(),False)
         p.setRenderHint(QPainter.SmoothPixmapTransform,True)
         m=self._sign_manifest
@@ -1085,6 +1121,11 @@ class PetWindow(QWidget):
         px,py=m["pivot"];cw,ch=m["canvas"]
         p.drawPixmap(QRectF(sx-px*k,sy-py*k,cw*k,ch*k),im,QRectF(im.rect()))
         p.restore()
+        if (not front and self._task_active and self.sign_state=='hold' and self._task_paths
+                and self._task_event and self._task_event.get('verify_agent') and self.isVisible()):
+            # Only record after drawing the full board, never at queue/animation start.
+            try:task_notify.mark_verification_painted(self._task_paths[0].parent,self._task_event)
+            except OSError:pass
 
     def _sign_arm_opacity(self,side):
         if side!="right" or self.sign_state=="hidden" or not self._sign_texture:return 1.
@@ -1255,8 +1296,22 @@ class PetWindow(QWidget):
         return QPixmap.fromImage(img.copy())
 
     # ---------- 绘制 ----------
-    def paintEvent(self, event):
-        p = QPainter(self)
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing);p.setRenderHint(QPainter.SmoothPixmapTransform)
+        renderer=self._characters.entries[self._shift.current][1]
+        if self._shift.start is not None:
+            # Render each character into a transparent buffer; existing rig resets its transform.
+            pm=QPixmap(self.size());pm.fill(Qt.transparent);q=QPainter(pm)
+            q.setRenderHint(QPainter.Antialiasing);q.setRenderHint(QPainter.SmoothPixmapTransform)
+            if renderer is None:self._paint_axi_scene(q)
+            else:renderer(self,q)
+            q.end();p.drawPixmap(int(self._shift.offset(time.monotonic(),self.width())),0,pm)
+        elif renderer is None:self._paint_axi_scene(p)
+        else:renderer(self,p)
+        self._draw_tiles(p);p.end()
+
+    def _paint_axi_scene(self,p):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
 
@@ -1297,8 +1352,7 @@ class PetWindow(QWidget):
         self._draw_lip(p)
         self._draw_zzz(p)
         p.restore()
-        self._draw_tiles(p)
-        p.end()
+        delete_visual.draw(p,self._delete_pose,self._content_width(),self.height())
 
     def _scale_pt_win(self, x, y):
         """窗口坐标 -> 人物缩放后的窗口坐标（底部中心为锚点）。"""
@@ -1352,6 +1406,9 @@ class PetWindow(QWidget):
             shoulder=self._arm_body_anchor(side,"shoulder_uv")
             ht=self.hand_pos.get(side)
             hx,hy=(ht["x"]*w,ht["y"]*h) if ht else self._arm_body_anchor(side,"rest_uv")
+            deleting=side=="right" and self._delete_pose is not None
+            if deleting:
+                wx,wy=self._delete_pose["wrist"];hx,hy=wx*w,wy*h
             press=float(self.hand_press.get(side,0.))  # contact solver already compensates finger flex
             fp=list(self.finger_press.get(side,[0.]*4)); fp=(fp+[0.]*4)[:4]
             if max(fp)<.001 and press>0.: fp=[press,press*.72,press*.86,press*.55]
@@ -1360,6 +1417,7 @@ class PetWindow(QWidget):
             bend=getattr(self,"_elbow_bends",{}).get(side,ac.get("bend_px",1.1)*self.scale)
             angle=getattr(self,"_wrist_angles",{}).get(side,0.)
             u=self._curious_amount()
+            if deleting:fp=[.65]*4;press=0.;u=0.;angle=-.35
             p.setOpacity(opacity*(1-u))
             # Negative bend creates an outward elbow while typing.
             out,rect=rig.skin_user_limb(src,centers,meta,shoulder,(hx,hy),1 if side=="left" else -1,fp,kx,ac.get("hand_scale",.93),bend,angle,rc.get("skin_quality",2),rc.get("finger_flex",.22))
@@ -2409,61 +2467,88 @@ class PetWindow(QWidget):
         if self._sign_texture is None:return
         mono=time.monotonic()
         self.sign_state,self.sign_t=self._sign_cycle.sample(mono)
+        settings=self.cfg.get('agent_notifications',{})
         if self.sign_state=='hidden' and self._task_active:
-            self._task_active=False;self._task_pixmap=None;self._task_index=-1
+            self._task_active=False;self._task_pixmap=None;self._task_index=-1;self._task_frames={};self._task_event=None
+        if self._task_active and self.sign_state=='hold':
+            if getattr(self,'_task_hold_at',None) is None:self._task_hold_at=mono
+            event=getattr(self,'_task_event',None) or {}
+            seconds=0 if event.get('verify_agent') else settings.get('hold_seconds',0) # test sign remains until acknowledged
+            if seconds and mono-self._task_hold_at>=seconds:self._ack_task()
+            elif settings.get('voice',True) and self._task_paths and str(self._task_paths[0]) not in getattr(self,'_task_spoken',set()) and not self._chat_focus() and not getattr(self,'_ai_open',False):
+                self._start_task_voice(settings)
         if mono>=self._task_poll_at:
             self._task_poll_at=mono+.35
-            if not self._task_active and self.sign_state=='hidden' and not self._chat_focus() and not getattr(self,'_ai_open',False) and not self._queued_wake:
-                paths=task_notify.pending()
-                if paths and self._sign_cycle.trigger(mono,persistent=True):
-                    self._task_paths=paths;self._task_active=True;self.sign_state='rise';self.sign_t=0.;self._quiet_pose(now)
-        # External notifications (ANGIN, etc.)
-        if mono>=getattr(self,'_ext_poll_at',0):
-            self._ext_poll_at=mono+1.0
-            if self.sign_state=='hidden' and not self._chat_focus() and not getattr(self,'_ai_open',False) and not self._queued_wake and not self._task_active:
-                try:
-                    import external_notify
-                    paths=external_notify.pending()
-                    if paths:
-                        data=external_notify.read_notification(paths[0])
-                        if data:
-                            self._ext_message=data.get('message','外部通知')
-                            self._ext_source=data.get('source','external')
-                            self._ext_paths=[paths[0]]
-                            if self._sign_cycle.trigger(mono,persistent=True):
-                                self.sign_state='rise';self.sign_t=0.;self._quiet_pose(now)
-                except Exception:
-                    pass
+            if not self._task_active and self.sign_state=='hidden' and not self._chat_focus() and not getattr(self,'_ai_open',False) and not self._queued_wake and getattr(getattr(self,"_shift",None),"start",None) is None and getattr(self,"_delete_pose",None) is None:
+                for path in task_notify.pending():
+                    event=task_notify.read(path)
+                    if event and task_notify.accepted(event,settings) and self._sign_cycle.trigger(mono,persistent=True):
+                        self._task_paths=[path];self._task_event=event;self._task_text=task_notify.board_text(event,settings);self._task_frames={};self._task_hold_at=None
+                        self._task_active=True;self.sign_state='rise';self.sign_t=0.
+                        task_notify.receipt(path.parent,'displayed',event)
+                        break
 
-    def _simulate_task(self):
-        task_notify.publish()
+    def _start_task_voice(self,settings):
+        self._local_wake_retry_at=time.monotonic()+1.
+        if not self._local_wake.pause(timeout=0.):return
+        from language_policy import preferred_locale,base_language,localize
+        import local_ai
+        locale=preferred_locale(self.cfg);language=base_language(locale)
+        text=localize(task_notify.speech_text(self._task_event,settings,language),language,locale)
+        self._task_spoken.add(str(self._task_paths[0]));self._task_voice=True
+        self._voice_caption_cancelled=False
+        self._sentence_playback.reset();self._playback.reset()
+        def runner(key,persona,voice,seconds,stop,events):local_ai.speak(text,stop,events)
+        self._voice_session=VoiceSession(runner,None,local_ai.PERSONA,None,30)
 
-    def _simulate_external(self):
-        try:
-            import external_notify
-            external_notify.publish("ANGIN 联动测试：任务已完成", "ANGIN")
-        except Exception:
-            pass
+    def _simulate_task(self, status='completed'):
+        task_notify.publish(status=status,source='Test',title='測試通知')
 
     def _ack_task(self):
         if not self._task_active or self._sign_cycle.released is not None:return False
-        # Acknowledge only the notifications represented by this sign; later arrivals remain queued.
-        if self._task_paths:
-            task_notify.acknowledge(self._task_paths);self._task_paths=[]
-        if self._ext_paths:
-            try:
-                import external_notify
-                external_notify.acknowledge(self._ext_paths)
-            except Exception:
-                pass
-            self._ext_paths=[];self._ext_message="";self._ext_source=""
+        if getattr(self,"_task_voice",False) and self._voice_session is not None:self._voice_session.cancel()
+        task_notify.acknowledge(self._task_paths)
+        for path in self._task_paths:self._task_spoken.discard(str(path))
+        self._task_paths=[]
         self._sign_cycle.release(time.monotonic());self._wake_gate.reset();self.update();return True
+
+    def _agent_settings(self):
+        from agent_settings import edit
+        result=edit(self)
+        if result is not None:self.cfg['agent_notifications']=result;save_config(self.cfg)
+
+    def register_character(self,key,name,renderer):
+        """Register a trusted IP renderer implementing the shared scene contract."""
+        self._characters.register(key,name,renderer)
+        if self.tray:self.tray.setContextMenu(self._tray_menu())
+
+    def _save_agent_setup(self):
+        save_config(self.cfg)
+
+    def _agent_connect(self,first=False):
+        from agent_connect import show
+        show(self,first)
+
+    def _agent_guide(self):
+        from agent_guide import show
+        show(self)
+
+    def _agent_diagnostics(self):
+        from agent_guide import show_diagnostics
+        show_diagnostics(self)
+
+    def _task_details(self):
+        from PySide6.QtWidgets import QMessageBox
+        event=getattr(self,'_task_event',None)
+        if not event:QMessageBox.information(self,'任務通知','目前沒有正在顯示的通知。');return
+        box=QMessageBox(self);box.setWindowTitle('任務通知');box.setTextFormat(Qt.PlainText)
+        box.setText('來源：'+event['source']+'\n任務：'+event['title']+'\n狀態：'+event['status']+'\n'+event['summary']);box.exec()
 
     def _tick_idle_actions(self):
         mono=time.monotonic()
         eligible=(self.current=="idle" and self.drag_pos is None and self._head_press is None
                   and not self._chat_focus() and not self._queued_wake and not getattr(self,"_ai_open",False)
-                  and not self.settings.get("paused",False))
+                  and not self.settings.get("paused",False) and getattr(self,"_delete_pose",None) is None and getattr(getattr(self,"_shift",None),"start",None) is None)
         allow_sign=bool(self._sign_texture) and self.cfg.get("sign",{}).get("auto_idle",True)
         self.idle_action=self._idle_cycle.step(mono,eligible,self.sign_state!="hidden",allow_sign)
         if self.idle_action=="sign":
@@ -2472,7 +2557,7 @@ class PetWindow(QWidget):
         self._idle_gaze=self._idle_cycle.gaze(mono)
         self._curious_weight=self._idle_cycle.curious_weight(mono)
         target=float(eligible and self.sign_state=="hidden" and self.idle_action=="rest" and self.cfg.get("idle_actions",{}).get("prefer_folded_hands",True))
-        self._rest_arm_weight+=(target-self._rest_arm_weight)*.18
+        self._rest_arm_weight=target  # no typing/rest crossfade
 
     def _draw_zzz(self, p):
         """睡眠 ZZZ 靠在头侧，位置跟随头部变形，短距离漂浮。"""
@@ -2495,8 +2580,6 @@ class PetWindow(QWidget):
 
     def _draw_tiles(self, p):
         lc = self.letters_cfg
-        if not lc.get("enabled", True):
-            return
         height = lc.get("height", 25)
         pad_x = lc.get("pad_x", 18)
         min_w = lc.get("min_width", 28)
@@ -2549,6 +2632,10 @@ class PetWindow(QWidget):
 
     # ---------- 初始位置 ----------
     def _place_initial(self):
+        saved=self.cfg.get("window_position")
+        if isinstance(saved,list) and len(saved)==2 and all(isinstance(n,int) for n in saved):
+            point=QPoint(*saved)
+            if any(screen.availableGeometry().contains(point) for screen in QApplication.screens()):self.move(point);return
         mode = self.cfg.get("initial_position", "bottom-right")
         screen = QApplication.primaryScreen().availableGeometry()
         if mode == "bottom-right":
@@ -2565,7 +2652,7 @@ class PetWindow(QWidget):
         self._wake_gate.reset();self._notice_until=0.
         if self._sign_cycle.trigger(time.monotonic()):
             self._idle_cycle.reset(time.monotonic());self.idle_action="rest";self._idle_gaze=(0.,0.)
-            self.sign_state="rise";self.sign_t=0.;self._quiet_pose(time.time());self.update()
+            self.sign_state="rise";self.sign_t=0.;self.update()
 
     # ---------- 头部唤醒与字幕 ----------
     def _chat_focus(self):
@@ -2666,10 +2753,12 @@ class PetWindow(QWidget):
         # after the conversation. A promotional sign can simply be interrupted.
         self._sign_cycle.interrupt()
         self.sign_state="hidden";self.sign_t=0.
-        self._task_active=False;self._task_paths=[];self._task_pixmap=None;self._task_index=-1
+        self._task_active=False;self._task_paths=[];self._task_pixmap=None;self._task_index=-1;self._task_frames={};self._task_event=None
         self.update()
 
     def _direct_voice(self):
+        if getattr(self,"_task_voice",False) and self._voice_session is not None:
+            self._voice_session.cancel();self._interrupt_sign_for_voice();self._queued_wake=True;return
         if self._voice_session is not None or getattr(self,"_ai_open",False):return
         self._wake_gate.reset()
         self._interrupt_sign_for_voice()
@@ -2757,19 +2846,13 @@ class PetWindow(QWidget):
                 self._set_voice_level(0. if session.stop.is_set() else value)
                 if self._ai_voice_level>.035 and not session.stop.is_set():self._voice_status="正在回答…"
                 elif self._voice_status=="正在回答…":self._voice_status="正在聆听…"
-            elif kind=="ai_connected":
-                # AI 连接成功：触发举牌提示
-                if self.sign_state=='hidden' and self._sign_cycle.trigger(time.monotonic(), persistent=True):
-                    self._ext_message = value.get('message', 'AI 对话已就绪')
-                    self._ext_source = value.get('source', 'local')
-                    self._ext_paths = []
-                    self.sign_state='rise';self.sign_t=0.;self._quiet_pose(time.time())
             elif kind=="error":
                 self._last_local_error=str(value);self._wake_greeting_text=""
                 print(VERSION_LABEL+" · "+str(value),flush=True)
                 self._sentence_playback.reset();self._playback.reset();self._reset_voice_mouth();self._notice_chat(str(value),5.);self._greeting_until=0.
             elif kind=="worker_done":
-                self._voice_session=None;self._wake_greeting_text="";self._local_wake_retry_at=time.monotonic()+1.;self._reset_voice_mouth();self._greeting_until=0.
+                if getattr(self,"_task_voice",False):self._playback.reset();self._sentence_playback.reset()
+                self._voice_session=None;self._task_voice=False;self._wake_greeting_text="";self._local_wake_retry_at=time.monotonic()+1.;self._reset_voice_mouth();self._greeting_until=0.
                 self._voice_status="";self._voice_language="";self._pending_language=None
                 if self.tray is not None:self.tray.setToolTip(VERSION_LABEL+" · "+("正在恢复离线监听…" if self.cfg.get("local_wake",{}).get("enabled",True) else "本地语音唤醒已关闭"))
                 self._subtitle_until=max(self._subtitle_until,time.monotonic()+4.)
@@ -2810,13 +2893,9 @@ class PetWindow(QWidget):
         if self.sign_state != "hidden":
             if self._wake_gate.pending(now):self._caption_window.sync("？");return
             if getattr(self,"_task_active",False):self._caption_window.sync("");return
-            if getattr(self,"_ext_paths",[]):
-                # External/AI-connected notification
-                promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}),getattr(self,"_ext_message",""))
-                if promo:self._caption_window.sync(promo, fixed_lines=True)
-            else:
-                promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}))
-                if promo:self._caption_window.sync(promo, fixed_lines=True)
+            promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}))
+            if promo:self._caption_window.sync(promo, fixed_lines=True)
+            else:self._caption_window.sync("？" if self._wake_gate.pending(now) else "")
             return
         # Only the deliberate first-click prompt is allowed besides replies.
         if getattr(self,"_queued_wake",False):
@@ -2839,7 +2918,8 @@ class PetWindow(QWidget):
     # ---------- 点击与拖拽 ----------
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            if getattr(self,"_task_active",False) and self._ack_task():e.accept();return
+            if getattr(self,"_task_active",False):
+                self._task_press=e.globalPosition().toPoint();self.drag_pos=self._task_press-self.frameGeometry().topLeft();self._head_press=None;e.accept();return
             lp=e.position();kb_rect=self.keyboard_prop_rect
             self._idle_cycle.reset(time.monotonic());self.idle_action="rest";self._idle_gaze=(0.,0.)
             self._wf_pause_until=time.time()+4.
@@ -2854,17 +2934,7 @@ class PetWindow(QWidget):
             self.show_menu(e.globalPosition().toPoint())
 
     def mouseDoubleClickEvent(self,e):
-        # 双击头部直接开启 AI 对话
-        if self._head_hit(e.position()):
-            if self._voice_session is not None:
-                self._voice_caption_cancelled=True;self._wake_greeting_text="";self._voice_session.cancel();self._sentence_playback.reset();self._playback.reset();self._reset_voice_mouth();self._voice_status="正在结束对话…";self._greeting_until=0.
-            else:
-                self._wake_gate.reset()
-                self._interrupt_sign_for_voice()
-                self._start_head_voice()
-            e.accept()
-            return
-        # 非头部区域双击走普通逻辑
+        # Qt sends this INSTEAD of the second press for fast double-clicks.
         self.mousePressEvent(e)
 
     def mouseMoveEvent(self,e):
@@ -2872,14 +2942,19 @@ class PetWindow(QWidget):
             if (e.globalPosition().toPoint()-self._head_press).manhattanLength()>=QApplication.startDragDistance():
                 self.drag_pos=self._head_press-self.frameGeometry().topLeft();self._head_press=None
         if self.drag_pos is not None and e.buttons() & Qt.LeftButton:
+            if getattr(self,"_task_press",None) is not None and (e.globalPosition().toPoint()-self._task_press).manhattanLength()<QApplication.startDragDistance():return
             self.move(e.globalPosition().toPoint()-self.drag_pos)
 
     def mouseReleaseEvent(self,e):
         if e.button()!=Qt.LeftButton:return
+        if getattr(self,"_task_press",None) is not None:
+            press=self._task_press;self._task_press=None
+            if (e.globalPosition().toPoint()-press).manhattanLength()<QApplication.startDragDistance():self._ack_task();self.drag_pos=None;e.accept();return
         if self._head_press is not None:
             if (e.globalPosition().toPoint()-self._head_press).manhattanLength()<QApplication.startDragDistance() and self._head_hit(e.position()):
                 self._head_click()
             self._head_press=None
+        if self.drag_pos is not None and hasattr(self,"cfg"):self.cfg["window_position"]=[self.x(),self.y()];save_config(self.cfg)
         self.drag_pos=None;self._wf_pause_until=time.time()+4.;e.accept()
 
     # ---------- Ctrl + 滚轮 调大小 ----------
@@ -2890,11 +2965,14 @@ class PetWindow(QWidget):
         delta = e.angleDelta().y()
         if delta == 0:
             return
+        self._resize_display(14 if delta > 0 else -14)
+        e.accept()
+
+    def _resize_display(self, step):
         cur = int(self.cfg.get("display_size", 320))
-        new = cur + (14 if delta > 0 else -14)
+        new = cur + step
         new = max(150, min(900, new))
         if new == cur:
-            e.accept()
             return
         self.cfg["display_size"] = new
         geo = self.geometry()
@@ -2902,8 +2980,8 @@ class PetWindow(QWidget):
         self.show_pose(self.current)
         self.move(cx - self._content_width() // 2, by - self.height())
         self.update()
+        self.cfg["window_position"]=[self.x(),self.y()]
         save_config(self.cfg)
-        e.accept()
 
     def open_ai_settings(self):
         if getattr(self,"_ai_open",False): return
@@ -2936,91 +3014,47 @@ class PetWindow(QWidget):
             self.toggle_follow(previous)
 
     # ---------- 菜单 ----------
-    def show_menu(self, pos):
-        menu = QMenu(self)
-        pose_menu = menu.addMenu("姿态")
-        for p in self.cfg["poses"]:
-            act = QAction(p["label"], self)
-            act.setCheckable(True)
-            act.setChecked(self.current == p["id"])
-            act.triggered.connect(lambda _=False, s=p["id"]: self.show_pose(s))
-            pose_menu.addAction(act)
+    def show_menu(self,pos):
+        menu=self._common_menu(self);menu.exec(pos)
 
-        follow = QAction("自动跟随键鼠", self)
-        follow.setCheckable(True)
-        follow.setChecked(self.auto_follow)
-        follow.triggered.connect(self.set_follow_preference)
-        menu.addAction(follow)
-        bubbles=QAction("显示按键字符气泡（可选）",menu)
-        bubbles.setCheckable(True);bubbles.setChecked(bool(self.settings.get("showKeyBubbles",False)))
-        bubbles.triggered.connect(self.set_key_bubbles);menu.addAction(bubbles)
-        idle_sign=QAction("随机待机举牌（小游戏二维码）",menu)
-        idle_sign.setCheckable(True);idle_sign.setChecked(bool(self.cfg.get("sign",{}).get("auto_idle",False)))
-        idle_sign.triggered.connect(self.set_idle_sign);menu.addAction(idle_sign)
-
-        top = QAction("置顶", self)
-        top.setCheckable(True)
-        top.setChecked(self.windowFlags() & Qt.WindowStaysOnTopHint)
-        top.triggered.connect(self.toggle_topmost)
-        menu.addAction(top)
-
-        zoom_in = QAction("放大", self)
-        zoom_in.triggered.connect(lambda: self.zoom(1.15))
-        menu.addAction(zoom_in)
-        zoom_out = QAction("缩小", self)
-        zoom_out.triggered.connect(lambda: self.zoom(1 / 1.15))
-        menu.addAction(zoom_out)
-
+    def _common_menu(self,parent=None):
+        menu=QMenu(parent)
+        def action(container,label,fn):
+            a=container.addAction(label);a.triggered.connect(lambda checked=False:fn());return a
+        def toggle(label,value,fn):
+            a=menu.addAction(label);a.setCheckable(True);a.setChecked(value);a.toggled.connect(fn)
+        toggle('隨機待機舉牌（小遊戲）',bool(self.cfg.get('sign',{}).get('auto_idle',False)),self.set_idle_sign)
+        toggle('自動語音喚醒（阿西阿西）',bool(self.cfg.get('local_wake',{}).get('enabled',True)),self._toggle_local_wake)
+        action(menu,'立即語音對話',self._direct_voice)
         menu.addSeparator()
-        version_act = QAction(VERSION_LABEL, menu)
-        version_act.setEnabled(False)
-        menu.addAction(version_act)
-        wake_act = QAction("自动麦克风监听（阿西阿西唤醒）", menu)
-        wake_act.setCheckable(True)
-        wake_act.setChecked(bool(self.cfg.get("local_wake",{}).get("enabled",True)))
-        wake_act.triggered.connect(self._toggle_local_wake)
-        menu.addAction(wake_act)
-        wake_status = QAction("语音唤醒状态 / 麦克风检查", menu)
-        wake_status.triggered.connect(self._show_local_wake_status)
-        menu.addAction(wake_status)
-        direct_act = QAction("立即语音对话（无需唤醒词）", menu)
-        direct_act.triggered.connect(self._direct_voice)
-        menu.addAction(direct_act)
-        ai_act = QAction("本地 AI 对话 / 设置", self)
-        ai_act.triggered.connect(self.open_ai_settings)
-        menu.addAction(ai_act)
-        sources_act=QAction("最近網路搜尋來源", menu)
-        sources_act.triggered.connect(self._show_web_sources);menu.addAction(sources_act)
-        task_act=QAction("测试：任务已完成（点击阿蜥收牌）",self)
-        task_act.triggered.connect(self._simulate_task);menu.addAction(task_act)
-        ext_act=QAction("测试：外部联动通知（ANGIN等）",self)
-        ext_act.triggered.connect(self._simulate_external);menu.addAction(ext_act)
-        quit_act = QAction("退出", self)
-        quit_act.triggered.connect(QApplication.quit)
-        menu.addAction(quit_act)
-        menu.exec(pos)
+        action(menu,'放大（Ctrl＋滾輪向上）',partial(self._resize_display,14))
+        action(menu,'縮小（Ctrl＋滾輪向下）',partial(self._resize_display,-14))
+        menu.addSeparator();agent=menu.addMenu('AI Agent 任務連動')
+        action(agent,'一鍵連動 / 修復配置',self._agent_connect)
+        action(agent,'連動設定 / 自訂牌面文字',self._agent_settings)
+        action(agent,'連動教學 / 複製配置',self._agent_guide)
+        action(agent,'查看目前任務詳情',self._task_details)
+        action(agent,'通知收件診斷 / 複製紀錄',self._agent_diagnostics)
+        tests=agent.addMenu('測試通知')
+        for status,label in task_notify.DEFAULTS.items():action(tests,label,partial(self._simulate_task,status))
+        ip=menu.addMenu('角色 IP / 換班')
+        for key,(name,_) in self._characters.entries.items():
+            a=action(ip,name,partial(self._shift.request,key,self._characters));a.setCheckable(True);a.setChecked(key==self._shift.current)
+        if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
+        settings=menu.addMenu('設定')
+        action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
+        action(settings,'語音喚醒狀態 / 麥克風檢查',self._show_local_wake_status)
+        action(settings,'最近網路搜尋來源',self._show_web_sources)
+        menu.addSeparator();version=menu.addAction(VERSION_LABEL);version.setEnabled(False)
+        action(menu,'退出',QApplication.quit);return menu
 
     def zoom(self, factor):
         self.scale = max(0.3, min(3.0, self.scale * factor))
         self.show_pose(self.current)
 
-    def set_key_bubbles(self, checked):
-        self.settings["showKeyBubbles"]=bool(checked)
-        self.cfg["settings"]=self.settings
-        if not checked:self.tiles.clear()
-        save_config(self.cfg)
-        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
-
     def set_idle_sign(self, checked):
         self.cfg.setdefault("sign",{})["auto_idle"]=bool(checked)
         save_config(self.cfg)
-        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
-
-    def set_follow_preference(self, checked):
-        if getattr(self,"_ai_open",False):return
-        self.cfg["mac_auto_follow" if sys.platform=="darwin" else "auto_follow"]=bool(checked)
-        save_config(self.cfg)
-        self.toggle_follow(checked)
         if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
     def toggle_follow(self, checked):
@@ -3036,15 +3070,6 @@ class PetWindow(QWidget):
             self.finger_press={"left":[0.]*4,"right":[0.]*4}
             self._hand_channels={s:ha.HandChannel(s) for s in ("left","right")}
 
-    def toggle_topmost(self, checked):
-        flags = self.windowFlags()
-        if checked:
-            flags |= Qt.WindowStaysOnTopHint
-        else:
-            flags &= ~Qt.WindowStaysOnTopHint
-        self.setWindowFlags(flags)
-        self.show()
-
     # ---------- 托盘 ----------
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self)
@@ -3052,53 +3077,7 @@ class PetWindow(QWidget):
         self.tray.setContextMenu(self._tray_menu())
 
     def _tray_menu(self):
-        menu = QMenu()
-        pose_menu = menu.addMenu("姿态")
-        for p in self.cfg["poses"]:
-            act = QAction(p["label"], self)
-            act.setCheckable(True)
-            act.setChecked(self.current == p["id"])
-            act.triggered.connect(lambda _=False, s=p["id"]: self.show_pose(s))
-            pose_menu.addAction(act)
-        follow = QAction("自动跟随键鼠", self)
-        follow.setCheckable(True)
-        follow.setChecked(self.auto_follow)
-        follow.triggered.connect(self.set_follow_preference)
-        menu.addAction(follow)
-        bubbles=QAction("显示按键字符气泡（可选）",menu)
-        bubbles.setCheckable(True);bubbles.setChecked(bool(self.settings.get("showKeyBubbles",False)))
-        bubbles.triggered.connect(self.set_key_bubbles);menu.addAction(bubbles)
-        idle_sign=QAction("随机待机举牌（小游戏二维码）",menu)
-        idle_sign.setCheckable(True);idle_sign.setChecked(bool(self.cfg.get("sign",{}).get("auto_idle",False)))
-        idle_sign.triggered.connect(self.set_idle_sign);menu.addAction(idle_sign)
-        menu.addSeparator()
-        version_act = QAction(VERSION_LABEL, menu)
-        version_act.setEnabled(False)
-        menu.addAction(version_act)
-        wake_act = QAction("自动麦克风监听（阿西阿西唤醒）", menu)
-        wake_act.setCheckable(True)
-        wake_act.setChecked(bool(self.cfg.get("local_wake",{}).get("enabled",True)))
-        wake_act.triggered.connect(self._toggle_local_wake)
-        menu.addAction(wake_act)
-        wake_status = QAction("语音唤醒状态 / 麦克风检查", menu)
-        wake_status.triggered.connect(self._show_local_wake_status)
-        menu.addAction(wake_status)
-        direct_act = QAction("立即语音对话（无需唤醒词）", menu)
-        direct_act.triggered.connect(self._direct_voice)
-        menu.addAction(direct_act)
-        ai_act = QAction("本地 AI 对话 / 设置", self)
-        ai_act.triggered.connect(self.open_ai_settings)
-        menu.addAction(ai_act)
-        sources_act=QAction("最近網路搜尋來源", menu)
-        sources_act.triggered.connect(self._show_web_sources);menu.addAction(sources_act)
-        task_act=QAction("测试：任务已完成（点击阿蜥收牌）",self)
-        task_act.triggered.connect(self._simulate_task);menu.addAction(task_act)
-        ext_act=QAction("测试：外部联动通知（ANGIN等）",self)
-        ext_act.triggered.connect(self._simulate_external);menu.addAction(ext_act)
-        quit_act = QAction("退出", self)
-        quit_act.triggered.connect(QApplication.quit)
-        menu.addAction(quit_act)
-        return menu
+        return self._common_menu()
 
 
 def main():
@@ -3106,7 +3085,7 @@ def main():
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.3")
+    app.setApplicationVersion("2.6.14")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
     win.setWindowTitle(VERSION_LABEL)

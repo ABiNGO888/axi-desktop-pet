@@ -90,25 +90,15 @@ def ollama_cli():
 def reuse_nearby_models():
     """Copy complete models from a nearby older AXI directory, never modify the old copy."""
     candidates=[]
-    search_roots = [BASE.parent, BASE.parent.parent, BASE.parent.parent.parent]
-    # Also check sibling directories of BASE's ancestors
-    for parent in (BASE.parent, BASE.parent.parent, BASE.parent.parent.parent):
+    for parent in (BASE.parent,BASE.parent.parent):
         try:
-            if parent == parent.parent: continue
-            # Check parent's siblings (uncles)
-            for uncle in parent.parent.iterdir():
-                if uncle.is_dir() and not uncle.is_symlink() and uncle != parent:
-                    search_roots.append(uncle)
-        except OSError: continue
-    
-    for root in dict.fromkeys(search_roots):
-        try:
-            for child in root.iterdir():
-                if not child.is_dir() or child.is_symlink(): continue
-                if child.name in ('axi_v260','axi_v261','axi_v262','axi_v263','axi_v264','axi_v265','axi_v266','axi_v267'): candidates.append(child)
+            if parent == parent.parent:continue
+            for child in parent.iterdir():
+                if not child.is_dir() or child.is_symlink():continue
+                if child.name in ('axi_v260','axi_v261','axi_v262','axi_v263','axi_v264','axi_v265','axi_v266'):candidates.append(child)
                 elif any(t in child.name.lower() for t in ('阿蜥','axi','2.6.')):
-                    candidates.extend(child/n for n in ('axi_v260','axi_v261','axi_v262','axi_v263','axi_v264','axi_v265','axi_v266','axi_v267') if (child/n).is_dir())
-        except OSError: continue
+                    candidates.extend(child/n for n in ('axi_v260','axi_v261','axi_v262','axi_v263','axi_v264','axi_v265','axi_v266') if (child/n).is_dir())
+        except OSError:continue
     for _,name in PACKAGES:
         target=ROOT/name
         if ready(name,target):continue
@@ -116,7 +106,7 @@ def reuse_nearby_models():
             source=old/'models'/name
             if not ready(name,source):continue
             try:
-                ROOT.mkdir(parents=True, exist_ok=True)
+                ROOT.mkdir(exist_ok=True)
                 print('复用附近旧版已安装模型：'+name,flush=True)
                 with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                     copy=Path(tmp)/name;shutil.copytree(source,copy)

@@ -53,7 +53,7 @@ klass=next(x for x in tree.body if isinstance(x,ast.ClassDef) and x.name=='PetWi
 methods={f.name:ast.get_source_segment(source,f) for f in klass.body if isinstance(f,ast.FunctionDef)}
 assert 'sign_state' not in methods['_draw_tail']
 assert 'self._arm_body_anchor("right","shoulder_uv")' in methods['_draw_claw_sign']
-assert 'self._draw_claw_sign(p)' in methods['paintEvent'] and '_draw_tail_sign' not in source
+assert 'self._draw_claw_sign(p)' in methods['_paint_axi_scene'] and '_draw_tail_sign' not in source
 assert '_sign_arm_opacity' in methods['_draw_skinned_arms']
 assert 'self._sign_texture' in methods['_trigger_sign_test']
 assert 'sign_tail' not in cfg['tail']

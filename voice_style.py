@@ -14,16 +14,6 @@ def clamp_pitch(value):
     return max(0.,min(2.,n)) if math.isfinite(n) else DEFAULT_PITCH
 
 
-def brighten(samples, rate, semitones=2.0):
-    """Apply pitch brightening effect to audio samples."""
-    if semitones <= 0 or not len(samples):
-        return samples
-    effect = PitchEffect(semitones=semitones, rate=rate)
-    pcm = np.rint(np.clip(samples, -32768, 32767)).astype('<i2').tobytes()
-    processed = effect.process(pcm)
-    return np.frombuffer(processed, dtype='<i2').astype(np.float32)
-
-
 class PitchEffect:
     def __init__(self, semitones=DEFAULT_PITCH, rate=48000):
         self.semitones=clamp_pitch(semitones)
@@ -54,3 +44,26 @@ class PitchEffect:
         self.history=signal[-h:].copy()
         self.phase=(self.phase+n*(self.ratio-1.)/self.window)%1.
         return np.rint(np.clip(y,-32768,32767)).astype('<i2').tobytes()
+
+
+def brighten(samples, rate, semitones=2.0):
+    """Offline lively preset: modest pitch lift by resampling, presence EQ,
+    conservative loudness normalization. The returned sample count is the actual
+    playback duration; callers compute lips/subtitles after this processing.
+    This is not a trained child speaker model.
+    """
+    from scipy.signal import resample_poly, lfilter
+    from fractions import Fraction
+    x=np.asarray(samples,dtype=np.float32).reshape(-1)
+    if not len(x):return x
+    x=np.nan_to_num(x,nan=0.,posinf=0.,neginf=0.)
+    f=Fraction(2**(-clamp_pitch(semitones)/12.)).limit_denominator(128)
+    y=resample_poly(x,f.numerator,f.denominator).astype(np.float32)
+    # A gentle high shelf around 1.6 kHz, no long echo/delay or bass boost.
+    a=math.exp(-2*math.pi*1600/rate)
+    low=lfilter([1-a],[1,-a],y).astype(np.float32)
+    y=y+.30*(y-low)
+    peak=float(np.max(np.abs(y)))
+    rms=float(np.sqrt(np.mean(y*y)))
+    if peak>1e-6 and rms>1e-6:y*=min(2.0,.85/peak,.12/rms)
+    return np.clip(y,-.85,.85).astype(np.float32)

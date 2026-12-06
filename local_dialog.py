@@ -7,7 +7,7 @@ from language_policy import LanguageSession,preferred_locale,strong_detection,HA
 
 class LocalDialog(QDialog):
     def __init__(self,parent):
-        super().__init__(parent);self.setWindowTitle('阿蜥 V2.6.7 · 免费本地 AI');self.resize(480,580);self.cfg=parent.cfg;self.history=[];self.events=queue.Queue();self.policy=LanguageSession(preferred_locale(self.cfg))
+        super().__init__(parent);self.setWindowTitle('阿蜥 V2.6.8 · 免费本地 AI');self.resize(480,580);self.cfg=parent.cfg;self.history=[];self.events=queue.Queue();self.policy=LanguageSession(preferred_locale(self.cfg))
         l=QVBoxLayout(self);l.addWidget(QLabel('本地对话 · 不使用 API Key · 不上传录音'))
         self.model=QComboBox();self.model.addItem('轻量（0.5B，普通电脑）',MODELS[0]);self.model.addItem('增强（1.5B，推荐，较慢）',MODELS[1]);self.model.setCurrentIndex(MODELS.index(model_name(self.cfg)));l.addWidget(self.model)
         self.tip=QLabel('更换模型后，退出桌宠并重新运行启动脚本下载。');self.tip.setWordWrap(True);l.addWidget(self.tip)

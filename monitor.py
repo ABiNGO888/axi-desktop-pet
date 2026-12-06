@@ -56,7 +56,7 @@ def _normalize_key(key):
     """返回 (code, label)；不可识别返回 (None, None)。"""
     try:
         if hasattr(key, "name"):
-            return _SPECIAL.get(key.name, (None, None))
+            return _SPECIAL.get(key.name, (str(key.name), str(key.name).upper()))
         vk=getattr(key,"vk",None); ch=getattr(key,"char",None)
         physical={186:"Semicolon",187:"Equal",188:"Comma",189:"Minus",190:"Period",191:"Slash",192:"Backquote",219:"BracketLeft",220:"Backslash",221:"BracketRight",222:"Quote"}
         if vk is not None:
@@ -70,6 +70,7 @@ def _normalize_key(key):
             if ch in punctuation: return punctuation[ch],ch
             if ch in "!@#$%^&*()": return "Digit"+"1234567890"["!@#$%^&*()".index(ch)],ch
             return ch,ch
+        if vk is not None:return "KeyCode"+str(vk),"Key "+str(vk)
     except Exception:
         return None, None
     return None, None
@@ -81,7 +82,7 @@ class StateMonitor:
         self.held_keys = set()
         self.held_buttons = set()
         self.cursor = (0, 0)
-        self.pulses = deque(maxlen=48)
+        self.pulses = deque(maxlen=256)
         self._pulse_id = 0
         self.last_key = 0.0
         self.last_mouse = 0.0
@@ -167,7 +168,7 @@ class StateMonitor:
             self.held_keys.clear()
         if self.held_buttons and now - self.last_mouse > 1.5:
             self.held_buttons.clear()
-        recent = deque(maxlen=48)
+        recent = deque(maxlen=256)
         for p in self.pulses:
             if now_ms - p["atMs"] < self.timeout * 1000:
                 recent.append(p)

@@ -43,8 +43,8 @@ class Fix(unittest.TestCase):
         im=Image.open('assets/body/head.png').convert('RGBA');src=premultiply(np.asarray(im.resize((231,276),Image.Resampling.LANCZOS)))
         a=deform(src,1.,1.57);b=deform(src,1.,4.71);self.assertFalse(np.array_equal(a,b));np.testing.assert_array_equal(a[:,:,3],src[:,:,3]);np.testing.assert_array_equal(b[:,:,3],src[:,:,3])
     def test_follow_defaults_and_model(self):
-        c=json.loads(Path('config.json').read_text());self.assertTrue(c['auto_follow']);self.assertTrue(c['tongue']['enabled']);self.assertTrue(c['arms']['enabled']);self.assertEqual(c['local_ai']['model'],local_ai.MODELS[1]);self.assertFalse(c['mac_auto_follow'])
-        self.assertTrue(Path('START_AXI_267_LIGHT_WINDOWS.bat').is_file());self.assertTrue(Path('START_AXI_267_MAC.command').is_file())
+        c=json.loads(Path('config.json').read_text());self.assertTrue(c['auto_follow']);self.assertTrue(c['tongue']['enabled']);self.assertTrue(c['arms']['enabled']);self.assertEqual(c['local_ai']['model'],local_ai.MODELS[1]);self.assertTrue(c['mac_auto_follow'])
+        self.assertTrue(Path('START_AXI_2614_LIGHT_WINDOWS.bat').is_file());self.assertTrue(Path('START_AXI_2614_MAC.command').is_file())
         with patch.object(local_ai,'request',side_effect=AssertionError('no AI for common speech')):self.assertTrue(local_ai.chat([],'你聽見了嗎？'))
         with patch.object(local_ai,'request',return_value={'message':{'content':'阿蜥：你好！（笑）一起玩吧。第三句。'}}) as req:
             self.assertEqual(local_ai.chat([],'想去哪里旅行',local_ai.MODELS[1]),'你好！一起玩吧。')
