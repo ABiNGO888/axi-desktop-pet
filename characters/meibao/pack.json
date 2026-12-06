@@ -6,7 +6,48 @@
   "sprite": "assets/sprite.png",
   "skin": "#f6a8c9",
   "edge": "#1a1a1a",
-  "rig": "comic",
+  "rig": "comic-sit",
   "head": "assets/head.png",
-  "body": "assets/body.png"
+  "body": "assets/body.png",
+  "sit_head": "assets/sit_head.png",
+  "sit_body": "assets/sit_body.png",
+  "sit_sprite": "assets/sit_sprite.png",
+  "eyes": [
+    [
+      295.0,
+      442.0,
+      42.0,
+      71.0
+    ],
+    [
+      517.5,
+      439.0,
+      55.5,
+      74.0
+    ]
+  ],
+  "shoulder_y": 72,
+  "hand_y": 45,
+  "shoulders": [
+    [
+      260,
+      696
+    ],
+    [
+      635,
+      696
+    ]
+  ],
+  "hands": [
+    [
+      308,
+      823
+    ],
+    [
+      613,
+      823
+    ]
+  ],
+  "iris": "#2f7cb8",
+  "cut": 626
 }

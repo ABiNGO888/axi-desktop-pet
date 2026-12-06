@@ -891,5 +891,12 @@
     "voice": true,
     "hold_seconds": 0
   },
-  "character": "axi"
+  "character": "axi",
+  "agent_setup": {
+    "agent": "workbuddy"
+  },
+  "window_position": [
+    700,
+    260
+  ]
 }

@@ -6,7 +6,8 @@ if ! command -v python3.11 >/dev/null 2>&1; then
   read -r -p 'Press Enter to close.'
   exit 1
 fi
-python3.11 launch.py --light
+python3.11 launch.py
 result=$?
 if [ "$result" -ne 0 ]; then read -r -p 'Press Enter to close.'; fi
 exit "$result"
+

@@ -12,7 +12,7 @@ def handle(req):
     if 'id' not in req:return None
     try:
         if method=='initialize':
-            v=params.get('protocolVersion');result={'protocolVersion':v if v in VERSIONS else VERSIONS[-1],'capabilities':{'tools':{}},'serverInfo':{'name':'axi-desktop-pet','version':'2.6.19'}}
+            v=params.get('protocolVersion');result={'protocolVersion':v if v in VERSIONS else VERSIONS[-1],'capabilities':{'tools':{}},'serverInfo':{'name':'axi-desktop-pet','version':'2.6.20'}}
         elif method=='ping':result={}
         elif method=='tools/list':result={'tools':[TOOL,DELETE_TOOL]+([VERIFY_TOOL] if AGENT else [])}
         elif method=='tools/call':
@@ -45,3 +45,4 @@ if __name__=='__main__':
         try:reply=handle(json.loads(line))
         except ValueError:reply={'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':'Parse error'}}
         if reply is not None:print(json.dumps(reply,ensure_ascii=False),flush=True)
+

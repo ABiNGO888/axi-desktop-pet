@@ -1,28 +1,28 @@
-> V2.6.19 修正：連動精靈改為單選 Agent + 四盞程式判定燈（紅/綠），新增豆包工作 STDIO 接入；無人工自報步驟。
+> V2.6.20 修正：連動精靈改為單選 Agent + 四盞程式判定燈（紅/綠），新增豆包工作 STDIO 接入；無人工自報步驟。
 > V2.6.16 修正：Agent 驗證牌面固定三行「與／WorkBuddy／連動成功！」；英文單字以完整 token 換行，過長單字整行水平縮放，不從字母中間拆開。
 > 垃圾桶動畫移除 OS Trash/Recycle Bin 背景監測；執行期唯一觸發是專用 MCP `axi_deleted`，且必須同時有 `target_type=file`、`success=true`、`user_authorized=true`。待機、一般通知、Backspace/Delete、文字編輯均不觸發。
 > 保留 V2.6.15 五步驟 Agent 連動精靈與真實 `axi_verify` 回執驗證。
-> 重建版補充：本包由損毀的原始 ZIP 恢復（203/204 項）後，以 V2.6.14 全量包為基底重組，並新增 `_assert_topmost()` 置頂看門狗，修正「程序仍在但桌寵被別的置頂視窗蓋住」的問題。`file_delete_monitor.py`/`TrashMonitor` 已完全移除，舊 `START_AXI_2614_*` 啟動器已刪除，統一只留 `START_AXI_2619_*`。
+> 重建版補充：本包由損毀的原始 ZIP 恢復（203/204 項）後，以 V2.6.14 全量包為基底重組，並新增 `_assert_topmost()` 置頂看門狗，修正「程序仍在但桌寵被別的置頂視窗蓋住」的問題。`file_delete_monitor.py`/`TrashMonitor` 已完全移除，舊 `START_AXI_2614_*` 啟動器已刪除，統一只留 `START_AXI_2620_*`。
 
 > V2.6.13：新增逐 Agent 验证码、实名牌面与绘制回执。测试见 TEST_RESULTS_V2613.txt；正式验证需对应 Agent 实际调用。
 
 > V2.6.12 新增 `agent_connect.py`, `pet_actions.py`, `delete_visual.py`, `IP_EXTENSION.md`；见 README 与 TEST_RESULTS_V2612.txt。
 
-# V2.6.13 补充：真实任务名称、收件诊断与可选 CLI Hook。启动器为 START_AXI_2619_*。模型及运行环境仍需首次安装。
+# V2.6.13 补充：真实任务名称、收件诊断与可选 CLI Hook。启动器为 START_AXI_2620_*。模型及运行环境仍需首次安装。
 
-# V2.6.19 新增：給 AI 的安裝入口
+# V2.6.20 新增：給 AI 的安裝入口
 - `AGENT_INSTALL.md`：對方 Agent 照做即可的安裝說明（前置、一鍵安裝、驗收、失敗對照表、硬規則）。
 - `doctor.py`：只讀環境檢查，exit code 0/1/2/3/4/5 分別代表就緒/Python/Ollama/磁碟/網路/寫入權限。
 - `install_axi.py`：冪等安裝器，建 venv、裝依賴、拉起 Ollama、補模型、啟動桌寵，等心跳與 MCP 自檢後印 `RESULT: OK`。
 
-# V2.6.19 源碼包完整性復核
+# V2.6.20 源碼包完整性復核
 
 完整源码及素材、在線首次安裝包。共 265 個清單文件（不含清單自身）；保留上一版功能，新增英文單字完整換行、三行 Agent 實名牌面、移除 OS 垃圾桶背景監測並強制文件刪除授權事件；保留五步驟 Agent 精靈。不含 Python、Ollama、語音/聊天模型。
 
 ## 启动及 AI 开发者交接
 
-- 先完整解压，勿直接在 ZIP 浏览器运行。进入包含 README.md、main.py、launch.py 的 axi_v2619 文件夹。
-- Windows: START_AXI_2619_WINDOWS.bat；Mac: START_AXI_2619_MAC.command。先安装 64 位 Python 3.11 和 Ollama（官方 https://ollama.com/download）。首次启动需要联网、磁盘空间和权限；启动器创建 .venv、安装 requirements.txt、安装模型，再启动 main.py。不要用任意系统 Python 直接运行 main.py。
+- 先完整解压，勿直接在 ZIP 浏览器运行。进入包含 README.md、main.py、launch.py 的 axi_v2620 文件夹。
+- Windows: START_AXI_2620_WINDOWS.bat；Mac: START_AXI_2620_MAC.command。先安装 64 位 Python 3.11 和 Ollama（官方 https://ollama.com/download）。首次启动需要联网、磁盘空间和权限；启动器创建 .venv、安装 requirements.txt、安装模型，再启动 main.py。不要用任意系统 Python 直接运行 main.py。
 - 文件校验：Python 3.11 或其他支持本脚本的 Python 3 运行 `python check_package.py --report`；无需第三方套件。或者运行 CHECK_PACKAGE_WINDOWS.bat / CHECK_PACKAGE_MAC.command（如已有 .venv，将同时诊断运行依赖）。
 - 运行环境诊断：Windows `.venv\Scripts\python.exe check_package.py --runtime --report`；Mac `.venv/bin/python check_package.py --runtime --report`。会生成 PACKAGE_CHECK_RESULT.txt；可交给后续 AI。仅检查依赖元数据/模块定位、基本模型文件和本机 Ollama 列表，不验证模型推理、真实设备、网络搜索或所有传递依赖。需要进一步检查依赖冲突时在虚拟环境内运行 `python -m pip check`。
 - PACKAGE_MANIFEST.json 列出本次发行文件的 SHA-256（不含清单自身）。config.json 正常运行时会改变，哈希不同只警告；其他列出文件缺失或变化将报错。额外的运行缓存或模型不是文件损坏。

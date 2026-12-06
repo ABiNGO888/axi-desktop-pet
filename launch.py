@@ -4,7 +4,7 @@ import hashlib, os, subprocess, sys, venv, json
 BASE=Path(__file__).resolve().parent
 
 def main():
-    print("阿蜥 V2.6.19 | LOCAL AI + WEB + AGENT | WAKE / WEB / AGENT NOTIFICATIONS",flush=True)
+    print("阿蜥 V2.6.20 | LOCAL AI + WEB + AGENT | WAKE / WEB / AGENT NOTIFICATIONS",flush=True)
     os.environ.setdefault("PIP_DEFAULT_TIMEOUT", "180")
     os.environ.setdefault("PIP_RETRIES", "5")
     print("启动目录 / Folder: "+str(BASE),flush=True)
@@ -25,3 +25,4 @@ def main():
 if __name__=='__main__':
     try:sys.exit(main())
     except Exception as e:print('Startup failed:',e);sys.exit(1)
+

@@ -1,6 +1,6 @@
-# 阿蜥桌寵 V2.6.19 · 三只 IP 漫畫版分層素材 / 7 天試用 / 手部控鼠
+# 阿蜥桌寵 V2.6.20 · 三只 IP 漫畫版分層素材 / 7 天試用 / 手部控鼠
 
-> **V2.6.19 重點：** 龍寶、史太龍、美寶三只角色全部改成**漫畫版（賽璐璐上色、粗墨線）**，並按阿蜥規格重做成 **886×1058 共用畫布、腳底基線 y=1040、頭／身分層** 的素材，頭會隨呼吸輕微下沉、身體有 0.6% 呼吸縮放，控鼠改用手臂（不是舌頭）。V2.6.18 的多角色切換、7 天試用授權、21 盞燈傻瓜式連動全部保留。
+> **V2.6.20 重點：** 龍寶、史太龍、美寶三只角色全部改成**漫畫版（賽璐璐上色、粗墨線）**，並按阿蜥規格重做成 **886×1058 共用畫布、腳底基線 y=1040、頭／身分層** 的素材，頭會隨呼吸輕微下沉、身體有 0.6% 呼吸縮放，控鼠改用手臂（不是舌頭）。V2.6.18 的多角色切換、7 天試用授權、21 盞燈傻瓜式連動全部保留。
 
 > **目前仍是「分層 v1.5」：** 已具備頭/身分層、呼吸、手臂控鼠、共用 37 幀舉牌；**尚未**拆到阿蜥的 20 件骨骼（左右上臂、手掌、手指、口型、走路、專屬動作）。要達到阿蜥同等動態，下一版 v2.6.20 按 `IP_PRICING.md` 的 20 件清單補齊。
 
@@ -30,7 +30,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.19_Windows_Mac.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.20_Windows_Mac.zip`
 
 **Windows（三步）**
 
@@ -38,13 +38,13 @@
    - Python 3.11（64 位元，安裝時務必勾選 **Add python.exe to PATH**）<https://www.python.org/downloads/release/python-3119/>
    - Ollama <https://ollama.com/download>（安裝後不用手動開，啟動器會自己拉起）
 2. 把 ZIP 解壓到一般資料夾（例如 `D:\AXI`），**不要**放在 `C:\Program Files` 這類要管理員權限的位置。
-3. 雙擊 `START_AXI_2619_WINDOWS.bat`（預設 `qwen2.5:1.5b`，首次下載約 1.0GB）；想更省資源或網速不快，就雙擊 `START_AXI_2619_LIGHT_WINDOWS.bat`（`qwen2.5:0.5b`，約 0.4GB）。
+3. 雙擊 `START_AXI_2620_WINDOWS.bat`（預設 `qwen2.5:1.5b`，首次下載約 1.0GB）；想更省資源或網速不快，就雙擊 `START_AXI_2620_LIGHT_WINDOWS.bat`（`qwen2.5:0.5b`，約 0.4GB）。
 
 首次啟動會自動完成：建立獨立 `.venv` → 安裝依賴 → 拉起 Ollama 並 pull 聊天模型 → 下載 3 套 sherpa 語音模型（約 431MB）→ 開啟桌寵。首次總下載約 1.4GB（輕量版約 0.8GB），這一步需要網路，完成後可完全離線；之後每次只要雙擊同一個 `.bat`。下載期間會看到一個終端機視窗顯示 pull 進度，別關它。
 
 **macOS**
 
-裝好 Python 3.11 與 Ollama 後，雙擊 `START_AXI_2619_MAC.command`。若系統攔截，在終端機執行 `chmod +x START_AXI_2619_MAC.command` 後再雙擊，或直接 `bash START_AXI_2619_MAC.command`。
+裝好 Python 3.11 與 Ollama 後，雙擊 `START_AXI_2620_MAC.command`。若系統攔截，在終端機執行 `chmod +x START_AXI_2620_MAC.command` 後再雙擊，或直接 `bash START_AXI_2620_MAC.command`。
 
 **下載卡住 / 連不上 GitHub 時**
 
@@ -52,9 +52,9 @@ sherpa 模型預設從 `github.com/k2-fsa/sherpa-onnx/releases` 抓。若卡住�
 
 **English (quick start)**
 
-Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or run `python install_axi.py --light` (prints `RESULT: OK` when the pet is up). Manual path: download the ZIP, install Python 3.11 (64-bit) and Ollama, unzip → double-click `START_AXI_2619_WINDOWS.bat`. The launcher creates a private `.venv`, installs dependencies, pulls `qwen2.5:0.5b` and fetches the three sherpa speech models (~431MB) on first run, then works fully offline.
+Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or run `python install_axi.py --light` (prints `RESULT: OK` when the pet is up). Manual path: download the ZIP, install Python 3.11 (64-bit) and Ollama, unzip → double-click `START_AXI_2620_WINDOWS.bat`. The launcher creates a private `.venv`, installs dependencies, pulls `qwen2.5:0.5b` and fetches the three sherpa speech models (~431MB) on first run, then works fully offline.
 
-## V2.6.19：只選 Agent 的傻瓜式連動（紅綠燈）＋ 豆包工作接入
+## V2.6.20：只選 Agent 的傻瓜式連動（紅綠燈）＋ 豆包工作接入
 
 - **你只做兩件事：** 在連動視窗選一個 Agent，按「開始連動」。之後不必回報「我看到綠燈了」或「我開了新會話」。
 - **四盞燈全由程式判定：**
@@ -64,7 +64,7 @@ Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or ru
   4. **阿蜥舉牌**：牌面真的畫出來才算完成。
 - **紅燈都帶修法：** 自檢失敗→「重試」；寫入失敗→「重試寫入」；沒回執→三條排查（訊息真的送出／MCP 已啟用且 3/3／關舊對話開新對話）＋「重新產生驗證碼」。
 - **豆包工作接入（官方自訂連接器）：** 左側「技能 · 連接器 · 夥伴」→ 插件 → 右上「+ 添加」→「新建自定義連接器」；伺服器名稱 `axi`、傳輸類型 `STDIO`、運行命令填本機 `python.exe`、參數填 `agent_mcp.py 的路徑 --agent doubao`、環境變數留空。儲存後**必須按啟用**，再點名稱看「包含的操作」要出現 `axi_notify`、`axi_deleted`、`axi_verify`；自訂連接器只在「本地電腦」可用。
-- **回歸測試：** `python -m unittest _test_v2619 -v`（豆包註冊、STDIO 表單、三工具自檢、驗證狀態機、無自報步驟、離屏渲染）。
+- **回歸測試：** `python -m unittest _test_v2620 -v`（豆包註冊、STDIO 表單、三工具自檢、驗證狀態機、無自報步驟、離屏渲染）。
 
 ## V2.6.16：英文單字完整排版與刪除動畫觸發修正
 
@@ -85,7 +85,7 @@ Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or ru
 
 
 
-## V2.6.15：連動與刪除授權強化（V2.6.19 已改為紅綠燈流程）
+## V2.6.15：連動與刪除授權強化（V2.6.20 已改為紅綠燈流程）
 
 - **五步驟連動更明確：** 視窗頂部顯示 0/5 進度。第 2 步按鈕明確要求使用者確認 MCP 管理頁的 axi 綠色開關及 3/3 工具；第 3 步要求關閉舊對話並建立新會話；第 4 步只在前三步完成後產生一次性驗證碼。
 - **本機工具清單先檢查：** 寫入/產生配置後，阿蜥會以所選 Agent key 啟動本機 stdio MCP，確認 `axi_notify`、`axi_deleted`、`axi_verify` 三個工具均可列出。這只證明本機服務包可正常啟動，不代表 WorkBuddy/其他 Agent 已載入；外部連線仍必須由第 4 步真實呼叫 `axi_verify` 證明。
@@ -140,9 +140,9 @@ Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or ru
 - 进阶：WorkBuddy Code CLI v1.16+ 的 TaskCompleted Hook（Beta），教学提供自动生成的 JSON；合并到实际 settings.json（默认 ~/.codebuddy/settings.json），进入 /hooks 审核启用。见 https://www.workbuddy.cn/docs/cli/hooks 。`agent_hook.py` 仅接受明确 TaskCompleted 事件及真实任务名称（task_subject / task_title / task_name 或嵌套 task 字段）；未知载荷不发通知，不读取转录、系统弹窗或其他应用数据。只支持确认拥有该事件的客户端，事件可能是子任务而非整项工作；不要同时启用同一事件的 MCP 规则与 Hook。真实 CLI 事件字段、桌面 WorkBuddy 客户端及权限未实机验证，不能保证桌面弹窗自动转发。一般桌面版优先使用项目指令 + MCP；如不支持真实事件接口，需要 Agent 主动调用。没有直接监听 OS 通知。
 - 保留 V2.6.10 打字直接切换及全部角色/语音/键鼠功能。回归见 `TEST_RESULTS_V2611.txt`。
 
-## 初次下载：从 GitHub 到日常使用（V2.6.19）
+## 初次下载：从 GitHub 到日常使用（V2.6.20）
 
-1. 下载完整 Release ZIP 或完整源码 ZIP，解压到固定目录。Windows 双击 `START_AXI_2619_WINDOWS.bat`；Mac 运行 `START_AXI_2619_MAC.command`。首次需 Python 3.11 与网络下载依赖/模型，按提示授权麦克风与键鼠监听。
+1. 下载完整 Release ZIP 或完整源码 ZIP，解压到固定目录。Windows 双击 `START_AXI_2620_WINDOWS.bat`；Mac 运行 `START_AXI_2620_MAC.command`。首次需 Python 3.11 与网络下载依赖/模型，按提示授权麦克风与键鼠监听。
 2. 阿蜥启动后自动跟随键鼠，可拖动、Ctrl+滚轮或右键缩放。连续呼叫「阿西阿西」开启语音对话。
 3. 首次启动自动弹出五步连动精灵：①准备/加入配置；②在 Agent MCP 管理页信任并启用 axi；③新建会话；④将专属 `axi_verify` 指令贴到新会话并由 Agent 真正调用；⑤关闭向导，等阿蜥实际举出实名成功牌。只有第 ⑤ 步完成才算连接验证成功。如跳过，可右键 → AI Agent 任務連動 → 一鍵連動 / 修復配置重新打开。WorkBuddy 桌面版由用户将阿蜥动态生成的 JSON 加入 MCP 管理页；不要在旧会话测试，因为旧会话不会热加载新工具。日常任务通知仍需另行保存长期规则或配置真实 Hook。
 4. **让 Agent 日后自动通知：** 教学第四步提供长效规则及复制按钮。WorkBuddy 使用项目配置「指令」或客户端支持的用户级长期规则（依版本）；Claude Code 可使用 `~/.claude/CLAUDE.md` 或项目 `CLAUDE.md`；Codex 可使用 `~/.codex/AGENTS.md` 或项目 `AGENTS.md`；其他 Agent 使用其长期/项目规则。追加规则而不是覆盖已有内容。只有项目范围时需逐项目配置。
@@ -261,8 +261,8 @@ MCP：在支持 stdio MCP 的 Agent 客户端添加 `axi` 服务，command 为�
 1. 将压缩包完整解压到自己有写入权限的文件夹。不要直接在压缩包内运行。退出旧版阿蜥。
 2. 安装 64 位 Python 3.11：<https://www.python.org/downloads/>。Windows 安装时可勾选 Add Python to PATH；Mac 选择与处理器匹配的 Python，若 HTTPS 证书出错，运行 Python 文件夹中的 Install Certificates.command。
 3. 免费安装并打开 Ollama：<https://ollama.com/download>。不必注册或登录。若有云端功能开关，可关闭云端功能。Windows 若 Ollama 没有启动，请在开始菜单打开；Mac 请先打开 Applications 中的 Ollama。
-4. Windows 双击 `START_AXI_2619_WINDOWS.bat`；Mac 双击 `START_AXI_2619_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。请不要关闭启动终端。
-5. Mac 若 Finder 无法执行 `.command`，打开终端，输入 `chmod +x `（末尾空格），将 `START_AXI_2619_MAC.command` 拖入终端，按回车；再双击，或直接在终端输入 `bash ` 后拖入该文件并回车。没有签名/公证的 .app 安装包，本版不会要求你禁用 Gatekeeper。
+4. Windows 双击 `START_AXI_2620_WINDOWS.bat`；Mac 双击 `START_AXI_2620_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。请不要关闭启动终端。
+5. Mac 若 Finder 无法执行 `.command`，打开终端，输入 `chmod +x `（末尾空格），将 `START_AXI_2620_MAC.command` 拖入终端，按回车；再双击，或直接在终端输入 `bash ` 后拖入该文件并回车。没有签名/公证的 .app 安装包，本版不会要求你禁用 Gatekeeper。
 6. 允许麦克风权限。Windows：设置 → 隐私和安全性 → 麦克风 → 允许桌面应用访问麦克风。Mac：系统设置 → 隐私与安全性 → 麦克风，为终端/Python（按系统实际显示）授权后重新启动。Mac 外接麦克风/蓝牙耳机可在系统声音中设为默认输入输出。
 
 以后只需启动 Ollama（如果没有自动运行）和对应的启动脚本；已安装的依赖和模型不会重复下载。若初始化失败，终端会显示具体错误，新版不会假装已经就绪。修复后重启启动脚本。
@@ -318,7 +318,7 @@ WorkBuddy 接入尚未实测：如所用版本支持完成事件执行本地脚�
 
 - Windows 默认恢复键鼠动画；旧版语音交谈期间曾临时收舌收手，V2.6.7 已取消这一限制；任务举牌期间优先保留牌子。Mac 键鼠需系统授权。
 - 字幕按实际合成的每句播放，不再只截取最后一句；音频输出时钟驱动字幕和嘴型，结束或取消时清理。嘴型幅度提升；音频包络归一化，渲染目标 33 ms，字幕布局降低重复抓图开销。
-- 自由聊天默认 1.5B，第一次需额外下载（旧 0.5B 不删除）。若想先用 0.5B，在首次启动前可选 `START_AXI_2619_LIGHT_WINDOWS.bat` / `START_AXI_2619_LIGHT_MAC.command`，之后可在设置切换。新旧模型都免费，普通 CPU 可运行但速度取决于配置。
+- 自由聊天默认 1.5B，第一次需额外下载（旧 0.5B 不删除）。若想先用 0.5B，在首次启动前可选 `START_AXI_2620_LIGHT_WINDOWS.bat` / `START_AXI_2620_LIGHT_MAC.command`，之后可在设置切换。新旧模型都免费，普通 CPU 可运行但速度取决于配置。
 - 缩短角色提示，降低随机性；基础句仍直接回答。右键语音状态可查看最近识别结果（仅内存）。
 - 保持原素材、任务牌、自动语音监听和双次唤醒。所有测试为离线模拟或素材回归，不等于实机验证；需要在 Windows/Mac 实测麦克风、扬声器、嘴型和键鼠权限。
 
@@ -332,3 +332,4 @@ WorkBuddy 接入尚未实测：如所用版本支持完成事件执行本地脚�
 - 网络查询默认启用，仅在匹配相应提问时调用；在本地 AI 设置可以关闭，不影响本地聊天、日期时间。发送查询文字/城市和普通 HTTPS 网络元数据（如 IP），不会上传录音、聊天历史或 API Key。网络失败明确告知，不让语言模型编造实时资料。
 - 公共服务无 AI Token 计费，但存在限额、条款和可用性限制；Open-Meteo 免费接口限非商业用途，商业发布需确认授权或更换合规服务。
 - 保留原动画资产、Windows/Mac 启动流程。此包不是已签名安装程序；首次仍需 Python、Ollama 和下载语音模型。测试以模拟接口为主，不代表真实麦克风或第三方服务已连通。
+

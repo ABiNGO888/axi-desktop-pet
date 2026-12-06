@@ -42,6 +42,13 @@ class Pack:
     head: str = ''
     body: str = ''
     rig: str = 'sprite'
+    sit_head: str = ''
+    sit_body: str = ''
+    eyes: list = None
+    shoulders: list = None
+    hands: list = None
+    iris: str = '#3f86c4'
+    eye_style: str = 'full'
 
     def height_px(self, pet) -> int:
         """On-screen height: 90cm baseline × the character's own height."""
@@ -71,7 +78,14 @@ def discover(root) -> list[Pack]:
                         base_dir=path.parent,
                         head=str(data.get('head', '')),
                         body=str(data.get('body', '')),
-                        rig=str(data.get('rig', 'sprite')))
+                        rig=str(data.get('rig', 'sprite')),
+                        sit_head=str(data.get('sit_head', '')),
+                        sit_body=str(data.get('sit_body', '')),
+                        eyes=data.get('eyes') or [],
+                        shoulders=data.get('shoulders') or [],
+                        hands=data.get('hands') or [],
+                        iris=str(data.get('iris', '#3f86c4')),
+                        eye_style=str(data.get('eye_style', 'full')))
             if not (pack.base_dir / pack.sprite).is_file():
                 continue
             out.append(pack)
@@ -241,6 +255,9 @@ class ComicRenderer(StaticRenderer):
 
 def make_renderer(pack: Pack):
     """Pick the richest renderer the pack supports."""
+    if pack.rig == 'comic-sit' and pack.sit_head and pack.sit_body:
+        import sit_rig
+        return sit_rig.SitRenderer(pack)
     if pack.head and pack.body:
         return ComicRenderer(pack)
     return StaticRenderer(pack)

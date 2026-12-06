@@ -53,7 +53,7 @@ import characters as ip_characters
 import license as ip_license
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.19 · 多角色 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.20 · 多角色 · 本地 AI"
 
 
 def load_config():
@@ -3185,7 +3185,7 @@ def main():
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.19")
+    app.setApplicationVersion("2.6.20")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
     for pack in ip_characters.discover(BASE_DIR):
@@ -3203,3 +3203,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -1,6 +1,6 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-"""V2.6.19: multi-IP packs + 7-day trial licensing."""
+"""V2.6.20: multi-IP packs + 7-day trial licensing."""
 import json
 import os
 import sys
@@ -100,7 +100,7 @@ for p in packs:
     head = assets / 'head.png'
     body = assets / 'body.png'
     chk('%s 有頭/身分層' % p.key, head.is_file() and body.is_file())
-    chk('%s 走 ComicRenderer' % p.key, isinstance(ch.make_renderer(p), ch.ComicRenderer))
+    chk('%s 走 漫畫渲染器' % p.key, isinstance(ch.make_renderer(p), (ch.ComicRenderer, __import__('sit_rig').SitRenderer)))
     chk('%s 畫布 886x1058' % p.key,
         Image.open(assets / 'sprite.png').size == (886, 1058) and Image.open(head).size == (886, 1058))
     hi = Image.open(head).convert('RGBA')
@@ -120,9 +120,10 @@ for needle, label in [('ip_license.resolve_start', '啟動守衛'),
                       ('def _ip_license_info', '授權說明'),
                       ('試用剩 %d 天', '選單顯示剩餘天數')]:
     chk(label, needle in src)
-chk('版本 2.6.19', '2.6.19' in src and '2.6.17' not in src)
+chk('版本 2.6.20', '2.6.20' in src and '2.6.17' not in src)
 chk('手部控鼠存在', '_draw_hand' in (BASE / 'characters.py').read_text(encoding='utf-8'))
 
 print('')
 print('RESULT:', 'PASS' if not fails else 'FAIL ' + ', '.join(fails))
 sys.exit(0 if not fails else 1)
+
