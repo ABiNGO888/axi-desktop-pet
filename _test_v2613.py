@@ -4,7 +4,7 @@ import task_notify as t,agent_connect as a,agent_guide as g,sign_text as st
 BASE=Path(__file__).resolve().parent
 class Tests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(prefix='AXI 中文 新位置 ');self.addCleanup(self.tmp.cleanup);self.base=Path(self.tmp.name);self.root=self.base/'task_notifications'
+        self.tmp=tempfile.TemporaryDirectory(prefix='AXI 中文 新位置 ');self.addCleanup(self.tmp.cleanup);self.base=Path(self.tmp.name).resolve();self.root=self.base/'task_notifications'
         for n in ('agent_mcp.py','task_notify.py'):shutil.copy(BASE/n,self.base/n)
     def call(self,key,token,base=None):
         entry=a.server(base or self.base,sys.executable,key)
@@ -27,7 +27,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.call('codex',r['token'])['isError']);self.assertIn('逾時',t.verification_state('codex',self.root));r2=t.start_verification('codex',self.root);self.assertNotEqual(r['token'],r2['token']);t.publish(self.root,source='Codex',title='test',text='連動成功！');event=t.read(t.pending(self.root)[0]);self.assertFalse(t.mark_verification_painted(self.root,event));self.assertEqual(t.verification_state('codex',self.root),'等待 Agent 實際呼叫');self.assertFalse(self.call('codex',r2['token'])['isError'])
     def test_configuration_and_bounds(self):
         for key in t.AGENT_NAMES:
-            self.assertEqual(a.server(self.base,sys.executable,key)['args'],[str((self.base/'agent_mcp.py').resolve()),'--agent',key]);r=t.start_verification(key,self.root);self.assertIn(r['token'],a.verification_prompt(key,r))
+            self.assertEqual(a.server(self.base,sys.executable,key)['args'],[str(self.base/'agent_mcp.py'),'--agent',key]);r=t.start_verification(key,self.root);self.assertIn(r['token'],a.verification_prompt(key,r))
             m=json.loads((BASE/'assets/props/claw_sign/manifest.json').read_text());_,(_,_,w,h),_=st.rectangles(m,len(m['frames'])-1);text=t.board_text({'verify_agent':key},{});size,lines,lh=st.fit(text,w-6,h-6,lambda s:(lambda x:len(x)*s,s*1.3));self.assertEqual(''.join(lines).replace(' ',''),text.replace('\n','').replace(' ',''));self.assertLessEqual(len(lines)*lh,h-6)
     def test_custom_name(self):
         r=t.start_verification('other',self.root,name='Gemini CLI');self.assertFalse(self.call('other',r['token'])['isError']);e=t.read(t.pending(self.root)[0]);self.assertEqual(t.board_text(e,{}),'與\nGemini CLI\n連動成功！');self.assertIn('Gemini CLI',t.speech_text(e,{}))

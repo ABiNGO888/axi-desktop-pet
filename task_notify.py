@@ -93,7 +93,7 @@ def heartbeat(root=ROOT):
     try:
         root.mkdir(parents=True,exist_ok=True)
         tmp=root/('.heartbeat-'+uuid.uuid4().hex+'.tmp')
-        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.14'}),encoding='utf-8')
+        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.16'}),encoding='utf-8')
         tmp.replace(root/'desktop_heartbeat.json')
     except OSError:pass
 
@@ -101,7 +101,7 @@ def desktop_active(root=ROOT,now=None):
     try:
         data=json.loads((Path(root)/'desktop_heartbeat.json').read_text(encoding='utf-8'))
         age=(time.time() if now is None else now)-float(data['at'])
-        return data.get('version')=='2.6.14' and -1<=age<=8
+        return data.get('version')=='2.6.16' and -1<=age<=8
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return False
 
 def desktop_status(root=ROOT):
@@ -166,19 +166,12 @@ def acknowledge(paths):
 def _short(text, n):
     return text if len(text)<=n else text[:n-1]+'…'
 
-# 状态标签按词块拆行（任务 / 已完成），避免渲染层逐字断行把词拆散。
-_LABEL_LINES={
-    '任務已完成！':'任務\n已完成！',
-    '需要你確認！':'需要你\n確認！',
-    '任務遇到問題！':'任務\n遇到問題！',
-    '任務通知':'任務\n通知',
-}
-
 def board_text(event,settings):
-    if event.get('verify_agent') in AGENT_NAMES:return '與\n'+(event.get('source') or AGENT_NAMES[event['verify_agent']])+'\n連動成功！'
+    if event.get('verify_agent') in AGENT_NAMES:
+        name=clean(event.get('source') or AGENT_NAMES[event['verify_agent']],48).replace('\n',' ').strip()
+        return '與\n'+(name or AGENT_NAMES[event['verify_agent']])+'\n連動成功！'
     status=event.get('status','completed')
     label=clean(settings.get('labels',{}).get(status,DEFAULTS.get(status,'任務通知')),120) or DEFAULTS.get(status,'任務通知')
-    label=_LABEL_LINES.get(label,label)
     title=clean(event.get('title',''),160)
     custom=clean(event.get('text',''),120)
     if not title:return custom or label
@@ -193,7 +186,7 @@ def board_text(event,settings):
 
 def speech_text(event,settings,language='zh'):
     if event.get('verify_agent') in AGENT_NAMES:
-        name=event.get('source') or AGENT_NAMES[event['verify_agent']]
+        name=clean(event.get('source') or AGENT_NAMES[event['verify_agent']],48).replace('\n',' ').strip() or AGENT_NAMES[event['verify_agent']]
         return 'Connected to '+name+'!' if language=='en' else '與 '+name+' 連動成功！'
     source=event.get('source') or 'Agent'
     title=clean(event.get('title',''),160)
@@ -219,12 +212,14 @@ if __name__=='__main__':
 
 # File-deletion animation mailbox. It is intentionally separate from keyboard pulses
 # and task-completion signs. Never store filenames, paths or file contents.
-def publish_deletion(root=ROOT, *, target_type=None, success=False):
-    if target_type != 'file' or success is not True:
-        raise ValueError('only a successfully deleted file/document can trigger this animation')
+def publish_deletion(root=ROOT, *, target_type=None, success=False, user_authorized=False):
+    # The animation is a narrow acknowledgement for an explicitly authorized,
+    # successfully completed file/document deletion. Text editing is never a source.
+    if target_type != 'file' or success is not True or user_authorized is not True:
+        raise ValueError('only a user-authorized, successfully deleted file/document can trigger this animation')
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     ident=uuid.uuid4().hex
-    payload={'id':ident,'event':'file_deleted','target_type':'file','success':True,'created':time.time()}
+    payload={'id':ident,'event':'file_deleted','target_type':'file','success':True,'user_authorized':True,'created':time.time()}
     tmp=root/(ident+'.delete.tmp');tmp.write_text(json.dumps(payload),encoding='utf-8');tmp.replace(root/(ident+'.delete'))
     return ident
 
@@ -235,7 +230,7 @@ def consume_deletions(root=ROOT):
             payload=json.loads(path.read_text(encoding='utf-8'))
             age=now-float(payload.get('created',0))
             valid=(payload.get('event')=='file_deleted' and payload.get('target_type')=='file'
-                   and payload.get('success') is True and -1<=age<=30)
+                   and payload.get('success') is True and payload.get('user_authorized') is True and -1<=age<=30)
             found=found or valid
             path.unlink()
         except (OSError,ValueError,TypeError,AttributeError):

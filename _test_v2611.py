@@ -12,7 +12,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(t.accepted({'source':'WorkBody','status':'completed'},{'sources':{'workbuddy':False}}))
     def test_moved_installation_and_receipts(self):
         with tempfile.TemporaryDirectory(prefix='阿蜥 新位置 ') as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             for n in ('task_notify.py','agent_mcp.py','agent_hook.py','agent_guide.py'):shutil.copy(BASE/n,root/n)
             cfg=json.loads(g.configuration('workbuddy',sys.executable,root))['mcpServers']['axi']
             req={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'axi_notify','arguments':{'status':'completed','source':'WorkBuddy','title':'完成測試報告'}}}

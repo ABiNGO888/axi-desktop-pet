@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title AXI V2.6.14 - LOCAL AI + WEB + AGENT
+title AXI V2.6.16 - LOCAL AI + WEB + AGENT
 cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 goto fallback

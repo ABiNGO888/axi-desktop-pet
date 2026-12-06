@@ -9,7 +9,7 @@ from pet_interaction import WakeGate
 class FixTests(unittest.TestCase):
     def test_launch_setup_failure_does_not_start_main(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);env=root/'.venv';py=env/'bin/python';py.parent.mkdir(parents=True);py.touch()
+            root=Path(tmp);env=root/'.venv';py=env/('Scripts/python.exe' if __import__('os').name=='nt' else 'bin/python');py.parent.mkdir(parents=True);py.touch()
             req=root/'requirements.txt';req.write_text('')
             (env/'.axi-requirements').write_text(launch.hashlib.sha256(req.read_bytes()).hexdigest())
             with patch.object(launch,'BASE',root),patch.object(launch.sys,'version_info',(3,11)),patch.object(launch.subprocess,'run',return_value=SimpleNamespace(returncode=1)),patch.object(launch.subprocess,'call') as call:
@@ -23,6 +23,6 @@ class FixTests(unittest.TestCase):
         ns['_sync_chat_caption'](p);self.assertEqual(result,['？'])
     def test_local_only(self):
         c=json.loads(Path('config.json').read_text(encoding='utf-8'));self.assertFalse(c['local_wake']['single_phrase']);self.assertTrue(c['local_wake']['enabled'])
-        src=Path('main.py').read_text(encoding='utf-8');self.assertIn('partial(local_ai.live_run',src);self.assertIn('V2.6.14',src)
+        src=Path('main.py').read_text(encoding='utf-8');self.assertIn('partial(local_ai.live_run',src);self.assertIn('V2.6.16',src)
         self.assertFalse(Path('moss_service.py').exists());self.assertNotIn('moss_service',src)
 if __name__=='__main__':unittest.main(verbosity=2)

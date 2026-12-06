@@ -41,7 +41,7 @@ def test_prompt(agent):
 def routine_prompt(agent):
     return (f'【阿蜥任務通知・長期規則】每次真正的工作任務完成、失敗或需要使用者確認時，在最終回覆或等待之前主動呼叫 axi_notify，不必等我再提醒。'
             f'source 填 {AGENTS[agent]}，status 分別為 completed / failed / needs_confirmation；title 必須填實際任務名稱（例如整理11月銷售報告，不可只填任務完成），text 可填簡短補充，summary 可填必要摘要。'
-            '收到 queued 回執才算發送成功；若失敗，說明錯誤，不要聲稱已通知。每個狀態只通知一次；普通聊天、子步驟結束不算整項工作完成。不要傳密碼、客戶資料或其他敏感內容。若已啟用同一事件的自動 Hook，勿重複發送。只有使用者授權的文件/檔案刪除已實際成功後，才可呼叫 axi_deleted(target_type=\"file\", success=true) 播放紙團動畫；絕不可因 Backspace/Delete 按鍵、刪除文字、取消打字、刪除聊天內容、移除清單項目或刪除失敗而呼叫。此工具只播放動畫，不執行刪除，也不傳檔名、路徑或內容。')
+            '收到 queued 回執才算發送成功；若失敗，說明錯誤，不要聲稱已通知。每個狀態只通知一次；普通聊天、子步驟結束不算整項工作完成。不要傳密碼、客戶資料或其他敏感內容。若已啟用同一事件的自動 Hook，勿重複發送。只有使用者授權的文件/檔案刪除已實際成功後，才可呼叫 axi_deleted(target_type=\"file\", success=true, user_authorized=true) 播放紙團動畫；絕不可因 Backspace/Delete 按鍵、刪除文字、取消打字、刪除聊天內容、移除清單項目或刪除失敗而呼叫。此工具只播放動畫，不執行刪除，也不傳檔名、路徑或內容。')
 
 
 
@@ -65,13 +65,21 @@ def assistance_prompt(agent):
             +'\n若不支援 MCP 但能執行本地指令，可以用此測試腳本：\n'+script_command(agent)
             +'\n不要將普通回答結束視為任務完成；不要宣稱已連動；正式驗證須回到阿蜥一鍵連動中心使用 axi_verify。請核對工具回執的 mailbox 與阿蜥通知收件診斷的資料夾相同，並告知長期規則作用範圍。')
 
-def probe(python=None, base=BASE):
-    """Check the actual stdio server and tool discovery, not an external Agent connection."""
+def probe(python=None, base=BASE, agent=None):
+    """Check this package's stdio tool discovery, not an external Agent connection.
+    Pass agent to verify that the agent-bound server exposes axi_verify as well.
+    """
+    if agent is not None and agent not in task_notify.AGENT_NAMES:
+        raise ValueError("unknown Agent key")
     reqs = [{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'axi-local-check','version':'1'}}}, {'jsonrpc':'2.0','method':'notifications/initialized'}, {'jsonrpc':'2.0','id':2,'method':'tools/list'}]
-    proc = subprocess.run([python or sys.executable, str(Path(base)/'agent_mcp.py')],input='\n'.join(json.dumps(r) for r in reqs)+'\n',encoding='utf-8',capture_output=True,timeout=5,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
+    cmd=[python or sys.executable, str(Path(base)/'agent_mcp.py')] + (['--agent',agent] if agent else [])
+    proc = subprocess.run(cmd,input='\n'.join(json.dumps(r) for r in reqs)+'\n',encoding='utf-8',capture_output=True,timeout=5,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
     replies = {r['id']:r for r in (json.loads(line) for line in proc.stdout.splitlines())}
-    if replies[1]['result']['serverInfo']['name'] != 'axi-desktop-pet' or not any(t['name']=='axi_notify' for t in replies[2]['result']['tools']):
-        raise RuntimeError('MCP 工具未找到')
+    tools={t['name'] for t in replies[2]['result']['tools']}
+    required={'axi_notify','axi_deleted'} | ({'axi_verify'} if agent else set())
+    if replies[1]['result']['serverInfo']['name'] != 'axi-desktop-pet' or not required.issubset(tools):
+        missing=', '.join(sorted(required-tools))
+        raise RuntimeError('本機 MCP 工具清單不完整：'+(missing or 'serverInfo 不符'))
     return True
 
 
@@ -93,7 +101,7 @@ def show_diagnostics(parent):
     d=QDialog(parent);d.setWindowTitle('阿蜥｜通知收件診斷');d.resize(680,400);v=QVBoxLayout(d)
     box=QPlainTextEdit();box.setReadOnly(True);v.addWidget(box)
     def refresh():
-        lines=['目前執行版本：V2.6.14','安裝位置：'+str(BASE),'Python：'+sys.executable,task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
+        lines=['目前執行版本：V2.6.16','安裝位置：'+str(BASE),'Python：'+sys.executable,task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
         box.setPlainText('\n'.join(lines))
     for label,cb in [('重新整理',refresh),('複製診斷紀錄',lambda:QApplication.clipboard().setText(box.toPlainText()))]:
         b=QPushButton(label);b.clicked.connect(cb);v.addWidget(b)
@@ -137,7 +145,7 @@ def show(parent):
     def refresh():
         key=agent.currentData();steps.setText(instructions(key));config.setPlainText(configuration(key));prompt.setPlainText(test_prompt(key));routine.setPlainText(routine_prompt(key));persistent.setText("4. 設定日後自動通知：\n"+persistence_instructions(key));assistance.setPlainText(assistance_prompt(key));script.setPlainText(script_command(key));status.setText('尚未測試此 Agent；本機自檢不代表外部 Agent 已連線。')
     def self_check():
-        try:probe();status.setText('本機 MCP 自檢成功：可啟動服務並取得 axi_notify。仍需在 Agent 內實際呼叫。')
+        try:probe(agent=agent.currentData());status.setText('本機 MCP 自檢成功：所選 Agent 的本機服務可提供 axi_notify、axi_deleted、axi_verify。這不代表外部 Agent 已載入；仍需在新會話實際呼叫。')
         except Exception as e:status.setText('本機 MCP 自檢失敗：'+str(e))
     def local_test():
         source=AGENTS[agent.currentData()];settings=parent.cfg.get('agent_notifications',{})

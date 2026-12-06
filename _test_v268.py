@@ -28,7 +28,13 @@ class Tests(unittest.TestCase):
             # deterministic synthetic metrics; real platform font measurements optional below
             for text in samples:
                 def metrics(size):return lambda s:len(s)*size, size*1.3
-                size,lines,lh=st.fit(text,w-6,h-6,metrics);self.assertLessEqual(len(lines)*lh,h-6);self.assertTrue(all(metrics(size)[0](l)<=w-6 for l in lines))
+                size,lines,lh=st.fit(text,w-6,h-6,metrics);self.assertLessEqual(len(lines)*lh,h-6)
+                # V2.6.16: a single indivisible Latin word stays whole and is drawn
+                # horizontally scaled instead of being broken or clipped mid-word.
+                for line in lines:
+                    if metrics(size)[0](line)>w-6:
+                        self.assertEqual(len([k for k in st._tokens(line) if not k.isspace()]),1)
+                        self.assertLess(st.horizontal_scale(line,w-6,metrics(size)[0]),1.0)
     def test_real_qt_render(self):
         try:
             import os;os.environ.setdefault('QT_QPA_PLATFORM','offscreen')

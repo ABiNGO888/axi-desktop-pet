@@ -1,17 +1,71 @@
-# 阿蜥桌宠 V2.6.14 · 五步驟 Agent 連動精靈 / 本地 AI / 自動鍵鼠
+# 阿蜥桌寵 V2.6.16 · 英文單字完整排版 / 文件刪除限定動畫 / 五步驟 Agent 連動精靈
 
-> **V2.6.14 重点：** 将 Agent 连动改为可见的五步向导。第 1 步准备/写入配置，第 2 步用户确认 MCP 服务已信任并启用，第 3 步用户确认已新建 Agent 会话，第 4 步必须收到 Agent 实际调用 `axi_verify` 的回执，第 5 步必须由阿蜥实际绘制对应 Agent 的实名成功牌。普通本机自检、配置文件写入、用户点击确认都不能代替第 4/5 步。
+> **V2.6.16 重點：** 舉牌文字改為保留完整英文單字的混合語言排版；Agent 驗證牌面固定三行顯示「與／WorkBuddy／連動成功！」，不會拆開 WorkBuddy 等品牌名稱。文件刪除動畫只接受使用者授權且成功的文件刪除事件，移除作業系統垃圾桶背景監測，待機、一般通知、Backspace/Delete 和文字編輯都不會觸發。保留 V2.6.15 五步驟 Agent 連動精靈。
 
-## V2.6.14 當前刪除動畫規則（最高優先級）
+> **本包為重建版（內容等同 V2.6.16，另含可見性修正）：** 原始 `AXI_V2.6.16_英文完整排版_刪除動畫修正_Windows_Mac.zip` 下載後中央目錄損毀（`End of Central Directory record could not be found`），只能從位元流救回 204 個項目中的 203 個，缺少 `main.py`、`launch.py`、`agent_mcp.py`、`delete_visual.py`、`PACKAGE_MANIFEST.json` 等關鍵檔案。本包以 V2.6.14 完整包為基底，疊上可正常救回的 2.6.16 原始檔案（`sign_text.py`、`task_notify.py`、`agent_guide.py`、`config.json`、`README.md`、`PACKAGE_AUDIT.md` 等），補齊 6 個被截斷的素材檔，並依 2.6.16 規格重寫缺失的程式與啟動器。功能與上方 V2.6.16 變更清單一致，另外修好「桌寵被其他置頂視窗蓋住、看起來像消失」的問題（見下一節）。
 
-- 垃圾桶紙團動畫只代表「文件/檔案已成功刪除」。Backspace、Delete、取消打字、編輯文字、刪除聊天內容、移除清單項目、刪除失敗或取消操作，一律不觸發；按鍵字符氣泡仍照常顯示。
-- 一般移至作業系統垃圾桶/回收桶的新文件會由本機監測器觸發；Agent 執行的文件/檔案刪除則只有在使用者授權且實際成功後，才能呼叫 `axi_deleted`，並傳入 `target_type="file"`、`success=true`。MCP 會拒絕缺少參數、非 file 類型、`success` 不為 true 或額外帶入檔名/路徑的請求。
-- 通知只記錄事件 ID、文件類型、成功旗標及時間，不記錄檔名、路徑或內容；`axi_deleted` 只觸發動畫，不負責執行刪除。
-- 阿蜥只監測 Windows Recycle Bin、macOS Trash（以及 Linux 開發環境的 XDG Trash）中新增加的項目；啟動前已存在的垃圾桶內容不會觸發。手動在 Explorer/Finder 刪除文件並將文件移至垃圾桶時會觸發；永久刪除/繞過垃圾桶的操作無法由此監測，需由支援的 Agent/整合在確認成功後回報。監測只讀取目錄項目 metadata，不讀取文件內容、不保存檔名或路徑。不提供一般使用者手動播放入口；動畫只由已確認的文件刪除事件觸發。
+
+## 快速安裝（拿到連結的人只看這一節）
+
+**下載（直連最新版，永遠指向最新 Release）：**
+
+<https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
+
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.16_Windows_Mac_Rebuild.zip`
+
+**Windows（三步）**
+
+1. 先裝兩個前置程式，只需一次：
+   - Python 3.11（64 位元，安裝時務必勾選 **Add python.exe to PATH**）<https://www.python.org/downloads/release/python-3119/>
+   - Ollama <https://ollama.com/download>（安裝後不用手動開，啟動器會自己拉起）
+2. 把 ZIP 解壓到一般資料夾（例如 `D:\AXI`），**不要**放在 `C:\Program Files` 這類要管理員權限的位置。
+3. 雙擊 `START_AXI_2616_WINDOWS.bat`（預設 `qwen2.5:1.5b`，首次下載約 1.0GB）；想更省資源或網速不快，就雙擊 `START_AXI_2616_LIGHT_WINDOWS.bat`（`qwen2.5:0.5b`，約 0.4GB）。
+
+首次啟動會自動完成：建立獨立 `.venv` → 安裝依賴 → 拉起 Ollama 並 pull 聊天模型 → 下載 3 套 sherpa 語音模型（約 431MB）→ 開啟桌寵。首次總下載約 1.4GB（輕量版約 0.8GB），這一步需要網路，完成後可完全離線；之後每次只要雙擊同一個 `.bat`。下載期間會看到一個終端機視窗顯示 pull 進度，別關它。
+
+**macOS**
+
+裝好 Python 3.11 與 Ollama 後，雙擊 `START_AXI_2616_MAC.command`。若系統攔截，在終端機執行 `chmod +x START_AXI_2616_MAC.command` 後再雙擊，或直接 `bash START_AXI_2616_MAC.command`。
+
+**下載卡住 / 連不上 GitHub 時**
+
+sherpa 模型預設從 `github.com/k2-fsa/sherpa-onnx/releases` 抓。若卡住，用鏡像下載同一檔案，放進 `models/downloads/<模型名>.tar.bz2` 後重跑啟動器，程式會直接用本機檔案解壓，不再重複下載。安裝失敗時啟動器會把官方下載網址印出來，照著抓即可。
+
+**English (quick start)**
+
+Download the ZIP from the Releases page → install Python 3.11 (64-bit) and Ollama → unzip → double-click `START_AXI_2616_WINDOWS.bat`. The launcher creates a private `.venv`, installs dependencies, pulls `qwen2.5:0.5b` and fetches the three sherpa speech models (~431MB) on first run, then works fully offline.
+
+## V2.6.16：英文單字完整排版與刪除動畫觸發修正
+
+- **Agent 驗證牌面三行固定排版：** 第一行「與」、第二行為完整 Agent 名稱（例如 `WorkBuddy`、`Claude Code`、`Gemini CLI`）、第三行「連動成功！」。英文單字以完整 token 換行，不會在字母中間拆開；中文仍可逐字換行。若單一英文名稱超出牌面寬度，整行水平縮放以保留完整單字，不切字、不溢出安全區。
+- **一般舉牌文字也採用混合語言排版：** 空格分隔的英文單字保留為整體，連字號/撇號等英文組合（如 `GPT-4`、`Claude's`）維持完整；CJK 文字按字元換行；過長內容只在完整換行單位後省略。
+- **垃圾桶動畫不再監測 OS 垃圾桶/回收站：** 移除 `TrashMonitor` 及所有背景輪詢，避免暫存檔清理、應用程式背景刪除或系統垃圾桶變化造成看似待機時亂丟紙團。執行期唯一觸發點是專用 `axi_deleted` MCP 郵箱事件，而且必須同時提供 `target_type="file"`、`success=true`、`user_authorized=true`。
+- **不會由鍵盤或待機觸發：** Backspace/Delete、刪除文字、取消打字、刪聊天/訊息、一般 `axi_notify`、隨機待機動作均不觸發。此動畫只播放紙團投擲，不執行刪除，也不接收檔名、路徑或內容。若使用者在 Explorer/Finder 手動刪除檔案，只有支援的 Agent/整合在使用者授權且刪除成功後明確回報，才會播放；阿蜥不監聽全系統檔案事件。
+- **回歸測試：** `python -m unittest _test_v2616 -v` 覆蓋 WorkBuddy/Claude Code/Gemini CLI 三行牌面、英文單字不拆行、超長英文整行縮放、CJK 換行、刪除授權與待機/鍵盤觸發隔離。測試紀錄見 `TEST_RESULTS_V2616.txt`。
+
+
+## 本包額外修正：桌寵被置頂視窗蓋住（看起來像「軟體不見了」）
+
+- **症狀：** 程序仍在（工作管理員或 `Get-CimInstance Win32_Process` 可見 `python.exe`），但桌面上看不到阿蜥，滑鼠移過去也沒有反應；重新啟動後又正常，過一陣子再次「消失」。
+- **原因：** Qt 只在建立視窗時設定一次 `WindowStaysOnTopHint`，之後不會主動搶回層級。當聊天工具、播放器、投屏或全螢幕程式把自己提到「置頂帶」最上層時，阿蜥會被整塊蓋住。此時它其實仍在正常繪製、呼吸、眨眼（`PrintWindow` 可完整抓出畫面），所以不是崩潰、不是透明、也不是跑到螢幕外。
+- **修正：** `main.py` 新增 `_assert_topmost()`，每 1.5 秒檢查一次 Z 序：如果自己的視窗矩形上方壓著「別的程序」的可見視窗（同進程的氣泡與牌子會跳過），才呼叫 `SetWindowPos(HWND_TOPMOST, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)` 把自己提回置頂帶最上層。不改位置、不改大小、不搶焦點；沒被遮住時完全不動作。
+- **副作用控制：** 只在真正被遮住時才提層，避免長期壓在別人的浮窗上；macOS 走 `raise_()`。
+- **驗證：** `_test_v2616.WindowVisibilityTests` 檢查看門狗是否接上、是否忽略自家視窗；實機上被遮住後 1.5 秒內自動回到最上層。
+
+
+
+## V2.6.15：五步驟連動精靈與文件刪除授權強化（沿用功能）
+
+- **五步驟連動更明確：** 視窗頂部顯示 0/5 進度。第 2 步按鈕明確要求使用者確認 MCP 管理頁的 axi 綠色開關及 3/3 工具；第 3 步要求關閉舊對話並建立新會話；第 4 步只在前三步完成後產生一次性驗證碼。
+- **本機工具清單先檢查：** 寫入/產生配置後，阿蜥會以所選 Agent key 啟動本機 stdio MCP，確認 `axi_notify`、`axi_deleted`、`axi_verify` 三個工具均可列出。這只證明本機服務包可正常啟動，不代表 WorkBuddy/其他 Agent 已載入；外部連線仍必須由第 4 步真實呼叫 `axi_verify` 證明。
+- **找不到 `axi_verify` 的修復指引：** 第 4 步新增「找不到 axi_verify？複製修復步驟」，依次檢查 MCP 管理頁綠燈與 3/3、舊會話/新會話、`agent_mcp.py` 動態路徑及 `--agent` 參數。只修正 `axi`，不覆蓋其他 MCP；重新載入後再建立新會話，並重新產生有效期 15 分鐘的新驗證碼。
+- **文件刪除限定：** `axi_deleted` 現在必須同時收到 `target_type="file"`、`success=true`、`user_authorized=true`。只在使用者授權的文件/檔案刪除確實成功後呼叫；移動、改名、取消、失敗、刪除文字、Backspace/Delete、刪除聊天/訊息、清空欄位、移除清單項目都不可呼叫。動畫不執行刪除、不接收檔名/路徑/內容。
+- **鍵盤與文件事件完全分流：** 全域鍵盤 Backspace/Delete 仍只顯示原本字符氣泡；一般 `axi_notify` 任務通知不會觸發垃圾桶。使用者選單不提供手動觸發垃圾桶動畫的入口；動畫只由已授權且成功的文件刪除事件觸發。阿蜥不監聽所有應用程式的 OS 級刪除事件，手動在檔案管理器刪除需由支援的 Agent/整合回報。
+- **相容性：** 更新 MCP 工具 schema 後，請在 Agent MCP 管理頁重新載入 axi，並新建會話；舊會話可能仍保留舊工具 schema。
+- 測試見 `TEST_RESULTS_V2615.txt`。Windows/macOS 原生視窗、WorkBuddy 客戶端實際載入與真實檔案刪除事件仍需實機驗收。
+
 
 ## V2.6.14：五步驟 Agent 連動精靈
-
-連動視窗頂部顯示「已完成 X / 5 步」進度條及目前下一步提示；每步完成後顯示綠色勾。WorkBuddy 第 2 步明確指示檢查 MCP 服務管理中的綠色開關與 3/3 工具；第 3 步必須新建會話；第 4 步把一次性指令貼入新會話；第 5 步關閉模態視窗，待阿蜥在桌面實際畫出對應 Agent 的成功牌才自動打勾。第 2、3 步的按鈕是使用者完成操作後的確認，不會假裝程式能讀取外部客戶端狀態。
 
 1. **準備並加入 MCP 配置。** Claude Code、Codex、WorkBuddy Code CLI、Cursor 等有已知配置格式的客戶端，阿蜥会先征得同意、备份并合并 `axi` 配置；WorkBuddy 桌面版及其他未知客户端不会猜测或修改私有配置，阿蜥会按当前安装路径生成 JSON，复制给用户，用户在 MCP 服务管理中添加/更新 `axi` 后按「我已加入并储存配置」。配置里的 Python 可执行文件和 `agent_mcp.py` 路径均由当前安装位置动态生成。
 2. **信任并启用 `axi`。** 用户在 Agent 的 MCP 管理页找到 `axi`，确认信任并开启。WorkBuddy 示例：MCP 服务管理 → axi → 右侧开关开启，工具列表显示 3/3 已启用。此步骤由用户点击确认；阿蜥不假装能读取外部客户端的信任状态。
@@ -42,7 +96,7 @@
 - 首次启动完成基本安装后约 0.9 秒弹出引导，选择 Agent 后确认写入；跳过/关闭后本安装目录不重复弹出。右键「AI Agent 任務連動 → 一鍵連動 / 修復配置」随时重开。自动检测仅依据本机常见路径、CLI 与配置文件，不等同于已安装或已连通；可手选。配置根据当前程序实际路径和 `sys.executable` 生成，不写死发布者路径。
 - Claude Code、WorkBuddy Code CLI、Cursor 使用各自公开的用户级 MCP 配置格式；Codex 新增调用官方 CLI，旧的标准 axi TOML 段可安全更新。先备份已有文件，仅合并 axi；不覆盖同名非阿蜥服务，不自动改写非标准/含注释的 JSONC。Claude/CodeBuddy/Codex 追加或更新带标记的长期规则；Cursor 需自己保存项目规则。CodeBuddy 优先使用已存在的配置文件，支持 `CODEBUDDY_CONFIG_DIR`。已有配置的其他条目、原指令保留。必要时从相邻 `.axi-backup-*` 文件人工恢复。配置写入需要用户确认；请先退出或重载对应 Agent，避免客户端同时写入。相关文档：https://www.codebuddy.ai/docs/cli/mcp 、https://code.claude.com/docs/en/mcp 、https://developers.openai.com/learn/docs-mcp 、https://cursor.com/guides/coding-agent-mcp 。
 - **WorkBuddy 桌面版**不猜测内部配置或绕过客户端授权。一键按钮复制完整本机协助指令；用户将其贴给 WorkBuddy，完成客户端连接器和项目规则确认。CLI TaskCompleted Hook 保留进阶教學（自愿启用，未自动写入 Hook，防止重复通知）。本地 MCP 自检只验证本机接口；写入成功不代表真实任务通知成功。必须重载 Agent 并完成实际任务，看到阿蜥举牌和真实任务名称才算验收。诊断可检查最新收件及牌面。移动目录后重新执行配置修复。
-- **文件刪除動畫（僅限真正刪除文件）**：只有使用者授權的文件/檔案刪除操作已成功後，Agent 才可呼叫 MCP `axi_deleted`，並明確傳入 `target_type="file"`、`success=true`。阿蜥才播放約 1.35 秒的認真表情、右手拿紙團、弧線投進黑色網狀垃圾桶、垃圾桶淡出。按 Backspace、Delete 刪除文字、取消打字、編輯文字、刪除聊天內容、移除清單項目、刪除失敗或取消操作，全部不觸發；鍵盤字符氣泡仍照常顯示。事件只記錄成功的文件刪除類型及時間，不記錄檔名、路徑或內容；`axi_deleted` 只播放動畫，不執行刪除。本機監測器只監測 Windows Recycle Bin、macOS Trash（Linux 開發環境使用 XDG Trash）中新增加的項目；啟動前已存在的項目不觸發。Explorer/Finder 一般移至垃圾桶的刪除會觸發；永久刪除/繞過垃圾桶需由 Agent 回報成功。監測只讀取目錄項目 metadata，不讀取內容、不保存檔名或路徑。一般使用者右鍵選單不提供手動播放入口。
+- **文件刪除動畫（僅限真正刪除文件）**：只有使用者授權的文件/文件刪除操作已成功後，Agent 才可呼叫 MCP `axi_deleted`，並明確傳入 `target_type="file"`、`success=true`；V2.6.15 再要求 `user_authorized=true`。阿蜥才播放約 1.35 秒的認真表情、右手拿紙團、弧線投進黑色網狀垃圾桶、垃圾桶淡出。按 Backspace、Delete 刪除文字、取消打字、編輯文字、刪除聊天內容、移除清單項目、刪除失敗或取消操作，全部不觸發；鍵盤字符氣泡仍照常顯示。事件只記錄成功的文件刪除類型及時間，不記錄檔名、路徑或內容；`axi_deleted` 只播放動畫，不執行刪除。阿蜥不監聽任意應用程式的 OS 級文件系統/垃圾桶事件，因此手動在 Explorer/Finder 刪除文件，除非由支援的 Agent/整合明確回報成功，否則不會觸發。一般使用者介面不提供手動播放入口，避免非文件刪除操作也出現垃圾桶動畫。
 - **IP 扩展**：右键「角色 IP / 換班」。`pet_actions.CharacterRegistry` 与 `ShiftChange` 提供可信渲染器注册及 1.1 秒左出右入换班时间轴；`PetWindow.register_character(key,name,renderer)` 是开发接口，当前只注册原阿蜥，不执行下载包内任意脚本。新增 IP 需由开发者提供经审核的透明美术、动作渲染器和口型/举牌等适配，详见 `IP_EXTENSION.md`。实际新增角色后才可选择切换；不提供假 IP。角色不应重建监听器、清除任务或重置 AI 会话。
 - 本包只做纯逻辑与本机接口测试，Windows/Mac 图形界面、真实 Agent 配置/授权、纸团视觉接触和后续 IP 美术尚需实机验收。原始美术不改动。
 
@@ -55,9 +109,9 @@
 - 进阶：WorkBuddy Code CLI v1.16+ 的 TaskCompleted Hook（Beta），教学提供自动生成的 JSON；合并到实际 settings.json（默认 ~/.codebuddy/settings.json），进入 /hooks 审核启用。见 https://www.workbuddy.cn/docs/cli/hooks 。`agent_hook.py` 仅接受明确 TaskCompleted 事件及真实任务名称（task_subject / task_title / task_name 或嵌套 task 字段）；未知载荷不发通知，不读取转录、系统弹窗或其他应用数据。只支持确认拥有该事件的客户端，事件可能是子任务而非整项工作；不要同时启用同一事件的 MCP 规则与 Hook。真实 CLI 事件字段、桌面 WorkBuddy 客户端及权限未实机验证，不能保证桌面弹窗自动转发。一般桌面版优先使用项目指令 + MCP；如不支持真实事件接口，需要 Agent 主动调用。没有直接监听 OS 通知。
 - 保留 V2.6.10 打字直接切换及全部角色/语音/键鼠功能。回归见 `TEST_RESULTS_V2611.txt`。
 
-## 初次下载：从 GitHub 到日常使用（V2.6.14）
+## 初次下载：从 GitHub 到日常使用（V2.6.16）
 
-1. 下载完整 Release ZIP 或完整源码 ZIP，解压到固定目录。Windows 双击 `START_AXI_2614_WINDOWS.bat`；Mac 运行 `START_AXI_2614_MAC.command`。首次需 Python 3.11 与网络下载依赖/模型，按提示授权麦克风与键鼠监听。
+1. 下载完整 Release ZIP 或完整源码 ZIP，解压到固定目录。Windows 双击 `START_AXI_2616_WINDOWS.bat`；Mac 运行 `START_AXI_2616_MAC.command`。首次需 Python 3.11 与网络下载依赖/模型，按提示授权麦克风与键鼠监听。
 2. 阿蜥启动后自动跟随键鼠，可拖动、Ctrl+滚轮或右键缩放。连续呼叫「阿西阿西」开启语音对话。
 3. 首次启动自动弹出五步连动精灵：①准备/加入配置；②在 Agent MCP 管理页信任并启用 axi；③新建会话；④将专属 `axi_verify` 指令贴到新会话并由 Agent 真正调用；⑤关闭向导，等阿蜥实际举出实名成功牌。只有第 ⑤ 步完成才算连接验证成功。如跳过，可右键 → AI Agent 任務連動 → 一鍵連動 / 修復配置重新打开。WorkBuddy 桌面版由用户将阿蜥动态生成的 JSON 加入 MCP 管理页；不要在旧会话测试，因为旧会话不会热加载新工具。日常任务通知仍需另行保存长期规则或配置真实 Hook。
 4. **让 Agent 日后自动通知：** 教学第四步提供长效规则及复制按钮。WorkBuddy 使用项目配置「指令」或客户端支持的用户级长期规则（依版本）；Claude Code 可使用 `~/.claude/CLAUDE.md` 或项目 `CLAUDE.md`；Codex 可使用 `~/.codex/AGENTS.md` 或项目 `AGENTS.md`；其他 Agent 使用其长期/项目规则。追加规则而不是覆盖已有内容。只有项目范围时需逐项目配置。
@@ -176,8 +230,8 @@ MCP：在支持 stdio MCP 的 Agent 客户端添加 `axi` 服务，command 为�
 1. 将压缩包完整解压到自己有写入权限的文件夹。不要直接在压缩包内运行。退出旧版阿蜥。
 2. 安装 64 位 Python 3.11：<https://www.python.org/downloads/>。Windows 安装时可勾选 Add Python to PATH；Mac 选择与处理器匹配的 Python，若 HTTPS 证书出错，运行 Python 文件夹中的 Install Certificates.command。
 3. 免费安装并打开 Ollama：<https://ollama.com/download>。不必注册或登录。若有云端功能开关，可关闭云端功能。Windows 若 Ollama 没有启动，请在开始菜单打开；Mac 请先打开 Applications 中的 Ollama。
-4. Windows 双击 `START_AXI_2614_WINDOWS.bat`；Mac 双击 `START_AXI_2614_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。请不要关闭启动终端。
-5. Mac 若 Finder 无法执行 `.command`，打开终端，输入 `chmod +x `（末尾空格），将 `START_AXI_2614_MAC.command` 拖入终端，按回车；再双击，或直接在终端输入 `bash ` 后拖入该文件并回车。没有签名/公证的 .app 安装包，本版不会要求你禁用 Gatekeeper。
+4. Windows 双击 `START_AXI_2616_WINDOWS.bat`；Mac 双击 `START_AXI_2616_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。请不要关闭启动终端。
+5. Mac 若 Finder 无法执行 `.command`，打开终端，输入 `chmod +x `（末尾空格），将 `START_AXI_2616_MAC.command` 拖入终端，按回车；再双击，或直接在终端输入 `bash ` 后拖入该文件并回车。没有签名/公证的 .app 安装包，本版不会要求你禁用 Gatekeeper。
 6. 允许麦克风权限。Windows：设置 → 隐私和安全性 → 麦克风 → 允许桌面应用访问麦克风。Mac：系统设置 → 隐私与安全性 → 麦克风，为终端/Python（按系统实际显示）授权后重新启动。Mac 外接麦克风/蓝牙耳机可在系统声音中设为默认输入输出。
 
 以后只需启动 Ollama（如果没有自动运行）和对应的启动脚本；已安装的依赖和模型不会重复下载。若初始化失败，终端会显示具体错误，新版不会假装已经就绪。修复后重启启动脚本。
@@ -233,7 +287,7 @@ WorkBuddy 接入尚未实测：如所用版本支持完成事件执行本地脚�
 
 - Windows 默认恢复键鼠动画；旧版语音交谈期间曾临时收舌收手，V2.6.7 已取消这一限制；任务举牌期间优先保留牌子。Mac 键鼠需系统授权。
 - 字幕按实际合成的每句播放，不再只截取最后一句；音频输出时钟驱动字幕和嘴型，结束或取消时清理。嘴型幅度提升；音频包络归一化，渲染目标 33 ms，字幕布局降低重复抓图开销。
-- 自由聊天默认 1.5B，第一次需额外下载（旧 0.5B 不删除）。若想先用 0.5B，在首次启动前可选 `START_AXI_2614_LIGHT_WINDOWS.bat` / `START_AXI_2614_LIGHT_MAC.command`，之后可在设置切换。新旧模型都免费，普通 CPU 可运行但速度取决于配置。
+- 自由聊天默认 1.5B，第一次需额外下载（旧 0.5B 不删除）。若想先用 0.5B，在首次启动前可选 `START_AXI_2616_LIGHT_WINDOWS.bat` / `START_AXI_2616_LIGHT_MAC.command`，之后可在设置切换。新旧模型都免费，普通 CPU 可运行但速度取决于配置。
 - 缩短角色提示，降低随机性；基础句仍直接回答。右键语音状态可查看最近识别结果（仅内存）。
 - 保持原素材、任务牌、自动语音监听和双次唤醒。所有测试为离线模拟或素材回归，不等于实机验证；需要在 Windows/Mac 实测麦克风、扬声器、嘴型和键鼠权限。
 
@@ -247,12 +301,3 @@ WorkBuddy 接入尚未实测：如所用版本支持完成事件执行本地脚�
 - 网络查询默认启用，仅在匹配相应提问时调用；在本地 AI 设置可以关闭，不影响本地聊天、日期时间。发送查询文字/城市和普通 HTTPS 网络元数据（如 IP），不会上传录音、聊天历史或 API Key。网络失败明确告知，不让语言模型编造实时资料。
 - 公共服务无 AI Token 计费，但存在限额、条款和可用性限制；Open-Meteo 免费接口限非商业用途，商业发布需确认授权或更换合规服务。
 - 保留原动画资产、Windows/Mac 启动流程。此包不是已签名安装程序；首次仍需 Python、Ollama 和下载语音模型。测试以模拟接口为主，不代表真实麦克风或第三方服务已连通。
-
-## 開源 / Open Source
-
-本專案以 MIT License 開源，可自由使用、修改、商用與再散布，請保留著作權聲明。
-
-- 專案首頁與 Issue：https://github.com/ABiNGO888/axi-desktop-pet
-- 授權全文：`LICENSE`
-- 尚未包含：Python 執行環境、Ollama、語音與聊天模型二進位檔（首次啟動由 `local_setup.py` 自動下載）
-

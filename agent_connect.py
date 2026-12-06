@@ -97,7 +97,18 @@ def install(key,home=None,base=guide.BASE,python=None):
     return '已配置 MCP'+('及使用者級長期規則' if rule else '；仍需在 Cursor 加入專案規則')+'。請重載 Agent 並完成真實任務驗證。'
 
 def verification_prompt(key,record):
-    return (f'請在 {record.get("name",NAMES[key])} 中實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。若找不到工具，請重新載入新版 axi MCP 配置並告知錯誤。收到 queued 後等阿蜥實際舉牌。')
+    return (f'請在 {record.get("name",NAMES[key])} 的全新會話中實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。若找不到工具，請先確認 MCP 管理頁的 axi 已啟用，再建立新會話；仍找不到時請檢查配置中的 agent_mcp.py 路徑及 --agent '+key+'，重新載入 MCP 並建立新會話。收到 queued 後等阿蜥實際舉牌。')
+
+def recovery_prompt(key):
+    config_text=_wizard_config_text(key)
+    return ('【阿蜥 MCP 工具找不到時的修復步驟】\n'
+            '1. 打開 Agent 的 MCP 服務管理頁，找到 axi。確認服務已信任、已啟用，工具清單顯示 3/3。\n'
+            '2. 若 MCP 頁面已顯示 3/3，但舊對話說找不到 axi_verify，通常是舊會話尚未載入新工具；關閉舊對話，直接建立全新會話。\n'
+            '3. 若全新會話仍找不到，請檢查 axi 配置必須指向本機 agent_mcp.py，且帶有正確 Agent 參數。只修正 axi，不覆蓋其他 MCP。\n'
+            '本機應有的配置如下（依 Agent 類型顯示 JSON 或 TOML）：\n'+config_text+'\n'
+            '4. 儲存後在 MCP 管理頁重新載入/重啟 axi；關閉所有舊會話，再建立全新會話。\n'
+            '5. 回到阿蜥五步驟精靈，確認第 2、3 步，再產生一組新的 15 分鐘驗證碼並貼到新會話。\n'
+            '請勿使用終端腳本、axi_notify 或文字模擬代替；必須由 Agent 真正呼叫 axi_verify。')
 
 def assistance(key):
     mapped={'codebuddy':'workbuddy','cursor':'other'}.get(key,key)
@@ -137,18 +148,11 @@ def show(parent,first=False):
     from PySide6.QtCore import Qt,QTimer
     d=QDialog(parent);d.setWindowTitle('阿蜥｜首次連動' if first else '阿蜥｜AI Agent 五步驟連動');d.resize(740,700)
     v=QVBoxLayout(d);v.setSpacing(8)
-    title=QLabel('跟著 1 → 5 完成連動。每一步都有明確操作；做完一步就會打勾。只有收到 Agent 真正的 MCP 回執並由阿蜥舉牌，才算成功。')
+    title=QLabel('跟著 1 → 5 完成連動。每一步都有明確操作；只有收到 Agent 真正的 MCP 回執並由阿蜥舉牌，才算成功。')
     title.setWordWrap(True);v.addWidget(title)
-    progress_title=QLabel('連動進度：0 / 5 步已完成')
-    progress_title.setStyleSheet('font-weight:bold;font-size:13px;')
-    v.addWidget(progress_title)
-    progress=QProgressBar();progress.setRange(0,5);progress.setValue(0);progress.setTextVisible(False);progress.setFixedHeight(11)
-    progress.setStyleSheet('QProgressBar{border:1px solid palette(mid);border-radius:5px;background:palette(base);} QProgressBar::chunk{background:#239653;border-radius:4px;}')
-    v.addWidget(progress)
-    next_action=QLabel('下一步：先選擇 Agent，然後按第 1 步「一鍵準備 / 修復配置」。')
-    next_action.setWordWrap(True)
-    next_action.setStyleSheet('padding:8px;border-radius:6px;background:rgba(35,150,83,0.10);font-weight:600;')
-    v.addWidget(next_action)
+    progress_row=QHBoxLayout();v.addLayout(progress_row)
+    progress_label=QLabel('目前完成 0 / 5 步');progress_row.addWidget(progress_label)
+    progress=QProgressBar();progress.setRange(0,5);progress.setValue(0);progress.setTextVisible(False);progress.setMaximumHeight(10);progress_row.addWidget(progress,1)
 
     top=QHBoxLayout();v.addLayout(top);top.addWidget(QLabel('選擇 Agent：'))
     choice=QComboBox()
@@ -183,17 +187,19 @@ def show(parent,first=False):
     copy_config_btn=QPushButton('複製 MCP 配置');row1.addWidget(copy_config_btn)
     confirm_config_btn=QPushButton('我已加入並儲存配置');row1.addWidget(confirm_config_btn)
 
-    _,m2,d2,l2=step_box('2','在 Agent 裡信任並啟用 axi','WorkBuddy：開啟「MCP 服務管理」→ 找到 axi → 確認右側開關為綠色，且顯示 3/3 個工具已啟用。若目前舊對話仍找不到 axi_verify，不代表配置失敗，繼續第 3 步開新會話。其他 Agent 請在 MCP 管理頁信任並啟用 axi。')
-    trust_btn=QPushButton('我已確認 axi 信任並啟用');l2.addWidget(trust_btn)
+    _,m2,d2,l2=step_box('2','在 Agent 裡信任並啟用 axi','WorkBuddy：開啟「MCP 服務管理」→ 找到 axi → 確認右側開關是綠色，並顯示「3/3 個工具已啟用」。這只代表 MCP 服務已啟用，還不代表目前對話已載入工具。其他 Agent 也請在 MCP 管理頁確認 axi 已信任、啟用。')
+    trust_btn=QPushButton('我已看到 axi 綠色開關＋3/3 工具');l2.addWidget(trust_btn)
 
-    _,m3,d3,l3=step_box('3','重新開啟一個全新的 Agent 會話','MCP 工具通常在會話啟動時載入。請關閉舊對話，建立新會話；不要在原本已開啟的舊對話測試。你截圖中「目前會話找不到 axi_verify」正是這個情況。')
-    session_btn=QPushButton('我已建立新的 Agent 會話');l3.addWidget(session_btn)
+    _,m3,d3,l3=step_box('3','重新開啟一個全新的 Agent 會話（先關閉舊對話）','MCP 工具通常在會話開始時載入。請先結束/關閉舊對話，再按 Agent 的「新對話 / New Chat」建立一個全新會話。舊會話不會自動載入剛新增的 MCP 工具；即使 MCP 管理頁已顯示 3/3，舊對話仍可能找不到 axi_verify。')
+    session_btn=QPushButton('我已關閉舊對話並建立新會話');l3.addWidget(session_btn)
 
-    _,m4,d4,l4=step_box('4','讓 Agent 真正呼叫 axi_verify','按下方按鈕複製專屬指令，切回剛建立的新會話，直接貼上並送出。必須由 Agent 真正呼叫 axi_verify；只回覆「已連線」或只執行腳本都不算完成。')
-    verify_btn=QPushButton('複製專屬驗證指令（15 分鐘有效）');l4.addWidget(verify_btn)
+    _,m4,d4,l4=step_box('4','讓 Agent 真正呼叫 axi_verify','點擊複製，把指令貼到剛建立的新會話並送出。Agent 必須實際呼叫 axi_verify；只回覆「已連接」或呼叫 axi_notify 都不算驗證。驗證碼產生後 15 分鐘有效。')
+    row4=QHBoxLayout();l4.addLayout(row4)
+    verify_btn=QPushButton('複製專屬驗證指令（15 分鐘有效）');row4.addWidget(verify_btn)
+    recovery_btn=QPushButton('找不到 axi_verify？複製修復步驟');row4.addWidget(recovery_btn)
 
-    _,m5,d5,l5=step_box('5','阿蜥舉牌，確認連動成功','第 4 步收到真實回執後，請關閉這個視窗。回到桌面，阿蜥會舉起寫有該 Agent 名稱的成功牌；只有牌面真的顯示後，第 5 步才會自動打勾。')
-    final_note=QLabel('成功牌面會顯示實際 Agent 名稱，例如「與 WorkBuddy／連動成功！」。');final_note.setWordWrap(True);l5.addWidget(final_note)
+    _,m5,d5,l5=step_box('5','阿蜥舉牌，確認連動成功','收到回執後請關閉本視窗，讓阿蜥回到桌面顯示實名成功牌。牌面實際繪製後才會打勾；重新打開連動中心可查看最終結果。')
+    final_note=QLabel('成功牌面分成三行顯示：「與」／「WorkBuddy」／「連動成功！」；英文單字不會從中間拆開。');final_note.setWordWrap(True);l5.addWidget(final_note)
 
     status=QLabel('尚未開始。請先選擇 Agent，按第 1 步。');status.setWordWrap(True);status.setTextFormat(Qt.PlainText);status.setStyleSheet('padding:6px;background:rgba(120,120,120,0.08);');v.addWidget(status)
     bottom=QHBoxLayout();v.addLayout(bottom)
@@ -214,38 +220,22 @@ def show(parent,first=False):
         prepared=bool(rec.get('prepared'));configured=bool(rec.get('configured'));trusted=bool(rec.get('trusted'));new_session=bool(rec.get('new_session'))
         queued=vstate in ('已收到回執，等待舉牌','已驗證：阿蜥已舉牌')
         painted=vstate=='已驗證：阿蜥已舉牌'
-        set_mark(m1,configured,'配置已加入並儲存',('◷ 等待貼入並儲存' if prepared else '○ 尚未開始'))
-        set_mark(m2,trusted,'已確認信任並啟用 axi','○ 等待在 MCP 管理頁信任並啟用')
-        set_mark(m3,new_session,'已建立全新會話','○ 等待關閉舊對話並建立新會話')
+        set_mark(m1,configured,'配置已加入並儲存','○ 尚未完成')
+        set_mark(m2,trusted,'已確認信任並啟用 axi','○ 等待確認')
+        set_mark(m3,new_session,'已建立全新會話','○ 等待建立新會話')
         set_mark(m4,queued,'已收到 Agent 真正的 MCP 回執',('○ 等待 Agent 呼叫 axi_verify' if record else '○ 尚未產生驗證碼'))
         set_mark(m5,painted,'阿蜥已實際舉牌：連動成功！','○ 等待阿蜥在桌面舉牌')
-        completed=sum((configured,trusted,new_session,queued,painted))
-        progress.setValue(completed)
-        progress_title.setText(f'連動進度：{completed} / 5 步已完成')
-        if not prepared:
-            next_text='下一步（第 1 步）：選好 Agent 後，按「一鍵準備 / 修復配置」。'
-        elif not configured:
-            next_text='下一步（第 1 步）：到 Agent 的 MCP 管理頁新增/更新 axi 並儲存，完成後回來按「我已加入並儲存配置」。'
-        elif not trusted:
-            next_text=('下一步（第 2 步）：WorkBuddy → MCP 服務管理 → axi；確認右側開關是綠色，而且顯示 3/3 個工具已啟用，再按下方確認。' if key=='workbuddy' else '下一步（第 2 步）：到 '+NAMES[key]+' 的 MCP 管理頁，信任並啟用 axi，再按下方確認。')
-        elif not new_session:
-            next_text='下一步（第 3 步）：關閉目前舊對話，按「新建會話」開一個全新對話；不要在舊會話測試，完成後回來按下方確認。'
-        elif not queued:
-            next_text='下一步（第 4 步）：按「複製專屬驗證指令」，切回剛才的新會話，貼上並送出。等待 Agent 真正呼叫 axi_verify。'
-        elif not painted:
-            next_text='下一步（第 5 步）：已收到 Agent 真正回執！請關閉本視窗，讓阿蜥回到桌面舉起「與 '+(record.get('name',NAMES[key]) if record else NAMES[key])+' 連動成功！」的牌子。'
-        else:
-            next_text='全部完成！'+(record.get('name',NAMES[key]) if record else NAMES[key])+' 已通過真實 MCP 回執，阿蜥也已實際舉牌。'
-        next_action.setText(next_text)
-        d1.setText(('配置已寫入：'+str(rec.get('config_path','')) if rec.get('config_path') else ('已產生 WorkBuddy 專屬配置；請貼入 MCP 管理頁並儲存。' if key=='workbuddy' else '已產生本機配置，請完成儲存。')) if prepared else '按「一鍵準備 / 修復配置」後，阿蜥會產生或更新此 Agent 的 MCP 配置。')
-        d2.setText(('WorkBuddy：開啟「MCP 服務管理」→ 找到 axi → 確認右側開關為綠色，且顯示 3/3 個工具已啟用。這是啟用狀態，不代表舊會話已載入工具。確認後按「我已確認 axi 信任並啟用」。' if key=='workbuddy' else '請開啟 '+NAMES[key]+' 的 MCP 管理頁，找到 axi，確認服務已信任且開關已啟用，再按「我已確認 axi 信任並啟用」。') )
-        d3.setText('請關閉目前舊會話，建立一個全新的 Agent 對話。MCP 工具通常只在會話啟動時載入；舊會話不會自動載入剛新增的 MCP 工具，即使管理頁顯示 axi 已啟用，舊會話仍可能找不到 axi_verify。新會話建立後回來按「我已建立新的 Agent 會話」。')
+        done_count=sum((configured,trusted,new_session,queued,painted))
+        progress.setValue(done_count);progress_label.setText(f'目前完成 {done_count} / 5 步')
+        d1.setText(('配置已寫入：'+str(rec.get('config_path','')) if rec.get('config_path') else ('已產生 WorkBuddy 專屬配置，且阿蜥本機三工具檢查通過；請貼入 MCP 管理頁並儲存。' if key=='workbuddy' else '已產生本機配置，阿蜥本機三工具檢查通過；請完成儲存。')) if prepared else '按「一鍵準備 / 修復配置」後，阿蜥會產生或更新此 Agent 的 MCP 配置。')
+        d2.setText('請到 MCP 服務管理頁找到 axi，確認右側是綠色開關，且顯示 3/3 個工具已啟用。完成後再按下方確認。')
+        d3.setText('請關閉目前舊對話，再按「新對話 / New Chat」。新會話才會載入剛啟用的 MCP 工具。完成後再按下方確認。')
         if queued:
-            d4.setText('已收到真正的 axi_verify 回執。現在請關閉本視窗；設定視窗會暫時擋住桌寵，關閉後才能看到阿蜥舉起對應 Agent 的成功牌。不要再重複呼叫。')
+            d4.setText('已收到真正的 axi_verify 回執。請關閉本視窗，讓阿蜥回到桌面舉牌；不要再重複呼叫。')
         elif vstate=='驗證逾時，請重新測試':
             d4.setText('驗證碼已逾時。請確認新會話中的 axi 工具已載入，再重新產生一組驗證碼。')
         elif record:
-            d4.setText('驗證碼已建立（15 分鐘有效）。切回剛建立的新會話，將剪貼簿中的完整指令貼上並送出，等待 Agent 真正呼叫 axi_verify。狀態：'+vstate)
+            d4.setText('驗證碼已建立（15 分鐘有效）。請將剪貼簿中的指令貼到所選 Agent 的全新會話並送出。若 Agent 說找不到 axi_verify，先按右側「複製修復步驟」。狀態：'+vstate)
         else:
             d4.setText('完成第 2、3 步後，才會產生一次性驗證碼，避免你還沒重開會話就先過期。若新會話仍說找不到 axi_verify：回第 1 步核對 server command/args 是否指向本機 agent_mcp.py 並帶有 --agent '+key+'，再重載 MCP 並重新開新會話。')
         if painted:
@@ -260,6 +250,7 @@ def show(parent,first=False):
         trust_btn.setEnabled(configured and not trusted)
         session_btn.setEnabled(trusted and not new_session)
         verify_btn.setEnabled(wizard_ready(rec) and not queued and vstate!='已驗證：阿蜥已舉牌')
+        recovery_btn.setEnabled(prepared)
         copy_config_btn.setEnabled(prepared)
         confirm_config_btn.setVisible(key in ('workbuddy','other'))
         confirm_config_btn.setEnabled(prepared and not configured)
@@ -284,8 +275,10 @@ def show(parent,first=False):
                 targets='\n'.join(str(p) for p in locations()[key] if p)
                 answer=QMessageBox.question(d,'同意配置','阿蜥將先備份，再新增或更新此 Agent 的 axi MCP 配置及必要的長期通知規則；其他 MCP 服務與原有文字會保留。\n\n將修改：\n'+targets+'\n\n是否繼續？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
                 if answer!=QMessageBox.Yes:return
-            guide.probe()
             result=install(key)
+            # Verify the agent-bound server exposes the verification tool locally;
+            # this is package validation only, not proof the external client loaded it.
+            guide.probe(agent=key)
             preview=_wizard_config_text(key)
             path=''
             if key in locations():
@@ -295,9 +288,9 @@ def show(parent,first=False):
             config.setPlainText(preview)
             if key in ('workbuddy','other'):
                 QApplication.clipboard().setText(preview)
-                status.setText(result+' 已將專屬配置複製到剪貼簿；請貼到 Agent 的 MCP 管理頁，只新增/更新 axi，不要覆蓋其他服務。儲存後按「我已加入並儲存配置」。')
+                status.setText('阿蜥本機 MCP 三工具檢查成功（axi_notify／axi_deleted／axi_verify）；這不代表 WorkBuddy 已載入。'+result+' 已將專屬配置複製到剪貼簿；請貼到 Agent 的 MCP 管理頁，只新增/更新 axi，不要覆蓋其他服務。儲存後按「我已加入並儲存配置」。')
             else:
-                status.setText(result+' 已核對本機配置位置：'+(path or '由 Agent CLI 管理')+'。第 1 步已自動打勾。')
+                status.setText('阿蜥本機 MCP 三工具檢查成功（axi_notify／axi_deleted／axi_verify）；這不代表外部 Agent 已載入。'+result+' 已核對本機配置位置：'+(path or '由 Agent CLI 管理')+'。第 1 步已自動打勾。')
             refresh()
         except Exception as e:
             status.setText('配置準備失敗：'+str(e)+'。沒有標記完成，請查看進階教學。')
@@ -338,6 +331,10 @@ def show(parent,first=False):
         status.setText('已複製 '+record.get('name',NAMES[key])+' 的專屬一次性驗證指令（15 分鐘有效）。請貼到剛建立的新會話並送出，必須由 Agent 實際呼叫 axi_verify。')
         refresh()
 
+    def copy_recovery():
+        key=selected();QApplication.clipboard().setText(recovery_prompt(key))
+        status.setText('已複製 '+NAMES[key]+' 的 MCP 工具載入修復步驟。請先確認綠燈與 3/3，再重開新會話；不要使用舊驗證碼。')
+
     def copy_assistance():
         key=selected();QApplication.clipboard().setText(assistance(key))
         status.setText('已複製 '+NAMES[key]+' 配置協助指令。請貼給自己的 Agent，依指引完成配置；最後仍要回到第 4 步實際呼叫 axi_verify。')
@@ -348,6 +345,7 @@ def show(parent,first=False):
     trust_btn.clicked.connect(confirm_trust)
     session_btn.clicked.connect(confirm_session)
     verify_btn.clicked.connect(copy_verify)
+    recovery_btn.clicked.connect(copy_recovery)
     assistance_btn.clicked.connect(copy_assistance)
     diagnostics_btn.clicked.connect(lambda:guide.show_diagnostics(parent))
     close_btn.clicked.connect(d.accept)

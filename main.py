@@ -48,11 +48,10 @@ from caption_window import CaptionWindow
 from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
-from file_delete_monitor import TrashMonitor
 import delete_visual
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.14 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.16 · 本地 AI"
 
 
 def load_config():
@@ -119,7 +118,7 @@ class PetWindow(QWidget):
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
-        self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.;self._trash_poll_at=0.;self._trash_monitor=TrashMonitor()
+        self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.
         self._characters=CharacterRegistry();self._shift=ShiftChange()
         self.scale = cfg.get("scale", 1.0)
         self.drag_pos = None
@@ -615,6 +614,60 @@ class PetWindow(QWidget):
             self.mouse_prop_pos["x"] = min(max(self.mouse_prop_pos["x"], hx), 1 - hx)
             self.mouse_prop_pos["y"] = min(max(self.mouse_prop_pos["y"], hy), 1 - hy)
 
+    def _assert_topmost(self, now):
+        """防止桌宠被别的置顶窗口压到下层（现象：进程还在、桌面却看不到阿蜥）。
+
+        Qt 只在建窗时设了一次 WindowStaysOnTopHint，之后不会再抢回来；有些聊天/播放/
+        全屏工具会把自己提到置顶带最上层，于是阿蜥被整块盖住。这里每 1.5 秒检查一次：
+        如果窗口矩形上方压着别的进程的可见窗口，就把自己重新提到置顶带最上层。
+        只改层级，不改位置、不改大小、不抢焦点（SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE），
+        未被遮挡时什么都不做，避免无谓地压在别人的浮窗上。
+        """
+        if now < getattr(self, "_topmost_check_at", 0.0):
+            return
+        self._topmost_check_at = now + 1.5
+        if not self.cfg.get("always_on_top", True):
+            return
+        if os.name != "nt":
+            # macOS：窗口层级由系统管理，raise_ 足够，且不会打断用户操作
+            try:
+                self.raise_()
+            except Exception:
+                pass
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            hwnd = wintypes.HWND(int(self.winId()))
+            r = wintypes.RECT()
+            if not u.GetWindowRect(hwnd, ctypes.byref(r)):
+                return
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            covered = False
+            h = u.GetWindow(hwnd, 3)          # GW_HWNDPREV：z 序中紧挨在自己上面的窗口
+            hops = 0
+            while h and hops < 24:
+                hops += 1
+                if u.IsWindowVisible(h):
+                    other = wintypes.DWORD()
+                    u.GetWindowThreadProcessId(h, ctypes.byref(other))
+                    if other.value != pid.value:   # 跳过自己的气泡/牌子等辅助窗口
+                        cr = wintypes.RECT()
+                        if u.GetWindowRect(h, ctypes.byref(cr)):
+                            if (cr.left < r.right and cr.right > r.left
+                                    and cr.top < r.bottom and cr.bottom > r.top):
+                                covered = True
+                                break
+                h = u.GetWindow(h, 3)
+            if not covered:
+                return
+            u.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
+            self._topmost_fixes = getattr(self, "_topmost_fixes", 0) + 1
+        except Exception:
+            pass
+
     def _update_window_follow(self, now):
         """窗口追随真实鼠标：让「键盘旁那只鼠标道具」始终吸住屏幕光标。
         打字/拖拽时不跟随，避免影响操作。"""
@@ -730,6 +783,7 @@ class PetWindow(QWidget):
     # ---------- 帧刷新：脉冲消费 / 字母方块 / 手帧 / 眨眼 ----------
     def _tick(self):
         now = time.time()
+        self._assert_topmost(now)
         if now >= getattr(self,"_agent_heartbeat_at",0.):
             self._agent_heartbeat_at=now+2.
             task_notify.heartbeat()
@@ -3085,7 +3139,7 @@ def main():
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.14")
+    app.setApplicationVersion("2.6.16")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
     win.setWindowTitle(VERSION_LABEL)

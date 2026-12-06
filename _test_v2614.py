@@ -36,7 +36,7 @@ class Tests(unittest.TestCase):
         response=json.loads(proc.stdout)
         self.assertFalse(response['result']['isError'])
         self.assertEqual(tn.verification_state('workbuddy',self.mail),'已收到回執，等待舉牌')
-        event=tn.read(tn.pending(self.mail)[0]);self.assertEqual(tn.board_text(event,{}),'與 WorkBuddy\n連動成功！')
+        event=tn.read(tn.pending(self.mail)[0]);self.assertEqual(tn.board_text(event,{}),'與\nWorkBuddy\n連動成功！')
         self.assertTrue(tn.mark_verification_painted(self.mail,event))
         self.assertEqual(tn.verification_state('workbuddy',self.mail),'已驗證：阿蜥已舉牌')
     def test_reset_verification_keeps_normal_tasks(self):
@@ -61,8 +61,8 @@ class Tests(unittest.TestCase):
         self.assertIn('舊會話不會自動載入剛新增的 MCP 工具',src)
         self.assertIn('axi_verify',src)
         self.assertIn('QProgressBar',src)
-        self.assertIn('連動進度：',src)
-        self.assertIn('下一步（第 3 步）',src)
+        self.assertIn('目前完成 ',src)
+        self.assertIn('我已關閉舊對話並建立新會話',src)
         self.assertIn('3/3 個工具已啟用',src)
 
 if __name__=='__main__':unittest.main(verbosity=2)
