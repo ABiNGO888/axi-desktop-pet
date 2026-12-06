@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-base = Path(r'E:\development\阿蜥的舌尖\桌宠阿蜥\build\axi_v2618')
+base = Path(r'E:\development\阿蜥的舌尖\桌宠阿蜥\build\axi_v2619')
 
 # default character for a fresh install
 cfg_path = base / 'config.json'
@@ -30,3 +30,4 @@ data = {'format': 1, 'version': '2.6.18', 'files': dict(sorted(entries.items()))
 (base / 'PACKAGE_MANIFEST.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
 print('manifest entries:', len(entries))
 print('config character -> axi')
+

@@ -38,7 +38,7 @@ class V2615WizardTests(unittest.TestCase):
     def test_server_probe_is_not_claimed_as_external_connection(self):
         src=(BASE/'agent_guide.py').read_text(encoding='utf-8')
         self.assertIn('not an external Agent connection',src)
-        self.assertIn('V2.6.18',src)
+        self.assertIn('V2.6.19',src)
 
     def test_file_delete_requires_authorization_and_success(self):
         mcp=(BASE/'agent_mcp.py').read_text(encoding='utf-8')

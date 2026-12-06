@@ -1,6 +1,6 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-"""V2.6.18 regression tests.
+"""V2.6.19 regression tests.
 
 This release replaces the five-step self-report wizard with a one-choice flow whose
 lights are driven by the program itself, and adds 豆包工作 (Doubao Work) as a
@@ -11,7 +11,7 @@ supported Agent through its official STDIO custom connector.
   3. red lights are produced by real checks (probe / receipt), not by timers alone;
   4. the dialog still renders headless without raising.
 
-Run: python -m unittest _test_v2618 -v
+Run: python -m unittest _test_v2619 -v
 """
 import json, os, subprocess, sys, unittest
 from pathlib import Path
@@ -141,17 +141,17 @@ class InstallerForAgentsTests(unittest.TestCase):
 
 
 class VersionTests(unittest.TestCase):
-    def test_every_version_string_is_2618(self):
+    def test_every_version_string_is_2619(self):
         for name in ('main.py', 'launch.py', 'agent_guide.py', 'agent_mcp.py', 'task_notify.py'):
             text = (BASE / name).read_text(encoding='utf-8')
             self.assertNotIn('2.6.16', text, name)
-        self.assertIn('V2.6.18', (BASE / 'main.py').read_text(encoding='utf-8'))
+        self.assertIn('V2.6.19', (BASE / 'main.py').read_text(encoding='utf-8'))
 
-    def test_launchers_are_2618(self):
-        for name in ('START_AXI_2618_WINDOWS.bat', 'START_AXI_2618_LIGHT_WINDOWS.bat',
-                     'START_AXI_2618_MAC.command', 'START_AXI_2618_LIGHT_MAC.command'):
+    def test_launchers_are_2619(self):
+        for name in ('START_AXI_2619_WINDOWS.bat', 'START_AXI_2619_LIGHT_WINDOWS.bat',
+                     'START_AXI_2619_MAC.command', 'START_AXI_2619_LIGHT_MAC.command'):
             self.assertTrue((BASE / name).is_file(), name)
-            self.assertFalse((BASE / name.replace('2618', '2616')).exists(), name)
+            self.assertFalse((BASE / name.replace('2619', '2616')).exists(), name)
 
 
 if __name__ == '__main__':

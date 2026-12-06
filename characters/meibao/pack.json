@@ -5,5 +5,8 @@
   "scale": 1.0,
   "sprite": "assets/sprite.png",
   "skin": "#f6a8c9",
-  "edge": "#6b2f4a"
+  "edge": "#1a1a1a",
+  "rig": "comic",
+  "head": "assets/head.png",
+  "body": "assets/body.png"
 }

@@ -39,6 +39,9 @@ class Pack:
     skin: str = '#cccccc'
     edge: str = '#333333'
     base_dir: Path | None = None
+    head: str = ''
+    body: str = ''
+    rig: str = 'sprite'
 
     def height_px(self, pet) -> int:
         """On-screen height: 90cm baseline × the character's own height."""
@@ -65,7 +68,10 @@ def discover(root) -> list[Pack]:
                         scale=float(data.get('scale', 1.0)),
                         skin=str(data.get('skin', '#cccccc')),
                         edge=str(data.get('edge', '#333333')),
-                        base_dir=path.parent)
+                        base_dir=path.parent,
+                        head=str(data.get('head', '')),
+                        body=str(data.get('body', '')),
+                        rig=str(data.get('rig', 'sprite')))
             if not (pack.base_dir / pack.sprite).is_file():
                 continue
             out.append(pack)
@@ -94,7 +100,7 @@ def _sign_draw(pet, p, x, y, w, h):
     p.drawPixmap(QRectF(sx - px * k, sy - py * k, cw * k, ch * k), im, QRectF(im.rect()))
 
 
-def _draw_hand(pet, p, x, y, w, h):
+def _draw_hand(pet, p, x, y, w, h, comic=False):
     """Mouse action for non-AXI IPs: a paw reaches toward the cursor, never a tongue."""
     centre = QPointF(x + w * 0.62, y + h * 0.55)
     local = pet.mapFromGlobal(QCursor.pos())
@@ -109,16 +115,18 @@ def _draw_hand(pet, p, x, y, w, h):
 
     skin = QColor(pet._character_skin)
     edge = QColor(pet._character_edge)
+    ink_w = h * (0.075 if comic else 0.062)
+    fill_w = h * (0.048 if comic else 0.042)
     path = QPainterPath(centre)
     path.quadTo(elbow, tip)
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(edge, h * 0.062, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setPen(QPen(edge, ink_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPath(path)
-    p.setPen(QPen(skin, h * 0.042, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setPen(QPen(skin, fill_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPath(path)
 
-    r = h * 0.048
-    p.setPen(QPen(edge, max(1.0, h * 0.006)))
+    r = h * (0.055 if comic else 0.048)
+    p.setPen(QPen(edge, max(1.0, h * (0.008 if comic else 0.006))))
     p.setBrush(skin)
     p.drawEllipse(tip, r, r)
     finger = r * 0.42
@@ -126,6 +134,17 @@ def _draw_hand(pet, p, x, y, w, h):
         fx = tip.x() + math.cos(math.atan2(uy, ux) + angle) * r * 1.05
         fy = tip.y() + math.sin(math.atan2(uy, ux) + angle) * r * 1.05
         p.drawEllipse(QPointF(fx, fy), finger, finger)
+
+
+def _hand_active(pet) -> bool:
+    """The paw shows while the cursor is moving (or the pet is in mouse mode)."""
+    now = time.monotonic()
+    cursor = QCursor.pos()
+    last = getattr(pet, '_hand_cursor', None)
+    if last is None or (cursor - last).manhattanLength() > 2 or getattr(pet, 'current', '') == 'mouse':
+        pet._hand_until = now + 1.0
+    pet._hand_cursor = cursor
+    return now < getattr(pet, '_hand_until', 0.0)
 
 
 class StaticRenderer:
@@ -162,11 +181,66 @@ class StaticRenderer:
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         _sign_draw(pet, p, x, y, w, h)
         p.drawPixmap(QRectF(x, y, w, h), pm, QRectF(pm.rect()))
-        now = time.monotonic()
-        cursor = QCursor.pos()
-        last = getattr(pet, '_hand_cursor', None)
-        if last is None or (cursor - last).manhattanLength() > 2 or getattr(pet, 'current', '') == 'mouse':
-            pet._hand_until = now + 1.0
-        pet._hand_cursor = cursor
-        if now < getattr(pet, '_hand_until', 0.0):
+        if _hand_active(pet):
             _draw_hand(pet, p, x, y, w, h)
+
+
+class ComicRenderer(StaticRenderer):
+    """Layered comic rig: body breathes, head bobs down, the paw reaches the cursor.
+
+    head.png / body.png keep the 886x1058 canvas and share the feet baseline, so both
+    layers land on the same anchor and the 6px overlap hides the neck seam.
+    """
+
+    def __init__(self, pack: Pack):
+        super().__init__(pack)
+        self._head = None
+        self._body = None
+
+    def layers(self):
+        if self._head is None:
+            self._head = QPixmap(str(self.pack.base_dir / self.pack.head))
+            self._body = QPixmap(str(self.pack.base_dir / self.pack.body))
+        return self._body, self._head
+
+    def __call__(self, pet, p: QPainter):
+        body, head = self.layers()
+        if body.isNull() or head.isNull():
+            return super().__call__(pet, p)
+        win_w, win_h = pet.width(), pet.height()
+        h = self.pack.height_px(pet)
+        if h > win_h - 6:
+            h = max(80, win_h - 6)
+        w = body.width() * h / body.height()
+        if w > win_w * 0.98:
+            w = win_w * 0.98
+            h = w * body.height() / body.width()
+
+        t = time.monotonic()
+        phase = 2 * math.pi / 3.6
+        bob = 1.6 * math.sin(t * phase)
+        breathe = 1.0 + 0.006 * math.sin(t * phase + 1.2)
+        x = (win_w - w) / 2.0
+        y = win_h - h - 4 + bob
+
+        pet._character_skin = self.pack.skin
+        pet._character_edge = self.pack.edge
+
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        _sign_draw(pet, p, x, y, w, h)
+
+        bh = h * breathe
+        p.drawPixmap(QRectF(x - w * (breathe - 1) / 2.0, y + (h - bh), w * breathe, bh),
+                     body, QRectF(body.rect()))
+        hb = 1.2 * (0.5 + 0.5 * math.sin(t * 2 * math.pi / 4.2))   # downward only
+        p.drawPixmap(QRectF(x, y + hb, w, h), head, QRectF(head.rect()))
+
+        if _hand_active(pet):
+            _draw_hand(pet, p, x, y, w, h, comic=True)
+
+
+def make_renderer(pack: Pack):
+    """Pick the richest renderer the pack supports."""
+    if pack.head and pack.body:
+        return ComicRenderer(pack)
+    return StaticRenderer(pack)

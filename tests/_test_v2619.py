@@ -1,6 +1,6 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-"""V2.6.18: multi-IP packs + 7-day trial licensing."""
+"""V2.6.19: multi-IP packs + 7-day trial licensing."""
 import json
 import os
 import sys
@@ -81,7 +81,7 @@ for p in packs:
     img.fill(Qt.transparent)
     painter = QPainter(img)
     try:
-        ch.StaticRenderer(p)(pet, painter)
+        ch.make_renderer(p)(pet, painter)
         err = ''
     except Exception as exc:  # noqa: BLE001
         err = repr(exc)
@@ -92,6 +92,25 @@ for p in packs:
     h = p.height_px(pet)
     chk('顯示高度 %s 合理' % p.key, 120 <= h <= int(520 * 0.94), h)
 
+print('== 漫畫分層 ==')
+from PIL import Image
+
+for p in packs:
+    assets = p.base_dir / 'assets'
+    head = assets / 'head.png'
+    body = assets / 'body.png'
+    chk('%s 有頭/身分層' % p.key, head.is_file() and body.is_file())
+    chk('%s 走 ComicRenderer' % p.key, isinstance(ch.make_renderer(p), ch.ComicRenderer))
+    chk('%s 畫布 886x1058' % p.key,
+        Image.open(assets / 'sprite.png').size == (886, 1058) and Image.open(head).size == (886, 1058))
+    hi = Image.open(head).convert('RGBA')
+    bi = Image.open(body).convert('RGBA')
+    composed = Image.alpha_composite(bi, hi)
+    chk('%s 頭+身可拼回立繪' % p.key, composed.getchannel('A').getbbox() is not None)
+    chk('%s 腳底貼 1040' % p.key, abs(Image.open(assets / 'sprite.png').getchannel('A').getbbox()[3] - 1040) <= 2,
+        Image.open(assets / 'sprite.png').getchannel('A').getbbox()[3])
+    chk('%s 邊緣為漫畫墨線' % p.key, p.edge == '#1a1a1a', p.edge)
+
 print('== 主程式接線 ==')
 src = (BASE / 'main.py').read_text(encoding='utf-8')
 for needle, label in [('ip_license.resolve_start', '啟動守衛'),
@@ -101,7 +120,7 @@ for needle, label in [('ip_license.resolve_start', '啟動守衛'),
                       ('def _ip_license_info', '授權說明'),
                       ('試用剩 %d 天', '選單顯示剩餘天數')]:
     chk(label, needle in src)
-chk('版本 2.6.18', '2.6.18' in src and '2.6.17' not in src)
+chk('版本 2.6.19', '2.6.19' in src and '2.6.17' not in src)
 chk('手部控鼠存在', '_draw_hand' in (BASE / 'characters.py').read_text(encoding='utf-8'))
 
 print('')

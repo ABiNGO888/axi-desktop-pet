@@ -110,7 +110,7 @@ def show_diagnostics(parent):
     d=QDialog(parent);d.setWindowTitle('阿蜥｜通知收件診斷');d.resize(680,400);v=QVBoxLayout(d)
     box=QPlainTextEdit();box.setReadOnly(True);v.addWidget(box)
     def refresh():
-        lines=['目前執行版本：V2.6.18','安裝位置：'+str(BASE),'Python：'+sys.executable,task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
+        lines=['目前執行版本：V2.6.19','安裝位置：'+str(BASE),'Python：'+sys.executable,task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
         box.setPlainText('\n'.join(lines))
     for label,cb in [('重新整理',refresh),('複製診斷紀錄',lambda:QApplication.clipboard().setText(box.toPlainText()))]:
         b=QPushButton(label);b.clicked.connect(cb);v.addWidget(b)
