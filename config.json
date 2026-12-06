@@ -890,5 +890,6 @@
     },
     "voice": true,
     "hold_seconds": 0
-  }
+  },
+  "character": "axi"
 }

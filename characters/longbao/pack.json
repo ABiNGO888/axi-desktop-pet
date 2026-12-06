@@ -1,0 +1,9 @@
+{
+  "key": "longbao",
+  "name": "龍寶",
+  "height_cm": 100,
+  "scale": 1.11,
+  "sprite": "assets/sprite.png",
+  "skin": "#fad043",
+  "edge": "#7a5a12"
+}

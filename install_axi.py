@@ -32,7 +32,7 @@ import doctor  # noqa: E402  (same folder, read-only helpers)
 
 HEARTBEAT = BASE / 'task_notifications' / 'desktop_heartbeat.json'
 LOG = BASE / 'install_log.txt'
-VERSION = '2.6.17'
+VERSION = '2.6.18'
 
 
 def say(step, text):

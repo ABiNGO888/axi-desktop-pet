@@ -49,9 +49,11 @@ from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
+import characters as ip_characters
+import license as ip_license
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.18 · 多角色 · 本地 AI"
 
 
 def load_config():
@@ -119,7 +121,8 @@ class PetWindow(QWidget):
         super().__init__()
         self.cfg = cfg
         self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.
-        self._characters=CharacterRegistry();self._shift=ShiftChange()
+        self._characters=CharacterRegistry();self._shift=ShiftChange(cfg.get('character','axi'))
+        self._license_root=BASE_DIR
         self.scale = cfg.get("scale", 1.0)
         self.drag_pos = None
         self.current = None
@@ -1353,7 +1356,8 @@ class PetWindow(QWidget):
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing);p.setRenderHint(QPainter.SmoothPixmapTransform)
-        renderer=self._characters.entries[self._shift.current][1]
+        entry=self._characters.entries.get(self._shift.current)
+        renderer=entry[1] if entry else None
         if self._shift.start is not None:
             # Render each character into a transparent buffer; existing rig resets its transform.
             pm=QPixmap(self.size());pm.fill(Qt.transparent);q=QPainter(pm)
@@ -2576,6 +2580,45 @@ class PetWindow(QWidget):
         self._characters.register(key,name,renderer)
         if self.tray:self.tray.setContextMenu(self._tray_menu())
 
+    def _switch_ip(self,key):
+        """Switch IP, gating non-free characters behind the 7-day trial / buy-out."""
+        from PySide6.QtWidgets import QMessageBox
+        name=self._characters.entries.get(key,('',None))[0] or key
+        state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
+        if state=='available':
+            ok=QMessageBox.question(self,'角色試用',
+                '「%s」可免費試用 %d 天，期間功能完整。\n\n現在開始試用嗎？'%(name,ip_license.TRIAL_DAYS))
+            if ok!=QMessageBox.Yes:return
+            if not ip_license.start_trial(self._license_root,key):
+                QMessageBox.information(self,'角色試用','同時只能試用一個角色，請等目前試用結束或先購買。');return
+            state,days='trial',ip_license.TRIAL_DAYS
+        elif state=='expired':
+            box=QMessageBox(self);box.setWindowTitle('角色試用已到期')
+            box.setText('「%s」的 %d 天試用已結束，資料仍保留。\n\n'
+                        '單只買斷 29.9 元：永久使用這個角色。\n'
+                        '全角色通行證 9.9/月或 68/年：三只角色＋後續新角色。'%(name,ip_license.TRIAL_DAYS))
+            buy=box.addButton('複製購買連結',QMessageBox.ActionRole);box.addButton('關閉',QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is buy:
+                QApplication.clipboard().setText('https://github.com/ABiNGO888/axi-desktop-pet/releases')
+            return
+        if self._shift.request(key,self._characters):
+            self.cfg['character']=key;save_config(self.cfg)
+
+    def _ip_license_info(self):
+        from PySide6.QtWidgets import QMessageBox
+        lines=[]
+        for key,(name,_) in self._characters.entries.items():
+            state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
+            label={'owned':'已擁有','trial':'試用中，剩 %d 天'%days,'available':'可試用 7 天','expired':'試用已到期'}[state]
+            lines.append('%s：%s'%(name,label))
+        box=QMessageBox(self);box.setWindowTitle('角色使用授權')
+        box.setText('\n'.join(lines)+'\n\nAXI 阿蜥永久免費。\n其他角色：7 天試用 → 單只買斷 29.9 / 全角色 9.9 月、68 年。\n同一時間只允許一個角色在試用。')
+        copy=box.addButton('複製購買頁連結',QMessageBox.ActionRole);box.addButton('關閉',QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is copy:
+            QApplication.clipboard().setText('https://github.com/ABiNGO888/axi-desktop-pet/releases')
+
     def _save_agent_setup(self):
         save_config(self.cfg)
 
@@ -3093,8 +3136,10 @@ class PetWindow(QWidget):
         for status,label in task_notify.DEFAULTS.items():action(tests,label,partial(self._simulate_task,status))
         ip=menu.addMenu('角色 IP / 換班')
         for key,(name,_) in self._characters.entries.items():
-            a=action(ip,name,partial(self._shift.request,key,self._characters));a.setCheckable(True);a.setChecked(key==self._shift.current)
-        if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
+            state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
+            suffix={'owned':'','trial':'（試用剩 %d 天）'%days,'available':'（可試用 7 天）','expired':'（試用已到期）'}[state]
+            a=action(ip,name+suffix,partial(self._switch_ip,key));a.setCheckable(True);a.setChecked(key==self._shift.current)
+        action(ip,'查看使用授權 / 購買說明',self._ip_license_info)
         settings=menu.addMenu('設定')
         action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
         action(settings,'語音喚醒狀態 / 麥克風檢查',self._show_local_wake_status)
@@ -3136,12 +3181,20 @@ class PetWindow(QWidget):
 
 def main():
     cfg = load_config()
+    cfg['character'] = ip_license.resolve_start(BASE_DIR, cfg.get('character', 'axi'))
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.17")
+    app.setApplicationVersion("2.6.18")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
+    for pack in ip_characters.discover(BASE_DIR):
+        try:
+            win.register_character(pack.key, pack.name, ip_characters.StaticRenderer(pack))
+        except ValueError:
+            pass
+    if cfg.get('character', 'axi') in win._characters.entries:
+        win._shift.current = cfg['character']
     win.setWindowTitle(VERSION_LABEL)
     win.show()
     app.aboutToQuit.connect(win._shutdown_head_voice)

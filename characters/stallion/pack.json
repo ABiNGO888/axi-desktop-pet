@@ -1,0 +1,9 @@
+{
+  "key": "stallion",
+  "name": "史太龍",
+  "height_cm": 120,
+  "scale": 1.33,
+  "sprite": "assets/sprite.png",
+  "skin": "#8e5fb0",
+  "edge": "#3d2350"
+}

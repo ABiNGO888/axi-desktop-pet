@@ -93,7 +93,7 @@ def heartbeat(root=ROOT):
     try:
         root.mkdir(parents=True,exist_ok=True)
         tmp=root/('.heartbeat-'+uuid.uuid4().hex+'.tmp')
-        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.17'}),encoding='utf-8')
+        tmp.write_text(json.dumps({'at':time.time(),'pid':os.getpid(),'version':'2.6.18'}),encoding='utf-8')
         tmp.replace(root/'desktop_heartbeat.json')
     except OSError:pass
 
@@ -101,7 +101,7 @@ def desktop_active(root=ROOT,now=None):
     try:
         data=json.loads((Path(root)/'desktop_heartbeat.json').read_text(encoding='utf-8'))
         age=(time.time() if now is None else now)-float(data['at'])
-        return data.get('version')=='2.6.17' and -1<=age<=8
+        return data.get('version')=='2.6.18' and -1<=age<=8
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return False
 
 def desktop_status(root=ROOT):

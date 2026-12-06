@@ -1,0 +1,9 @@
+{
+  "key": "meibao",
+  "name": "美寶",
+  "height_cm": 90,
+  "scale": 1.0,
+  "sprite": "assets/sprite.png",
+  "skin": "#f6a8c9",
+  "edge": "#6b2f4a"
+}
