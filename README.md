@@ -1,4 +1,4 @@
-# 阿蜥桌寵 V2.6.20 · 三只 IP 漫畫版分層素材 / 7 天試用 / 手部控鼠
+# 阿蜥桌寵 V2.6.20 · Windows 版（2026-12-09） · 三只 IP 漫畫版分層素材 / 7 天試用 / 手部控鼠
 
 > **V2.6.20 重點：** 龍寶、史太龍、美寶三只角色全部改成**漫畫版（賽璐璐上色、粗墨線）**，並按阿蜥規格重做成 **886×1058 共用畫布、腳底基線 y=1040、頭／身分層** 的素材，頭會隨呼吸輕微下沉、身體有 0.6% 呼吸縮放，控鼠改用手臂（不是舌頭）。V2.6.18 的多角色切換、7 天試用授權、21 盞燈傻瓜式連動全部保留。
 
@@ -39,7 +39,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.20_Windows_Mac.zip`
+單檔直下（Windows 版，2026-12-09）：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.20_Windows_2026-12-09.zip`
 
 **Windows（三步）**
 
