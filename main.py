@@ -51,6 +51,7 @@ from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
 import characters as ip_characters
 import license as ip_license
+import autostart
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VERSION_LABEL = "阿蜥 V2.6.20 · 多角色 · 本地 AI"
@@ -2795,6 +2796,50 @@ class PetWindow(QWidget):
         save_config(self.cfg)
         if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
+    def _quit_graceful(self):
+        """用户主动退出：写停止标记，常驻看门狗据此不再拉起。"""
+        try:
+            with open(os.path.join(BASE_DIR, ".axi_stop"), "w", encoding="utf-8") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+        QApplication.quit()
+
+    def set_autostart(self, checked):
+        """开关开机自启：写入用户配置 + 同步系统自启项。"""
+        want=bool(checked)
+        self.cfg.setdefault("autostart",{})["enabled"]=want
+        save_config(self.cfg)
+        ok,msg=autostart.sync(want)
+        if self.tray is not None:
+            text=('已開啟開機自動啟動' if want else '已關閉開機自動啟動')
+            if not ok:text+='（失敗：%s）'%msg
+            try:self.tray.showMessage(VERSION_LABEL,text,QSystemTrayIcon.Information,3000)
+            except Exception:pass
+            self.tray.setContextMenu(self._tray_menu())
+
+    def _voice_action(self,text):
+        """语音识别文本 → 白名单本机操作；未命中返回 None，交回 AI 正常回答。"""
+        if not self.cfg.get("voice_actions",{}).get("enabled",True):return None
+        import voice_actions
+        result=voice_actions.execute(text,self.cfg)
+        return result if result[1] else None
+
+    def _toggle_voice_actions(self,checked):
+        self.cfg.setdefault("voice_actions",{})["enabled"]=bool(checked)
+        save_config(self.cfg)
+        self._notice_chat("語音本機操作已開啟" if checked else "語音本機操作已關閉",3.)
+        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
+
+    def _show_voice_actions_help(self):
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.information(self,"語音本機操作",
+            "已開啟。先說「阿西阿西」喚醒，再直接說：\n\n"
+            "• 打开计算器 / 打开记事本 / 打开任务管理器 / 打开设置\n"
+            "• 打开百度 / 打开B站 / 打开GitHub / 打开网页\n"
+            "• 打开微信 / 打开 Chrome（可在 voice_actions.apps 增加程序）\n\n"
+            "关机、重启、删除、结束进程等危险操作会被拒绝。")
+
     def _show_local_wake_status(self):
         from PySide6.QtWidgets import QMessageBox
         if not self.cfg.get("local_wake",{}).get("enabled",True):
@@ -2905,7 +2950,7 @@ class PetWindow(QWidget):
         self._voice_language=base_language(language_locale)
         self._last_wake_greeting=greeting
         self._wake_greeting_text=greeting
-        self._voice_session=VoiceSession(partial(local_ai.live_run,model=local_ai.model_name(self.cfg),idle_seconds=self.cfg.get("local_wake",{}).get("idle_seconds",20),greeting=greeting,threshold=self.cfg.get("local_ai",{}).get("threshold",.006),lookup_settings=dict(self.cfg.get("daily_lookup",{})),language_locale=language_locale),None,local_ai.PERSONA,None,max(1,min(300,seconds)))
+        self._voice_session=VoiceSession(partial(local_ai.live_run,model=local_ai.model_name(self.cfg),idle_seconds=self.cfg.get("local_wake",{}).get("idle_seconds",20),greeting=greeting,threshold=self.cfg.get("local_ai",{}).get("threshold",.006),lookup_settings=dict(self.cfg.get("daily_lookup",{})),language_locale=language_locale,action_callback=self._voice_action),None,local_ai.PERSONA,None,max(1,min(300,seconds)))
 
     def _tick_head_chat(self):
         self._wake_gate.pending(time.monotonic())
@@ -2923,6 +2968,12 @@ class PetWindow(QWidget):
                 self._last_web_sources=list(value)
             elif kind=="language":
                 self._voice_language,self._pending_language=value
+            elif kind=="voice_action":
+                ok,message,spoken=value
+                self._sentence_playback.reset();self._playback.reset()
+                if message:self._notice_chat(message,4.)
+                self._voice_status=message or self._voice_status
+                self.last_active_time=time.time()
             elif kind=="voice_verified":
                 self._voice_status="音色已确认"
             elif kind=="greeting_error":
@@ -3120,8 +3171,10 @@ class PetWindow(QWidget):
             a=container.addAction(label);a.triggered.connect(lambda checked=False:fn());return a
         def toggle(label,value,fn):
             a=menu.addAction(label);a.setCheckable(True);a.setChecked(value);a.toggled.connect(fn)
+        toggle('開機自動啟動',bool(self.cfg.get('autostart',{}).get('enabled',True)),self.set_autostart)
         toggle('隨機待機舉牌（小遊戲）',bool(self.cfg.get('sign',{}).get('auto_idle',False)),self.set_idle_sign)
         toggle('自動語音喚醒（阿西阿西）',bool(self.cfg.get('local_wake',{}).get('enabled',True)),self._toggle_local_wake)
+        toggle('語音控制本機（開網頁/程式）',bool(self.cfg.get('voice_actions',{}).get('enabled',True)),self._toggle_voice_actions)
         action(menu,'立即語音對話',self._direct_voice)
         menu.addSeparator()
         action(menu,'放大（Ctrl＋滾輪向上）',partial(self._resize_display,14))
@@ -3143,9 +3196,10 @@ class PetWindow(QWidget):
         settings=menu.addMenu('設定')
         action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
         action(settings,'語音喚醒狀態 / 麥克風檢查',self._show_local_wake_status)
+        action(settings,'語音操作指令說明',self._show_voice_actions_help)
         action(settings,'最近網路搜尋來源',self._show_web_sources)
         menu.addSeparator();version=menu.addAction(VERSION_LABEL);version.setEnabled(False)
-        action(menu,'退出',QApplication.quit);return menu
+        action(menu,'退出',self._quit_graceful);return menu
 
     def zoom(self, factor):
         self.scale = max(0.3, min(3.0, self.scale * factor))
@@ -3183,6 +3237,11 @@ def main():
     cfg = load_config()
     cfg['character'] = ip_license.resolve_start(BASE_DIR, cfg.get('character', 'axi'))
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
+    try:
+        ok,msg=autostart.sync(bool(cfg.get('autostart',{}).get('enabled',True)))
+        print("开机自启："+("开启" if ok else "失败（%s）"%msg),flush=True)
+    except Exception as e:
+        print("开机自启同步失败："+str(e),flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
     app.setApplicationVersion("2.6.20")

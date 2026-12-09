@@ -898,5 +898,22 @@
   "window_position": [
     700,
     260
-  ]
+  ],
+  "voice_actions": {
+    "enabled": true,
+    "allow_apps": true,
+    "allow_urls": true,
+    "homepage": "https://www.baidu.com",
+    "apps": {
+      "微信": "C:/Program Files\\Tencent\\Weixin\\Weixin.exe",
+      "飞书": "C:/Users/Administrator.DESKTOP-VBCVPMR/AppData/Local/Feishu/Feishu.exe",
+      "chrome": "C:/Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "edge": "C:/Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "steam": "D:/soft/STEAM/steam.exe"
+    },
+    "sites": {}
+  },
+  "autostart": {
+    "enabled": true
+  }
 }

@@ -22,6 +22,15 @@
 
 授權檔 `license.json` 存在程式根目錄，帶 HMAC 簽名並綁定機器；它是「防手滑」等級的憑證，不是強 DRM，改檔會直接失效回到未啟用狀態。
 
+## 同步補充：語音本機操作 / 開機自啟 / 常駐診斷
+
+> 以下功能補進 V2.6.20 源碼，既有多角色、授權、手部控鼠與連動功能全部保留。
+
+1. **語音本機操作（白名單）。** 先說「阿西阿西」喚醒，再說「打开计算器 / 打开记事本 / 打开任务管理器 / 打开设置 / 打开百度 / 打开B站 / 打开GitHub / 打开网页」或「打开微信 / 打开 Chrome / 打开飞书 / 打开 Steam」。`voice_actions.py` 只執行白名單或 `config.json → voice_actions.apps` 登錄的程式；關機、重啟、刪除、結束進程一律拒絕，語音內容不交給 shell。托盤可隨時開關「語音控制本機（開網頁/程式）」。
+2. **開機自啟。** Windows 用戶級登錄項 `AXIDesktopPet` 指向 `_guard_launch.py`；Mac/Linux 使用對應用戶級自啟。托盤「開機自動啟動」可開關，程式啟動時自動同步。
+
+3. **常駐與診斷。** `_start_guard.py` 用 WMI 建立 `_guard_launch.py`（脫離工具 Session 的 Job Object），外層在看門狗異常退出後以全新進程重建。`axi_guard.py` 每 15 秒寫 `.axi_guard_state.json`（`last_seen` / `rss_mb`），每 30 秒寫 `axi_guard.log` 心跳；主程序另有 `axi_exit_diag.log`。首次拉起等 4 秒桌面就緒以修復開機破面。托盤「退出」會寫 `.axi_stop`，看門狗就不會再拉起。
+
 ## 快速安裝（拿到連結的人只看這一節）
 
 **給 AI 代裝（最快）：** 把這個資料夾或 GitHub 連結交給對方的 Agent，請它讀 `AGENT_INSTALL.md` 照做；或直接執行 `python install_axi.py --light`。安裝器會自己建 venv、裝依賴、拉模型、啟動桌寵，最後印出 `RESULT: OK` 或 `RESULT: FAIL:<原因>`。事前可用 `python doctor.py` 檢查環境。

@@ -179,7 +179,7 @@ def speak(text,stop,events):
             rate=int(audio.sample_rate);samples=brighten(audio.samples,rate)
         _play_segment(segment,samples,rate,stop,events)
 
-def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_seconds=20,greeting='我在呀！',threshold=.006,lookup_settings=None,language_locale='zh_CN'):
+def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_seconds=20,greeting='我在呀！',threshold=.006,lookup_settings=None,language_locale='zh_CN',action_callback=None):
     def emit(k,v):events.put((k,v))
     history=[]
     lookup_settings=dict(lookup_settings or {})
@@ -211,6 +211,14 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
             if stop.is_set():break
             if text.strip('。！!，, .').lower() in ('再见','拜拜','结束对话','停止对话','再見','結束對話','bye','goodbye','end conversation','stop conversation'):break
             emit('reply_clear',None);emit('line',('你',text))
+            # 本机操作（打开网页/程序）先于 AI 回答执行，避免答非所问。
+            if action_callback is not None:
+                try:action_result=action_callback(text)
+                except Exception:action_result=None
+                if action_result:
+                    ok,message=action_result
+                    emit('voice_action',(bool(ok),str(message or ''),text))
+                    if message:continue
             emit('status','正在處理問題…')
             previous=policy.active
             reply=policy.handle(text,detected)
