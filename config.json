@@ -910,7 +910,12 @@
       "飞书": "C:/Users/Administrator.DESKTOP-VBCVPMR/AppData/Local/Feishu/Feishu.exe",
       "chrome": "C:/Program Files\\Google\\Chrome\\Application\\chrome.exe",
       "edge": "C:/Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-      "steam": "D:/soft/STEAM/steam.exe"
+      "steam": "D:/soft/STEAM/steam.exe",
+      "photoshop": "C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe",
+      "ps": "C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe",
+      "vscode": "C:/Users/Administrator.DESKTOP-VBCVPMR/AppData/Local/Programs/Microsoft VS Code/Code.exe",
+      "blender": "C:/Program Files/Blender Foundation/Blender 5.0/blender.exe",
+      "剪映": "D:/soft/jianying/JianyingPro/JianyingPro.exe"
     },
     "sites": {}
   },
