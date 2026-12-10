@@ -2796,6 +2796,24 @@ class PetWindow(QWidget):
         save_config(self.cfg)
         if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
+    def _toggle_asr_precision(self,checked):
+        import local_ai
+        self.cfg.setdefault("local_ai",{})["asr_model"]="auto" if checked else "int8"
+        save_config(self.cfg)
+        try:local_ai.recognizer.cache_clear()
+        except Exception:pass
+        if self.tray is not None:
+            try:self.tray.showMessage(VERSION_LABEL,"語音辨識精度已切換 · 下次對話生效",QSystemTrayIcon.Information,3000)
+            except Exception:pass
+            self.tray.setContextMenu(self._tray_menu())
+
+    def _show_asr_status(self):
+        from PySide6.QtWidgets import QMessageBox
+        import local_ai
+        label=local_ai.asr_label()
+        desc={"fp32":"高精度（非量化，約 900MB，中文最準）","int8":"快速（int8 量化，較省記憶體）","none":"未安裝"}.get(label,label)
+        QMessageBox.information(self,VERSION_LABEL+" · 語音辨識模型","目前使用："+desc+"\n\n辨識不清楚時可先說「阿西阿西」喚醒，靠近麥克風、降低環境噪音後再說一次。")
+
     def _quit_graceful(self):
         """用户主动退出：写停止标记，常驻看门狗据此不再拉起。"""
         try:
@@ -3195,6 +3213,11 @@ class PetWindow(QWidget):
         action(ip,'查看使用授權 / 購買說明',self._ip_license_info)
         settings=menu.addMenu('設定')
         action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
+        asr=settings.addMenu('語音辨識精度')
+        a=asr.addAction('高精度（更準，約多用 700MB 記憶體）');a.setCheckable(True)
+        a.setChecked(self.cfg.get('local_ai',{}).get('asr_model','auto')!='int8')
+        a.toggled.connect(self._toggle_asr_precision)
+        action(asr,'目前使用哪個模型？',self._show_asr_status)
         action(settings,'語音喚醒狀態 / 麥克風檢查',self._show_local_wake_status)
         action(settings,'語音操作指令說明',self._show_voice_actions_help)
         action(settings,'最近網路搜尋來源',self._show_web_sources)
