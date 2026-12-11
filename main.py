@@ -15,6 +15,8 @@ import math
 import random
 import queue
 import time
+import atexit
+import traceback
 from collections import deque
 
 import numpy as np
@@ -36,6 +38,7 @@ from colorfix import correct_colors
 import animation_rig as rig
 import sign_animation as sr
 import task_notify
+import autostart
 import sign_text
 from idle_animation import IdleCycle, curious_wrist
 from speech_mouth import MouthMotion, deform as deform_speech_mouth
@@ -49,12 +52,9 @@ from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
-import characters as ip_characters
-import license as ip_license
-import autostart
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION_LABEL = "阿蜥 V2.6.20 · 多角色 · 本地 AI"
+VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
 
 
 def load_config():
@@ -122,8 +122,7 @@ class PetWindow(QWidget):
         super().__init__()
         self.cfg = cfg
         self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.
-        self._characters=CharacterRegistry();self._shift=ShiftChange(cfg.get('character','axi'))
-        self._license_root=BASE_DIR
+        self._characters=CharacterRegistry();self._shift=ShiftChange()
         self.scale = cfg.get("scale", 1.0)
         self.drag_pos = None
         self.current = None
@@ -1025,12 +1024,129 @@ class PetWindow(QWidget):
         dy = float(self.body_bob)
         if self.music_t > 0.0:
             mc = self.cfg.get("music_dance", {})
-            # 真实上下点头：顶边和底边同移（整头平移，不变形）。
-            # 头底与身体领口只有约 2% 高度的重叠余量，向上幅度必须限制在余量内，否则露缝。
+            amp = float(mc.get("sway_px", 7.0)) / max(.01, self.person_scale)
+            dx += self.music_t * math.sin(self.music_phase) * amp
+            dy += self.music_t * (1.0 - math.cos(self.music_phase * 2.0)) * amp * 0.16
+        return dx, dy
+
+    def _lean_transform(self):
+        # Only the head/neck use this rigid translation. The torso itself is skinned.
+        dx,dy=self._body_delta()
+        return QTransform.fromTranslate(dx,dy)
+
+    def _lean_map(self,x,y):
+        dx,dy=self._body_delta();rc=self.cfg.get("rig",{})
+        return rig.body_point(x,y,self.body_h or self.height(),dx,dy,rc.get("neck_y",.43),rc.get("seat_y",.79))
+
+    def _deform_window(self,x,y):
+        bx,by=self._inv_scale_pt(x,y)
+        return self._scale_pt_win(*self._lean_map(bx,by))
+
+    def _texture(self,pm,key):
+        # Cache decoded textures; invalidate at zoom/pose reload by cacheKey.
+        k=(key,pm.cacheKey())
+        if k not in self._rig_cache:
+            im=pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+            buf=np.frombuffer(im.constBits(),dtype=np.uint8).reshape(im.height(),im.bytesPerLine())
+            arr=buf[:,:im.width()*4].reshape(im.height(),im.width(),4).copy()
+            # Only keep latest size of each texture.
+            for old in list(self._rig_cache):
+                if old[0]==key: del self._rig_cache[old]
+            self._rig_cache[k]=(arr,rig.row_centers(arr) if key.startswith("arm") else None)
+        return self._rig_cache[k]
+
+    @staticmethod
+    def _rig_image(arr):
+        arr=np.ascontiguousarray(arr,dtype=np.uint8)
+        h,w=arr.shape[:2]
+        return QImage(arr.data,w,h,arr.strides[0],QImage.Format_RGBA8888_Premultiplied).copy()
+
+    def _draw_deformed_body(self,p,pm):
+        x=(self._content_width()-pm.width())//2
+        dx,dy=self._body_delta(); rc=self.cfg.get("rig",{})
+        if abs(dx)+abs(dy)<.05:
+            p.drawPixmap(x,0,pm); return
+        src,_=self._texture(pm,"torso")
+        out=rig.warp_body(src,dx,dy,rc.get("neck_y",.43),rc.get("seat_y",.79))
+        p.drawImage(QPointF(x,0),self._rig_image(out))
+
+    def _head_map(self, x, y):
+        """身体图坐标 -> 当前头部姿态（含头旋转与整体倾斜）；返回 (x, y, 缩放)。"""
+        tr = getattr(self, "_head_tr", None)
+        scl = 1.0
+        if tr is not None:
+            pt = tr.map(QPointF(x, y))
+            x, y = pt.x(), pt.y()
+            scl = math.hypot(tr.m11(), tr.m12())
+        dx, dy = self._body_delta()
+        return x+dx, y+dy, scl
+
+    def _neck_patch_pm(self):
+        """从身体图裁出领口真实像素做脖子补丁：颜色/描边与身体完全一致。"""
+        src = getattr(self, "headless_pm", None)
+        if src is None or src.isNull():
+            return None
+        key = ("neck_patch", src.cacheKey())
+        got = self._rig_cache.get(key)
+        if got is not None:
+            return got
+        mc = self.cfg.get("music_dance", {})
+        h = src.height()
+        y0 = int(h * float(mc.get("neck_src_top", 0.410)))
+        y1 = int(h * float(mc.get("neck_src_bottom", 0.620)))
+        patch = src.copy(0, y0, src.width(), max(1, y1 - y0))
+        self._rig_cache[key] = patch
+        return patch
+
+    def _draw_neck(self, p):
+        """脖子补丁：垫在头下面。头抬起时露出的是身体自身像素，不会漏出透明缝。"""
+        if getattr(self, "music_t", 0.0) <= 0.01:
+            return
+        mc = self.cfg.get("music_dance", {})
+        if not mc.get("neck_patch", True):
+            return
+        patch = self._neck_patch_pm()
+        if patch is None:
+            return
+        w = self._content_width()
+        h = self.body_h or self.height()
+        x = (w - patch.width()) / 2.0
+        top = h * float(mc.get("neck_patch_top", 0.375))
+        height = h * float(mc.get("neck_patch_height", 0.245))
+        p.drawPixmap(QRectF(x, top, patch.width(), height), patch,
+                     QRectF(0, 0, patch.width(), patch.height()))
+
+    def _draw_head(self, p):
+        """头部绕脖子（底边固定）左右转：顶边横移+压缩，形成透视梯形。"""
+        pm = self.head_pm
+        lc = self.cfg.get("lip", {})
+        # 控鼠吐舌时默认保留完整头图：这样下巴线/嘴线不会整段消失。
+        # 只有明确开启 use_nomouth_when_tongue 时，才切到无嘴版本头图。
+        if (lc.get("enabled", False) and self.head_nomouth_pm is not None
+                and self._tongue_visible()
+                and lc.get("use_nomouth_when_tongue", False)):
+            pm = self.head_nomouth_pm
+        if pm is None or pm.isNull():
+            return
+        yaw = self.head_yaw
+        theta = yaw * math.radians(16.0)
+        st = math.sin(theta)
+        sx = 0.88 + 0.12 * math.cos(theta)        # 侧转压缩到 0.88
+        w0, h0 = float(pm.width()), float(pm.height())
+        dx_top = st * w0 * 0.068                  # 顶边横移
+        t = abs(st) * w0 * 0.045                  # 顶边内收
+        cx_t = w0 / 2.0 + dx_top
+        top = 0.0
+        # 虚拟底边略低于图像底，让下巴线也跟着头一起动，避免"头动下巴不动"的撕裂感
+        bot = h0 * 1.05
+        if self.music_t > 0.0:
+            mc = self.cfg.get("music_dance", {})
+            # 真实上下点头：顶边和底边同移（整头平移，不变形），身体领口补丁垫在下面防漏缝。
+            # 点头用独立节拍 music_nod_phase，与左右摇摆的 music_phase 完全分开。
             nod = math.sin(self.music_nod_phase)
-            amp = float(mc.get("nod_px", 7.0)) * max(.1, self.scale)
-            up_amp = min(amp, h0 * float(mc.get("nod_up_ratio", 0.015)))
-            wave = nod * (up_amp if nod < 0 else amp)
+            amp = float(mc.get("nod_px", 9.0)) * max(.1, self.scale)
+            up_ratio = float(mc.get("nod_up_ratio", 1.0))
+            wave = nod * amp * (up_ratio if nod < 0 else 1.0)
             top += self.music_t * wave
             bot += self.music_t * wave
         src_q = QPolygonF([QPointF(0, 0), QPointF(w0, 0), QPointF(w0, h0), QPointF(0, h0)])
@@ -1302,8 +1418,7 @@ class PetWindow(QWidget):
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing);p.setRenderHint(QPainter.SmoothPixmapTransform)
-        entry=self._characters.entries.get(self._shift.current)
-        renderer=entry[1] if entry else None
+        renderer=self._characters.entries[self._shift.current][1]
         if self._shift.start is not None:
             # Render each character into a transparent buffer; existing rig resets its transform.
             pm=QPixmap(self.size());pm.fill(Qt.transparent);q=QPainter(pm)
@@ -2528,45 +2643,6 @@ class PetWindow(QWidget):
         self._characters.register(key,name,renderer)
         if self.tray:self.tray.setContextMenu(self._tray_menu())
 
-    def _switch_ip(self,key):
-        """Switch IP, gating non-free characters behind the 7-day trial / buy-out."""
-        from PySide6.QtWidgets import QMessageBox
-        name=self._characters.entries.get(key,('',None))[0] or key
-        state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
-        if state=='available':
-            ok=QMessageBox.question(self,'角色試用',
-                '「%s」可免費試用 %d 天，期間功能完整。\n\n現在開始試用嗎？'%(name,ip_license.TRIAL_DAYS))
-            if ok!=QMessageBox.Yes:return
-            if not ip_license.start_trial(self._license_root,key):
-                QMessageBox.information(self,'角色試用','同時只能試用一個角色，請等目前試用結束或先購買。');return
-            state,days='trial',ip_license.TRIAL_DAYS
-        elif state=='expired':
-            box=QMessageBox(self);box.setWindowTitle('角色試用已到期')
-            box.setText('「%s」的 %d 天試用已結束，資料仍保留。\n\n'
-                        '單只買斷 29.9 元：永久使用這個角色。\n'
-                        '全角色通行證 9.9/月或 68/年：三只角色＋後續新角色。'%(name,ip_license.TRIAL_DAYS))
-            buy=box.addButton('複製購買連結',QMessageBox.ActionRole);box.addButton('關閉',QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() is buy:
-                QApplication.clipboard().setText('https://github.com/ABiNGO888/axi-desktop-pet/releases')
-            return
-        if self._shift.request(key,self._characters):
-            self.cfg['character']=key;save_config(self.cfg)
-
-    def _ip_license_info(self):
-        from PySide6.QtWidgets import QMessageBox
-        lines=[]
-        for key,(name,_) in self._characters.entries.items():
-            state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
-            label={'owned':'已擁有','trial':'試用中，剩 %d 天'%days,'available':'可試用 7 天','expired':'試用已到期'}[state]
-            lines.append('%s：%s'%(name,label))
-        box=QMessageBox(self);box.setWindowTitle('角色使用授權')
-        box.setText('\n'.join(lines)+'\n\nAXI 阿蜥永久免費。\n其他角色：7 天試用 → 單只買斷 29.9 / 全角色 9.9 月、68 年。\n同一時間只允許一個角色在試用。')
-        copy=box.addButton('複製購買頁連結',QMessageBox.ActionRole);box.addButton('關閉',QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is copy:
-            QApplication.clipboard().setText('https://github.com/ABiNGO888/axi-desktop-pet/releases')
-
     def _save_agent_setup(self):
         save_config(self.cfg)
 
@@ -2850,63 +2926,6 @@ class PetWindow(QWidget):
         save_config(self.cfg)
         if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
-    def _toggle_music_dance(self,checked):
-        """听音乐动画总开关。"""
-        self.cfg.setdefault("music_dance",{})["enabled"]=bool(checked)
-        save_config(self.cfg)
-        if self.music_detector:
-            try:self.music_detector.enabled=bool(checked)
-            except Exception:pass
-        if not checked:
-            self._music_test_until=0.
-        self._notice_chat("聽音樂動畫已開啟" if checked else "聽音樂動畫已關閉",3.)
-        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
-
-    def _test_music_dance(self):
-        """手动预览 12 秒，不需要真的放音乐。"""
-        self._music_test_until=time.time()+12.
-        self._notice_chat("聽音樂動畫預覽 12 秒",3.)
-
-    def _toggle_asr_precision(self,checked):
-        import local_ai
-        self.cfg.setdefault("local_ai",{})["asr_model"]="auto" if checked else "int8"
-        save_config(self.cfg)
-        try:local_ai.recognizer.cache_clear()
-        except Exception:pass
-        if self.tray is not None:
-            try:self.tray.showMessage(VERSION_LABEL,"語音辨識精度已切換 · 下次對話生效",QSystemTrayIcon.Information,3000)
-            except Exception:pass
-            self.tray.setContextMenu(self._tray_menu())
-
-    def _show_asr_status(self):
-        from PySide6.QtWidgets import QMessageBox
-        import local_ai
-        label=local_ai.asr_label()
-        desc={"fp32":"高精度（非量化，約 900MB，中文最準）","int8":"快速（int8 量化，較省記憶體）","none":"未安裝"}.get(label,label)
-        QMessageBox.information(self,VERSION_LABEL+" · 語音辨識模型","目前使用："+desc+"\n\n辨識不清楚時可先說「阿西阿西」喚醒，靠近麥克風、降低環境噪音後再說一次。")
-
-    def _quit_graceful(self):
-        """用户主动退出：写停止标记，常驻看门狗据此不再拉起。"""
-        try:
-            with open(os.path.join(BASE_DIR, ".axi_stop"), "w", encoding="utf-8") as f:
-                f.write(str(int(time.time())))
-        except Exception:
-            pass
-        QApplication.quit()
-
-    def set_autostart(self, checked):
-        """开关开机自启：写入用户配置 + 同步系统自启项。"""
-        want=bool(checked)
-        self.cfg.setdefault("autostart",{})["enabled"]=want
-        save_config(self.cfg)
-        ok,msg=autostart.sync(want)
-        if self.tray is not None:
-            text=('已開啟開機自動啟動' if want else '已關閉開機自動啟動')
-            if not ok:text+='（失敗：%s）'%msg
-            try:self.tray.showMessage(VERSION_LABEL,text,QSystemTrayIcon.Information,3000)
-            except Exception:pass
-            self.tray.setContextMenu(self._tray_menu())
-
     def _voice_action(self,text):
         """语音识别文本 → 白名单本机操作；未命中返回 None，交回 AI 正常回答。"""
         if not self.cfg.get("voice_actions",{}).get("enabled",True):
@@ -2938,6 +2957,50 @@ class PetWindow(QWidget):
             "• 打开百度 / 打开B站 / 打开GitHub / 打开网页\n"
             "• 打开微信 / 打开 Chrome（可在 voice_actions.apps 增加程序）\n\n"
             "关机、重启、删除、结束进程等危险操作会被拒绝。")
+
+    def _toggle_music_dance(self,checked):
+        """听音乐动画总开关。"""
+        self.cfg.setdefault("music_dance",{})["enabled"]=bool(checked)
+        save_config(self.cfg)
+        if self.music_detector:
+            try:self.music_detector.enabled=bool(checked)
+            except Exception:pass
+        if not checked:
+            self._music_test_until=0.
+        self._notice_chat("聽音樂動畫已開啟" if checked else "聽音樂動畫已關閉",3.)
+        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
+
+    def _test_music_dance(self):
+        """手动预览 12 秒，不需要真的放音乐。"""
+        self._music_test_until=time.time()+12.
+        self._notice_chat("聽音樂動畫預覽 12 秒",3.)
+
+    def _toggle_asr_precision(self,checked):
+        """高精度 fp32（更准、多占约 700MB）/ 快速 int8（省内存）。下次对话生效。"""
+        import local_ai
+        self.cfg.setdefault("local_ai",{})["asr_model"]="auto" if checked else "int8"
+        save_config(self.cfg)
+        try:local_ai.recognizer.cache_clear()
+        except Exception:pass
+        label="高精度語音辨識（更準）" if checked else "快速語音辨識（省記憶體）"
+        if self.tray is not None:
+            try:self.tray.showMessage(VERSION_LABEL,label+" · 下次對話生效",QSystemTrayIcon.Information,3000)
+            except Exception:pass
+            self.tray.setContextMenu(self._tray_menu())
+
+    def _show_asr_status(self):
+        from PySide6.QtWidgets import QMessageBox
+        import local_ai
+        label=local_ai.asr_label()
+        desc={"fp32":"高精度（非量化，約 900MB，中文最準）",
+              "int8":"快速（int8 量化，較省記憶體）",
+              "none":"未安裝"}.get(label,label)
+        pref=self.cfg.get("local_ai",{}).get("asr_model","auto")
+        want={"auto":"自動（優先高精度）","int8":"快速（int8）"}.get(pref,str(pref))
+        QMessageBox.information(self,VERSION_LABEL+" · 語音辨識模型",
+            "目前使用："+desc+"\n偏好設定："+want+"\n\n"
+            "在高精度模式下，若模型尚未安裝，下次啟動會自動下載（約 900MB）。\n"
+            "辨识不清時可先噴「阿西阿西」喚醒，靠近麥克風、減低環境噪音後再說一次。")
 
     def _show_local_wake_status(self):
         from PySide6.QtWidgets import QMessageBox
@@ -3288,10 +3351,8 @@ class PetWindow(QWidget):
         for status,label in task_notify.DEFAULTS.items():action(tests,label,partial(self._simulate_task,status))
         ip=menu.addMenu('角色 IP / 換班')
         for key,(name,_) in self._characters.entries.items():
-            state,days=('owned',0) if key=='axi' else ip_license.status(self._license_root,key)
-            suffix={'owned':'','trial':'（試用剩 %d 天）'%days,'available':'（可試用 7 天）','expired':'（試用已到期）'}[state]
-            a=action(ip,name+suffix,partial(self._switch_ip,key));a.setCheckable(True);a.setChecked(key==self._shift.current)
-        action(ip,'查看使用授權 / 購買說明',self._ip_license_info)
+            a=action(ip,name,partial(self._shift.request,key,self._characters));a.setCheckable(True);a.setChecked(key==self._shift.current)
+        if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
         settings=menu.addMenu('設定')
         action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
         asr=settings.addMenu('語音辨識精度')
@@ -3308,9 +3369,31 @@ class PetWindow(QWidget):
         menu.addSeparator();version=menu.addAction(VERSION_LABEL);version.setEnabled(False)
         action(menu,'退出',self._quit_graceful);return menu
 
+    def _quit_graceful(self):
+        """用户主动退出：写停止标记，常驻看门狗据此不再拉起。"""
+        try:
+            with open(os.path.join(BASE_DIR, ".axi_stop"), "w", encoding="utf-8") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+        QApplication.quit()
+
     def zoom(self, factor):
         self.scale = max(0.3, min(3.0, self.scale * factor))
         self.show_pose(self.current)
+
+    def set_autostart(self, checked):
+        """开关开机自启：写入用户配置 + 同步系统自启项（Windows 注册表 / macOS LaunchAgent）。"""
+        want=bool(checked)
+        self.cfg.setdefault("autostart",{})["enabled"]=want
+        save_config(self.cfg)
+        ok,msg=autostart.sync(want)
+        if self.tray is not None:
+            text=('已開啟開機自動啟動' if want else '已關閉開機自動啟動')
+            if not ok:text+='（失敗：%s）'%msg
+            try:self.tray.showMessage(VERSION_LABEL,text,QSystemTrayIcon.Information,3000)
+            except Exception:pass
+            self.tray.setContextMenu(self._tray_menu())
 
     def set_idle_sign(self, checked):
         self.cfg.setdefault("sign",{})["auto_idle"]=bool(checked)
@@ -3340,27 +3423,49 @@ class PetWindow(QWidget):
         return self._common_menu()
 
 
+def _diag_log(event, detail=""):
+    """把退出/异常事件追加到诊断日志，供看门狗与人工排查。"""
+    try:
+        line = "[%s] %s pid=%s %s\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), event, os.getpid(), detail)
+        with open(os.path.join(BASE_DIR, "axi_exit_diag.log"), "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:
+        pass
+
+
+def _install_exit_diag():
+    """注册退出与未捕获异常钩子：让每次进程消失都留下原因。"""
+    def _on_exit():
+        _diag_log("EXIT", "正常退出路径")
+    atexit.register(_on_exit)
+
+    def _excepthook(exc_type, exc, tb):
+        msg = "".join(traceback.format_exception(exc_type, exc, tb)).replace("\n", " | ")
+        _diag_log("UNCAUGHT_EXCEPTION", msg[:800])
+        try:
+            sys.__excepthook__(exc_type, exc, tb)
+        except Exception:
+            pass
+    sys.excepthook = _excepthook
+
+
 def main():
+    _install_exit_diag()
+    _diag_log("START", VERSION_LABEL)
     cfg = load_config()
-    cfg['character'] = ip_license.resolve_start(BASE_DIR, cfg.get('character', 'axi'))
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
+    # 默认开机自启；只有用户在托盘菜单关掉才会关闭。失败不影响主程序运行。
     try:
         ok,msg=autostart.sync(bool(cfg.get('autostart',{}).get('enabled',True)))
-        print("开机自启："+("开启" if ok else "失败（%s）"%msg),flush=True)
-    except Exception as e:
-        print("开机自启同步失败："+str(e),flush=True)
+        print('开机自启：%s（%s）'%('开启' if ok else '关闭',msg),flush=True)
+    except Exception as exc:
+        print('开机自启设置失败（不影响运行）：%s'%exc,flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName(VERSION_LABEL)
-    app.setApplicationVersion("2.6.20")
+    app.setApplicationVersion("2.6.17")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
-    for pack in ip_characters.discover(BASE_DIR):
-        try:
-            win.register_character(pack.key, pack.name, ip_characters.make_renderer(pack))
-        except ValueError:
-            pass
-    if cfg.get('character', 'axi') in win._characters.entries:
-        win._shift.current = cfg['character']
     win.setWindowTitle(VERSION_LABEL)
     win.show()
     app.aboutToQuit.connect(win._shutdown_head_voice)
@@ -3369,4 +3474,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
