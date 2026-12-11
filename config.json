@@ -956,6 +956,12 @@
     "neck_src_top": 0.41,
     "neck_src_bottom": 0.62,
     "neck_patch_top": 0.375,
-    "neck_patch_height": 0.245
+    "neck_patch_height": 0.245,
+    "beat_sync": true,
+    "beat_window": 2.2,
+    "beat_factor": 1.35,
+    "beat_min_gap": 0.3,
+    "beat_max_gap": 1.4,
+    "beat_floor": 0.006
   }
 }

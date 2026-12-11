@@ -224,6 +224,10 @@ class PetWindow(QWidget):
         self.music_t = 0.0
         self.music_phase = 0.0
         self.music_nod_phase = 0.0
+        self.beat_tracker = None               # 节拍检测：命中鼓点时触发点头
+        self.nod_hit_at = -999.0               # 最近一次检测到拍点的时间
+        self.nod_beat_interval = 0.68          # 由拍点估计出的间隔
+        self._beat_log_at = 0.0
         self.music_since = 0.0
         self.music_note_until = 0.0
         self.next_music_note = time.time() + 3.0
@@ -1141,12 +1145,22 @@ class PetWindow(QWidget):
         bot = h0 * 1.05
         if self.music_t > 0.0:
             mc = self.cfg.get("music_dance", {})
-            # 真实上下点头：顶边和底边同移（整头平移，不变形），身体领口补丁垫在下面防漏缝。
-            # 点头用独立节拍 music_nod_phase，与左右摇摆的 music_phase 完全分开。
-            nod = math.sin(self.music_nod_phase)
+            # 真实上下点头：顶边和底边同移（整头平移，不变形），避免脖子破面。
             amp = float(mc.get("nod_px", 9.0)) * max(.1, self.scale)
-            up_ratio = float(mc.get("nod_up_ratio", 1.0))
-            wave = nod * amp * (up_ratio if nod < 0 else 1.0)
+            if mc.get("beat_sync", True) and self.beat_tracker:
+                since = time.monotonic() - self.nod_hit_at
+                if since <= 2.6:
+                    # 拍点驱动：快速低头、缓慢回位，全程不抬头（避免仰头破面）。
+                    dur = min(0.38, max(0.16, self.nod_beat_interval * 0.55))
+                    u = min(1.0, max(0.0, since / dur))
+                    wave = math.sin(math.pi * u) * amp
+                else:
+                    # 纯音乐无鼓点：退回固定周期，仍然只低头。
+                    wave = max(0.0, math.sin(self.music_nod_phase)) * amp
+            else:
+                nod = math.sin(self.music_nod_phase)
+                up_ratio = float(mc.get("nod_up_ratio", 1.0))
+                wave = nod * amp * (up_ratio if nod < 0 else 1.0)
             top += self.music_t * wave
             bot += self.music_t * wave
         src_q = QPolygonF([QPointF(0, 0), QPointF(w0, 0), QPointF(w0, h0), QPointF(0, h0)])
@@ -2719,9 +2733,29 @@ class PetWindow(QWidget):
         if self.music_t <= 0.0:
             return
         self.music_phase += dt * (2.0 * math.pi / max(0.4, float(cfg.get("sway_seconds", 1.7))))
-        # 点头用独立节拍（可与左右摇摆错开），频率更高一点更像跟着节奏。
+        # 固定周期只作为兜底；正常情况由下面检测到的拍点驱动点头。
         nod_period = float(cfg.get("nod_seconds", 0.9))
         self.music_nod_phase += dt * (2.0 * math.pi / max(0.3, nod_period))
+        if self.beat_tracker is None:
+            try:
+                import music_mode
+                self.beat_tracker = music_mode.BeatTracker(cfg)
+            except Exception:
+                self.beat_tracker = False
+        if self.beat_tracker:
+            mono_now = time.monotonic()
+            if self.beat_tracker.sample(mono_now):
+                self.nod_hit_at = mono_now
+                self.nod_beat_interval = self.beat_tracker.interval(nod_period)
+                if mono_now - self._beat_log_at > 5.0:
+                    self._beat_log_at = mono_now
+                    try:
+                        with open(os.path.join(BASE_DIR, "music_detect.log"), "a", encoding="utf-8") as _f:
+                            _f.write("%s beat bpm=%.0f peak=%.4f %s\n" % (
+                                time.strftime("%H:%M:%S"), self.beat_tracker.bpm,
+                                self.beat_tracker.last_peak, self.beat_tracker.reason))
+                    except Exception:
+                        pass
         if now >= self.next_music_blink:
             gap = random.uniform(*cfg.get("blink_interval", [2.2, 5.0]))
             self.next_music_blink = now + gap
