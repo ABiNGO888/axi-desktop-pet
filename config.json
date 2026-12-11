@@ -862,7 +862,7 @@
     "energy_floor": 0.0025
   },
   "local_ai": {
-    "model": "qwen2.5:1.5b",
+    "model": "qwen2.5:0.5b",
     "threshold": 0.004,
     "language": "system",
     "asr_model": "auto"
@@ -892,7 +892,6 @@
     "voice": true,
     "hold_seconds": 0
   },
-  "character": "axi",
   "agent_setup": {
     "agent": "workbuddy"
   },
@@ -900,6 +899,9 @@
     700,
     260
   ],
+  "autostart": {
+    "enabled": true
+  },
   "voice_actions": {
     "enabled": true,
     "allow_apps": true,
@@ -918,9 +920,6 @@
       "剪映": "D:/soft/jianying/JianyingPro/JianyingPro.exe"
     },
     "sites": {}
-  },
-  "autostart": {
-    "enabled": true
   },
   "music_dance": {
     "enabled": true,

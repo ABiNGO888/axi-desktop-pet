@@ -11,7 +11,7 @@
 安裝完成必須同時滿足：
 
 1. `install_axi.py` 最後一行是 `RESULT: OK`；
-2. 檔案 `task_notifications/desktop_heartbeat.json` 存在，且 `version` 為 `2.6.20`、`at` 在 8 秒內；
+2. 檔案 `task_notifications/desktop_heartbeat.json` 存在，且 `version` 為 `2.6.17`、`at` 在 8 秒內；
 3. `python install_axi.py --verify-only` 輸出 `RESULT: OK`（代表本機 MCP 服務 3/3 工具可用）；
 4. 使用者螢幕上能看到阿蜥（桌面右下角附近，可拖動）。
 
@@ -31,7 +31,7 @@ cd axi-desktop-pet
 **B. 下載 Release ZIP（無法用 git 時）**
 
 - 頁面：<https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
-- 直連：`AXI_V2.6.20_Windows_Mac.zip`
+- 直連：`AXI_V2.6.20_Windows_2026-12-09.zip`
 - 中國大陸網路若中斷，改用鏡像前綴：`https://gh-proxy.com/` + 原始 GitHub 連結。
 
 解壓到**一般資料夾**（例：`D:\AXI`、`~/AXI`）。**不要**放 `C:\Program Files` 或需要管理員權限的目錄。
@@ -141,4 +141,3 @@ python install_axi.py --verify-only
 - 不要在中途殺掉 `ollama pull`；中斷會留下半個模型，重跑即可續傳。
 - 不要把 `.venv`、`install_log.txt`、`task_notifications/` 提交進 git。
 - 安裝完成後只回報：`RESULT: OK`、安裝路徑、模型、首次下載量、桌寵是否可見。
-

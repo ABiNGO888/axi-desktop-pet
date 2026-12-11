@@ -326,6 +326,7 @@ def show(parent,first=False):
                 paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
             st['l3']=True;st['l4']=True;st['waiting']=False
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
+            setup['seen']=True;_wizard_save(parent)
             bump();return
         if label.startswith('已收到'):
             st['l3']=True;st['waiting']=False

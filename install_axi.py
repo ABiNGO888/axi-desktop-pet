@@ -29,10 +29,11 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import doctor  # noqa: E402  (same folder, read-only helpers)
+import autostart  # noqa: E402  (user-level boot autostart, no admin needed)
 
 HEARTBEAT = BASE / 'task_notifications' / 'desktop_heartbeat.json'
 LOG = BASE / 'install_log.txt'
-VERSION = '2.6.20'
+VERSION = '2.6.17'
 
 
 def say(step, text):
@@ -50,6 +51,18 @@ def heartbeat():
 def alive():
     hb = heartbeat()
     return bool(hb) and hb.get('version') == VERSION and (time.time() - hb.get('at', 0)) <= 8
+
+
+def configure_autostart():
+    """安装成功后默认开启开机自启；用户显式关掉过则尊重其选择。"""
+    try:
+        cfg = json.loads((BASE / 'config.json').read_text(encoding='utf-8'))
+        want = bool(cfg.get('autostart', {}).get('enabled', True))
+    except Exception:
+        want = True
+    ok, msg = autostart.sync(want)
+    say('autostart', ('enabled' if want else 'disabled') if ok else ('failed: ' + msg))
+    return ok
 
 
 def tail(lines=25):
@@ -106,6 +119,7 @@ def main() -> int:
 
     if alive():
         say('1/4', 'already running — nothing to install')
+        configure_autostart()
         print('RESULT: OK', flush=True)
         return 0
 
@@ -139,6 +153,7 @@ def main() -> int:
             if not ok_mcp:
                 print('RESULT: FAIL:mcp-probe', flush=True)
                 return 5
+            configure_autostart()
             print('RESULT: OK', flush=True)
             print('next: open the 連動 wizard in the tray menu and pick your Agent', flush=True)
             return 0
@@ -163,4 +178,3 @@ def main() -> int:
 
 if __name__ == '__main__':
     sys.exit(main())
-
