@@ -30,8 +30,10 @@ def detect(home=None):
 def server(base=guide.BASE,python=None,key=None):
     return {'command':str(python or sys.executable),'args':[str(Path(base).resolve()/'agent_mcp.py')]+(['--agent',key] if key else [])}
 
+_AXI_SCRIPTS = ('agent_mcp.py','axi_mcp_stable.py')
 def is_axi(value):
-    return isinstance(value,dict) and isinstance(value.get('args'),list) and any(isinstance(x,str) and Path(x.replace('\\','/')).name=='agent_mcp.py' for x in value['args'])
+    return isinstance(value,dict) and isinstance(value.get('args'),list) and any(
+        isinstance(x,str) and Path(x.replace('\\','/')).name in _AXI_SCRIPTS for x in value['args'])
 
 def backup(path):
     if path.exists():

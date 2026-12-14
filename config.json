@@ -963,5 +963,6 @@
     "beat_min_gap": 0.3,
     "beat_max_gap": 1.4,
     "beat_floor": 0.006
-  }
+  },
+  "head_dx": -4.0
 }

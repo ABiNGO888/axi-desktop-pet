@@ -335,8 +335,9 @@ class PetWindow(QWidget):
         self.fx_timer = QTimer(self)
         self.fx_timer.timeout.connect(self._tick)
         self.fx_timer.start(int(self.cfg.get("rig", {}).get("render_interval_ms", 33)))
-        if not self.cfg.get("agent_setup",{}).get("seen",False):
-            QTimer.singleShot(900,lambda:self._agent_connect(first=True))
+        # 開機靜默自癒：把所有已安裝 Agent 的連線修回穩定入口，冪等不打擾。
+        # 不再彈「首次連動」精靈——設定一次後永久生效，換版本/重開機都不用重設。
+        QTimer.singleShot(900, self._autolink_silent)
 
     # ---------- 素材 ----------
     def _prepare_assets(self):
@@ -930,11 +931,17 @@ class PetWindow(QWidget):
         target=offset*lc.get("torso_reach_px",11.)*self.scale*self.tongue_t
         self.body_lean += (target-self.body_lean)*rig.ease(lc.get("torso_response",8.),dt)
 
-        # 头部：跟着光标左右转头（-1 左 / +1 右），平滑逼近
+        # 头部：跟着光标左右转头（-1 左 / +1 右），平滑逼近。
+        # 光标离桌宠太远时回正，避免鼠标停在右侧时头长期偏右、不在身体正中央。
         fr = self.frame_data
         if fr:
-            cxm = self.x() + self._content_width() * 0.449
-            tyaw = (fr["cursor"]["x"] - cxm) / max(1.0, self._content_width() * 1.15)
+            cw = max(1.0, self._content_width())
+            cxm = self.x() + cw * 0.5
+            mx = fr["cursor"]["x"]
+            if abs(mx - cxm) > cw * 0.75:
+                tyaw = 0.0
+            else:
+                tyaw = (mx - cxm) / (cw * 1.15)
         else:
             tyaw = 0.0
         if self.idle_action in ("look","curious"):
@@ -1172,6 +1179,11 @@ class PetWindow(QWidget):
         if not ok:
             tr = QTransform()
             tr.translate(dx_top * 0.6, 0)
+        # 静态水平微调：负值左移 / 正值右移。加在变换上，整头（含下巴线/眼睛/舌头跟随）一起平移，
+        # 不改鼠标跟随与音乐摇摆，也不会造成倾斜破面。
+        head_dx = float(self.cfg.get("head_dx", 0.0)) * max(0.1, self.scale)
+        if head_dx:
+            tr.translate(head_dx, 0)
         self._head_tr = tr
         p.save()
         p.setTransform(tr, True)
@@ -2664,6 +2676,29 @@ class PetWindow(QWidget):
         from agent_connect import show
         show(self,first)
 
+    def _agent_autolink(self):
+        from agent_autolink import show
+        show(self)
+
+    def _autolink_silent(self):
+        """開機背景自癒：只修路徑，不彈視窗、不碰驗證狀態。失敗也靜默。"""
+        try:
+            import agent_autolink as al
+            report = al.autolink(apply=True)
+            changed = [r['name'] for r in report.values() if r.get('changed')]
+            self.cfg.setdefault('agent_autolink', {})
+            self.cfg['agent_autolink']['last_run'] = time.time()
+            self.cfg['agent_autolink']['last_report'] = {
+                k: {'status': r['status'], 'path': r['path']} for k, r in report.items()}
+            # 已設定過就萬年不再彈首次精靈；啟動自癒本身即視為已設定。
+            if self.cfg.get('agent_setup', {}).get('seen') or changed or al.healthy(report):
+                self.cfg.setdefault('agent_setup', {})['seen'] = True
+            self._save_agent_setup()
+            if changed:
+                print('AXI autolink: repaired ' + ', '.join(changed))
+        except Exception as exc:
+            print('AXI autolink skipped:', exc)
+
     def _agent_guide(self):
         from agent_guide import show
         show(self)
@@ -3411,6 +3446,7 @@ class PetWindow(QWidget):
         action(menu,'放大（Ctrl＋滾輪向上）',partial(self._resize_display,14))
         action(menu,'縮小（Ctrl＋滾輪向下）',partial(self._resize_display,-14))
         menu.addSeparator();agent=menu.addMenu('AI Agent 任務連動')
+        action(agent,'多 Agent 永久連動（推薦）',self._agent_autolink)
         action(agent,'一鍵連動 / 修復配置',self._agent_connect)
         action(agent,'連動設定 / 自訂牌面文字',self._agent_settings)
         action(agent,'連動教學 / 複製配置',self._agent_guide)
