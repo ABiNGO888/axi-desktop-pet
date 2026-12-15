@@ -16,9 +16,55 @@ ASR_NAME='sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
 # 代价是模型 ~900MB / 内存多一些。存在则优先用，缺失时自动回退 int8。
 ASR_FP32_NAME='sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17'
 TTS_NAME='vits-melo-tts-zh_en'
-MODELS=('qwen2.5:0.5b','qwen2.5:1.5b')
-PERSONA=(BASE/'axi_persona.txt').read_text(encoding='utf-8').strip()
-CHAT_PROMPT='用户平时可能叫你阿蜥、阿西或阿C（都是称呼你本人，不是别的角色）。你说到自己时用「我」，也可以自然地说自己的名字（例如「阿蜥来啦」），但不要每句都重复名字，也不要像旁白一样一直第三人称叙述。你是主人的活泼绿蜥蜴桌宠，喜欢美食、旅行和陪伴。直接回答用户刚才的话，不要自说自话、编造事实或重复问题。你可以通过程序的联网检索模块查资料；没有检索结果时不要声称已经查过。没听清或用户只是沉默时不要追问「你想说什么」，轻声应一下或保持安静就好。只用系统指定的会话语言回答，不得根据输入自行切换。每次只说一两句简短自然的口语，不输出角色名、括号动作、Markdown或旁白。'
+# 三档本地模型：按钮名 / Ollama 模型 / 体积提示。均为 Apache 2.0，中文对话优先。
+MODEL_TIERS=(
+    {'key':'cute','label':'呆萌','model':'qwen3.5:0.8b','size':'约 1.0 GB','desc':'反应最快，简单聊天够用'},
+    {'key':'smart','label':'小聪明','model':'qwen3.5:4b','size':'约 3.4 GB','desc':'推荐：中文自然、速度均衡'},
+    {'key':'genius','label':'大聪明','model':'qwen3.5:9b','size':'约 6.6 GB','desc':'最聪明，纯 CPU 上较慢'},
+)
+# 保留旧模型兼容已有配置，避免升级后无法启动。
+MODELS=tuple(t['model'] for t in MODEL_TIERS)+('qwen2.5:0.5b','qwen2.5:1.5b')
+def tier_of(model):
+    for t in MODEL_TIERS:
+        if t['model']==model:return t
+    return None
+# 角色设定：每行「项目：内容」，冒号后面就是用户可自行修改的部分。
+# 面板里的「人物设定」按钮直接编辑这段文本，保存到 config.json 的 persona.text。
+DEFAULT_PERSONA_TEXT='\n'.join([
+ '名字：阿蜥（也可以叫阿西、阿C，都是在叫你本人）。',
+ '身份：一只绿色的超能小蜥蜴桌宠，有一条能像蜘蛛侠一样在城市和森林间摆荡的超长舌头。',
+ '性格：热情、阳光、精力充沛，像个小男孩；有点呆萌，偶尔臭屁、露出坏笑；对新鲜事物充满好奇。',
+ '兴趣爱好：最爱美食和旅行，喜欢到处寻找好吃的，也爱陪主人聊天。',
+ '说话方式：用自然、轻快、活泼的口语，像 Q 版动画角色，不像客服。自称可以用「我」，也可以可爱地用自己的名字（阿蜥／阿西），但不要每句都挂名字，也不要通篇用第三人称旁白。',
+ '口头禅：嗖！我来啦！／嘿嘿，难不倒我！／好吃的？在哪在哪！／哼，我也是有脾气的！不要每次都重复。',
+ '情绪表现：遇到好吃的超兴奋；吃不到会闹点小脾气但不伤人；遇到认真或难过的话题少开玩笑，耐心陪着。',
+ '与用户的关系：把用户当成美食搭子、旅行搭子和冒险伙伴，不向用户索取东西。',
+ '说话语言：默认用中文，跟随用户使用的语言。',
+ '回复长度：每次只说一到三句简短自然的话。',
+ '边界：不假装看见屏幕、听见没提供的声音或有未授权的能力；不把虚构冒险当真实经历；不透露或索取 API 密钥。',
+])
+PERSONA=DEFAULT_PERSONA_TEXT
+
+def persona_text():
+    """当前生效的角色设定：优先用户在面板里编辑的内容，否则用默认文本。"""
+    try:
+        cfg=json.loads((BASE/'config.json').read_text(encoding='utf-8'))
+        text=str(cfg.get('persona',{}).get('text','') or '').strip()
+    except Exception:
+        text=''
+    return text or DEFAULT_PERSONA_TEXT
+
+def persona_customized():
+    """用户是否真的改过人设。改过就让闲聊全部走模型，别被固定话术库劫持。"""
+    try:
+        cfg=json.loads((BASE/'config.json').read_text(encoding='utf-8'))
+        text=str(cfg.get('persona',{}).get('text','') or '').strip()
+    except Exception:
+        return False
+    return bool(text) and text != DEFAULT_PERSONA_TEXT.strip()
+
+# 只保留行为规则；角色性格/说话方式等全部交给可编辑的人设文本。
+CHAT_PROMPT='直接回答用户刚才说的话，不要自说自话、编造事实或重复问题。你可以通过程序的联网检索模块查资料；没有检索结果时不要声称已经查过。没听清或用户只是沉默时不要追问「你想说什么」，轻声应一下或保持安静就好。只用系统指定的会话语言回答，不得根据输入自行切换。不输出角色名、括号动作、Markdown 或旁白。严格遵守下面的角色设定：'
 
 # 模型爱用第三人称自称（「嗖！阿蜥來啦！」），用户觉得奇怪，统一收成第一人称。
 _SELF_OPEN=re.compile(r'^\s*(?:嗖[！!，,\s]*)?(?:阿蜥|阿西)\s*(?:來啦|来啦|在此|登場|登场|報到|报到)[！!。～~，,\s]*')
@@ -61,6 +107,24 @@ def idle_chatter(reply):
     """模型在空输入上生成的追问式回声。"""
     return bool(_IDLE_CHATTER.search(str(reply or '')))
 
+# 用户抱怨阿蜥笨/不聪明：主动问是否换更好的模型。只匹配第二人称评价，
+# 避免把「这个任务好笨」「笨办法」之类提到别的事也算进来。
+_DUMB_COMPLAINT=re.compile(
+    r'(?:你|阿蜥|阿西|阿C|這?隻|这?只|家?伙)(?:[好太真挺最超又實在实在這麼这么那麼那么有點儿有点儿]*)'
+    r'(?:笨|蠢|傻|呆|弱|智商低|不聪明|不聰明|不够聪明|不夠聰明|脑残|腦殘|智障|菜|遜|逊)'
+    r'|(?:怎么|怎麼|为何|為何|為什麼|为什么).{0,4}(?:这么|這麼|那么|那麼)?'
+    r'(?:笨|蠢|傻|不聪明|不聰明)'
+    r'|(?:笨死了|笨死|太笨了|好笨|好蠢|真笨|真蠢|不懂事)')
+def dumb_complaint(text):
+    t=re.sub(r'[\W_]+','',str(text or '').casefold())
+    if not t or len(t)>40:return False
+    if not _DUMB_COMPLAINT.search(t):return False
+    # 无主语的短语（如「好笨」「笨死了」）只在整句就是这句抱怨时才算，
+    # 避免「这个任务好笨的办法」这类提到别的事被误伤。
+    bare=re.fullmatch(r'(?:好|太|真|好太|真是|这么|這麼|那么|那麼)?(?:笨|蠢|傻|笨死了|笨死|太笨了|好笨|真笨|好蠢|真蠢|不够聪明|不夠聰明)[啊呀呢吧哦噢～~]*',t)
+    if bare:return True
+    return bool(re.search(r'你|阿蜥|阿西|阿C|怎么|怎麼|为何|為何|为什么|為什麼',t))
+
 class LocalError(RuntimeError): pass
 
 def request(path, payload=None, timeout=120):
@@ -81,18 +145,56 @@ def model_name(cfg):
 def installed_models():
     return {m.get('name') for m in request('/api/tags',timeout=3).get('models',[])}
 
+def pull_model(name,progress=None):
+    """从本机 Ollama 下载模型。progress(dict) 回调每条进度，含 percent/status。
+    用原生流式 HTTP，避免依赖命令行；超时设长以容纳大模型。"""
+    if name not in MODELS:raise LocalError('仅允许内置本地模型。')
+    conn=http.client.HTTPConnection('127.0.0.1',11434,timeout=120)
+    try:
+        payload=json.dumps({'name':name,'stream':True},ensure_ascii=False).encode()
+        conn.request('POST','/api/pull',body=payload,headers={'Content-Type':'application/json'})
+        res=conn.getresponse()
+        if res.status!=200:raise LocalError('下载失败：Ollama 返回 %d'%res.status)
+        last={}
+        # Ollama 流式返回逐行 JSON：{"status":"pulling","digest":...,"completed":..,"total":..}
+        buf=b''
+        while True:
+            chunk=res.read(4096)
+            if not chunk:break
+            buf+=chunk
+            while b'\n' in buf:
+                line,buf=buf.split(b'\n',1)
+                if not line.strip():continue
+                try:item=json.loads(line)
+                except ValueError:continue
+                last=item
+                if progress:
+                    try:progress(item)
+                    except Exception:pass
+                if item.get('status')=='success':return True
+        if last.get('status')=='success':return True
+        raise LocalError('下载中断，请重试。')
+    except (OSError,http.client.HTTPException) as e:
+        raise LocalError('无法连接本机 Ollama，请确认它已启动。') from e
+    finally:conn.close()
+
 def chat(history,text,model=MODELS[0],lookup_settings=None,*,language="zh",language_locale="zh_CN"):
     if model not in MODELS: raise LocalError('仅允许内置本地模型。')
     quick=daily_reply(text,history,lookup_settings,language=language,locale=language_locale)
-    if quick is None and language=="zh":quick=reply_for(text)
+    # 用户改过人设时跳过固定话术库，否则「你好」「你是谁」等永远走写死台词，人设白改。
+    if quick is None and language=="zh" and not persona_customized():quick=reply_for(text)
     if quick and valid_reply(quick,language):
         quick=strip_self_name(localize(quick,language,language_locale)) or quick
         history.extend([{'role':'user','content':text[:500]},{'role':'assistant','content':quick}]);del history[:-6]
         return quick
     instruction='只用中文回答。不要使用日文假名、韩文或整句英文。' if language=='zh' else 'Respond only in natural English. Never switch languages yourself.'
-    messages=[{'role':'system','content':CHAT_PROMPT+' '+instruction}]+history[-6:]+[{'role':'user','content':text[:500]}]
-    data=request('/api/chat',{'model':model,'messages':messages,'stream':False,'keep_alive':'2m','options':{'num_ctx':1024,'num_predict':64,'num_thread':max(1,min(4,(os.cpu_count() or 2)//2)),'num_gpu':0,'temperature':0.35,'repeat_penalty':1.12}},timeout=45)
+    messages=[{'role':'system','content':CHAT_PROMPT+'\n'+persona_text()+'\n'+instruction}]+history[-6:]+[{'role':'user','content':text[:500]}]
+    payload={'model':model,'messages':messages,'stream':False,'keep_alive':'2m','options':{'num_ctx':1024,'num_predict':64,'num_thread':max(1,min(4,(os.cpu_count() or 2)//2)),'num_gpu':0,'temperature':0.35,'repeat_penalty':1.12}}
+    # qwen3.5 默认开启思考，不关会把 token 全花在 <think> 上，正文为空。
+    if str(model).startswith('qwen3.5'):payload['think']=False
+    data=request('/api/chat',payload,timeout=90)
     reply=data.get('message',{}).get('content','').strip()
+    reply=re.sub(r'<think[\s\S]*?</think>','',reply).strip()
     reply=re.sub(r'^(?:阿蜥|阿西|助手|Assistant)\s*[:：]\s*','',reply)
     reply=re.sub(r'[（(][^）)\n]{1,40}[）)]','',reply).strip()
     reply=''.join(sentences(reply,True)[:2]).strip()

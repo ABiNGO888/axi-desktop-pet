@@ -820,6 +820,9 @@ class PetWindow(QWidget):
     # ---------- 帧刷新：脉冲消费 / 字母方块 / 手帧 / 眨眼 ----------
     def _tick(self):
         now = time.time()
+        if getattr(self,'_model_offer_pending',False):
+            self._model_offer_pending=False
+            QTimer.singleShot(600,self._offer_better_model)
         self._assert_topmost(now)
         if now >= getattr(self,"_agent_heartbeat_at",0.):
             self._agent_heartbeat_at=now+2.
@@ -2676,7 +2679,7 @@ class PetWindow(QWidget):
         self._voice_caption_cancelled=False
         self._sentence_playback.reset();self._playback.reset()
         def runner(key,persona,voice,seconds,stop,events):local_ai.speak(text,stop,events)
-        self._voice_session=VoiceSession(runner,None,local_ai.PERSONA,None,30)
+        self._voice_session=VoiceSession(runner,None,local_ai.persona_text(),None,30)
 
     def _simulate_task(self, status='completed'):
         task_notify.publish(status=status,source='Test',title='測試通知')
@@ -2774,6 +2777,14 @@ class PetWindow(QWidget):
             # 複述一遍確認，避免時間或事項聽錯；有誤可直接說「取消提醒」。
             return '好，我记好了：%s，提醒你「%s」。要取消就说「取消提醒」。'%(
                 alarm_clock.describe_time(datetime.fromtimestamp(req['at'])),req['label'])
+        # 用户抱怨阿蜥笨：主动询问是否换更好的模型，同时弹选择菜单。
+        try:
+            import local_ai
+            if local_ai.dumb_complaint(t):
+                self._model_offer_pending=True
+                return '嘿嘿，是不是嫌我不够聪明呀？我这儿有三种脑子可以换，你要试试更好的吗？'
+        except Exception:
+            pass
         return None
 
     def _alarm_request_phrase(self,label,attempt):
@@ -2843,7 +2854,7 @@ class PetWindow(QWidget):
         self._sentence_playback.reset();self._playback.reset()
         self._alarm_notice(text,5.)
         def runner(key,persona,voice,seconds,stop,events):local_ai.speak(text,stop,events)
-        self._voice_session=VoiceSession(runner,None,local_ai.PERSONA,None,max(8,min(30,len(text))))
+        self._voice_session=VoiceSession(runner,None,local_ai.persona_text(),None,max(8,min(30,len(text))))
         return True
 
     def _alarm_keep_sign(self):
@@ -3511,7 +3522,7 @@ class PetWindow(QWidget):
         self._voice_language=base_language(language_locale)
         self._last_wake_greeting=greeting
         self._wake_greeting_text=greeting
-        self._voice_session=VoiceSession(partial(local_ai.live_run,model=local_ai.model_name(self.cfg),idle_seconds=self.cfg.get("local_wake",{}).get("idle_seconds",20),greeting=greeting,threshold=self.cfg.get("local_ai",{}).get("threshold",.006),lookup_settings=dict(self.cfg.get("daily_lookup",{})),language_locale=language_locale,action_callback=self._voice_action,intent_callback=self._voice_intent,accept_short=self._alarm_short_ok),None,local_ai.PERSONA,None,max(1,min(300,seconds)))
+        self._voice_session=VoiceSession(partial(local_ai.live_run,model=local_ai.model_name(self.cfg),idle_seconds=self.cfg.get("local_wake",{}).get("idle_seconds",20),greeting=greeting,threshold=self.cfg.get("local_ai",{}).get("threshold",.006),lookup_settings=dict(self.cfg.get("daily_lookup",{})),language_locale=language_locale,action_callback=self._voice_action,intent_callback=self._voice_intent,accept_short=self._alarm_short_ok),None,local_ai.persona_text(),None,max(1,min(300,seconds)))
 
     def _tick_head_chat(self):
         self._wake_gate.pending(time.monotonic())
@@ -3695,6 +3706,12 @@ class PetWindow(QWidget):
         self.cfg["window_position"]=[self.x(),self.y()]
         save_config(self.cfg)
 
+    def open_persona_settings(self):
+        """托盘菜单：直接编辑人物设定，保存后对话立即生效。"""
+        from local_dialog import edit_persona
+        if edit_persona(self.cfg,self):
+            self._notice_chat('人物设定已保存，对话立即生效。',4.)
+
     def open_ai_settings(self):
         if getattr(self,"_ai_open",False): return
         if self._voice_session is not None:
@@ -3724,6 +3741,116 @@ class PetWindow(QWidget):
             self._local_wake_retry_at=time.monotonic()+1.
             self.tiles.clear()
             self.toggle_follow(previous)
+
+    # ---------- 语言模型：选择 / 下载确认 / 切换 ----------
+    def _model_tier_select(self,tier,dialog=None):
+        """点击三档模型按钮：未安装先询问确认再下载，下载完自动启用。
+        dialog 传入时把进度/结果回显到该面板，否则用气泡提示。"""
+        from PySide6.QtWidgets import QMessageBox
+        import local_ai
+        model=tier['model']
+        if local_ai.model_name(self.cfg)==model:
+            self._model_tier_tip(tier,'已经是当前使用的模型。',dialog);return
+        try:installed=local_ai.installed_models()
+        except Exception:installed=set()
+        if model in installed:
+            self._model_tier_apply(tier,dialog,'已切换到「%s」，下次语音对话生效。'%tier['label']);return
+        # 未安装：先问用户是否下载
+        title=VERSION_LABEL+' · 下载语言模型'
+        text='「%s」（%s）还没下载。\n\n模型：%s\n体积：%s\n\n现在下载吗？下载一次永久可用，期间可继续做别的事。'%(
+            tier['label'],tier['size'],model,tier['size'])
+        answer=QMessageBox.question(dialog or self,title,text,
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.Yes)
+        if answer!=QMessageBox.Yes:
+            self._model_tier_tip(tier,'已取消下载，仍使用当前模型。',dialog);return
+        self._model_tier_tip(tier,'正在下载 %s（%s）… 请稍候。'%(tier['label'],tier['size']),dialog)
+        self._model_download(tier,dialog)
+    def _model_download(self,tier,dialog=None):
+        """后台下载模型；进度/结果经主窗口定时器回到 UI 线程。"""
+        import local_ai
+        model=tier['model']
+        if not hasattr(self,'_model_events'):
+            self._model_events=queue.Queue();self._model_busy=set();self._model_dialogs={}
+            self._model_poll=QTimer(self);self._model_poll.timeout.connect(self._model_poll_tick);self._model_poll.start(120)
+        self._model_busy.add(tier['key']);self._model_dialogs[tier['key']]=dialog
+        def work():
+            def on_progress(item):
+                pct=item.get('percent')
+                if pct is not None:self._model_events.put(('dl',tier['key'],int(pct)))
+                elif item.get('status'):self._model_events.put(('dlmsg',tier['key'],str(item['status'])[:40]))
+            try:
+                local_ai.pull_model(model,on_progress)
+                self.cfg.setdefault('local_ai',{})['model']=model;save_config(self.cfg)
+                self._model_events.put(('dldone',tier['key'],model))
+            except Exception as e:
+                self._model_events.put(('dlerr',tier['key'],str(e)[:120]))
+        threading.Thread(target=work,daemon=True,name='axi-model-pull').start()
+    def _model_poll_tick(self):
+        """把后台下载事件搬到 UI 线程处理。进度只更新 tooltip，绝不弹气泡。"""
+        import local_ai
+        while True:
+            try:kind,key,val=self._model_events.get_nowait()
+            except queue.Empty:break
+            tier=next((t for t in local_ai.MODEL_TIERS if t['key']==key),None)
+            name=tier['label'] if tier else key
+            dlg=self._model_dialogs.get(key)
+            if kind=='dl':
+                # 只更新提示文字/托盘 tooltip，不弹系统通知。
+                self._model_quiet_tip('正在下载「%s」… %d%%'%(name,val),dlg)
+            elif kind=='dlmsg':
+                # Ollama 的 status（pulling <digest>）一秒多条，静默处理。
+                self._model_quiet_tip('正在下载「%s」…'%name,dlg)
+            elif kind=='dldone':
+                msg='「%s」已下载并启用，下次对话生效。'%name
+                if dlg is not None and hasattr(dlg,'refresh_tiers'):dlg.refresh_tiers()
+                self._model_tier_tip(tier or {'label':name},msg,dlg)
+                self._model_busy.discard(key);self._model_dialogs.pop(key,None)
+            else:
+                msg='「%s」下载失败：%s'%(name,val)
+                if dlg is not None and hasattr(dlg,'tier_buttons'):dlg.tier_buttons[key].setEnabled(True)
+                self._model_tier_tip(tier or {'label':name},msg,dlg)
+                self._model_busy.discard(key);self._model_dialogs.pop(key,None)
+        if not self._model_busy:self._model_poll.stop()
+    def _model_quiet_tip(self,text,dialog=None):
+        """下载进度用：只更新面板提示 / 托盘 tooltip，不弹任何系统气泡。"""
+        if dialog is not None and hasattr(dialog,'tip'):dialog.tip.setText(text)
+        else:
+            self._notice=text;self._notice_until=time.monotonic()+5.
+            if self.tray is not None:self.tray.setToolTip(VERSION_LABEL+' · '+text)
+            self.update()
+    def _model_tier_tip(self,tier,text,dialog=None):
+        if dialog is not None and hasattr(dialog,'tip'):dialog.tip.setText(text)
+        else:
+            self._notice_chat(text,5.)
+            if self.tray is not None:self.tray.setToolTip(VERSION_LABEL+' · '+text)
+    def _model_tier_apply(self,tier,dialog,message):
+        self.cfg.setdefault('local_ai',{})['model']=tier['model'];save_config(self.cfg)
+        self._model_tier_tip(tier,message,dialog)
+        if dialog is not None and hasattr(dialog,'refresh_tiers'):dialog.refresh_tiers()
+    def _offer_better_model(self):
+        """用户嫌笨时弹出模型选择窗口，口头询问已由对话流程说出。"""
+        from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QPushButton
+        import local_ai
+        dlg=QDialog(self);dlg.setWindowTitle('阿蜥 · 换个更聪明的脑子');dlg.resize(430,330)
+        lay=QVBoxLayout(dlg)
+        lay.addWidget(QLabel('想让我更聪明一点吗？选一个吧：\n（已下载的直接切换；没下载的会先问确认再下载，下载完自动启用）'))
+        current=local_ai.model_name(self.cfg)
+        for tier in local_ai.MODEL_TIERS:
+            mark=' ← 当前' if tier['model']==current else ''
+            b=QPushButton('%s（%s）%s'%(tier['label'],tier['size'],mark))
+            b.clicked.connect(lambda checked=False,t=tier,d=dlg:(d.accept(),self._model_tier_select(t,None)))
+            lay.addWidget(b)
+        lay.addWidget(QLabel('呆萌最快 · 小聪明均衡推荐 · 大聪明最聪明但较慢'))
+        cancel=QPushButton('先不用啦');cancel.clicked.connect(dlg.reject);lay.addWidget(cancel)
+        dlg.exec()
+    def _fill_model_menu(self,menu):
+        """往菜单里填三档模型，勾选当前项。"""
+        import local_ai
+        current=local_ai.model_name(self.cfg)
+        for tier in local_ai.MODEL_TIERS:
+            a=menu.addAction('%s（%s）'%(tier['label'],tier['size']))
+            a.setCheckable(True);a.setChecked(tier['model']==current)
+            a.triggered.connect(lambda checked=False,t=tier:self._model_tier_select(t))
 
     # ---------- 菜单 ----------
     def show_menu(self,pos):
@@ -3764,7 +3891,9 @@ class PetWindow(QWidget):
             a=action(ip,name,partial(self._shift.request,key,self._characters));a.setCheckable(True);a.setChecked(key==self._shift.current)
         if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
         settings=menu.addMenu('設定')
+        action(settings,'人物設定（性格 / 說話方式）',self.open_persona_settings)
         action(settings,'本地 AI 對話 / 設定',self.open_ai_settings)
+        model_sub=settings.addMenu('語言模型（呆萌 / 小聪明 / 大聪明）');self._fill_model_menu(model_sub)
         asr=settings.addMenu('語音辨識精度')
         a=asr.addAction('高精度（更準，約多用 700MB 記憶體）');a.setCheckable(True)
         a.setChecked(self.cfg.get('local_ai',{}).get('asr_model','auto')!='int8')
