@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+models/*/
+assets/processed/
+
+task_notifications/
+PACKAGE_CHECK_RESULT.txt
+
+# 运行日志、轮转备份与状态文件
+*.log
+*.old
+*.bak
+*.bak-*
+*.tmp
+logs_archive/
+.axi_guard_state.json
+voice_actions_music_state.json
+config.axi.bak.json

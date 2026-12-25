@@ -1,0 +1,1553 @@
+# -*- coding: utf-8 -*-
+"""阿蜥语音本机操作：白名单执行，绝不把语音内容交给 shell。
+
+支持：打开计算器/记事本/画图/任务管理器/资源管理器/设置、打开网站、
+打开已登记的 Windows 程序。所有动作都来自内置白名单或 config.json 的
+voice_actions.apps 映射；未匹配到的内容返回空结果，交回本地 AI 正常聊天。
+
+危险动作（关机、重启、格式化、删除、结束进程等）一律拒绝。
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+try:
+    import command_i18n as i18n
+except Exception:  # 缺失时退回纯中文指令，不影响原有功能
+    i18n = None
+
+LOG_PATH = Path(__file__).with_name("voice_actions.log")
+_LOG_LOCK = __import__("threading").Lock()
+# 最近一次 execute 命中的动作类型（music/media/close/app/url…），供对话层决定是否结束本轮聆听。
+LAST_KIND = None
+
+
+def _log(event, **fields):
+    """记录语音操作链路，便于定位「说了没反应」。只写本地，不上传。"""
+    try:
+        line = time.strftime("[%Y-%m-%d %H:%M:%S] ") + event + " " + \
+               " ".join("%s=%r" % (k, v) for k, v in fields.items()) + "\n"
+        with _LOG_LOCK:
+            with open(LOG_PATH, "a", encoding="utf-8") as fh:
+                fh.write(line)
+                if fh.tell() > 512 * 1024:
+                    fh.seek(0)
+                    data = fh.read()
+                    fh.seek(0)
+                    fh.truncate()
+                    fh.write(data[-256 * 1024:])
+    except Exception:
+        pass
+
+
+# SenseVoice 在繁体语境下会把「打开计算器」识别成「開啟計算器」。
+# 只在白名单匹配前做字符级归一化，不改变真正执行的路径。
+TRAD_TO_SIMP = {
+    "開": "开", "啟": "启", "動": "动", "運": "运", "幫": "帮",
+    "記": "记", "計": "计", "網": "网", "頁": "页", "瀏": "浏",
+    "覽": "览", "設": "设", "畫": "画", "軟": "软", "體": "体",
+    "應": "应", "檔": "档", "視": "视", "資": "资", "訊": "讯",
+    "電": "电", "腦": "脑", "書": "书", "遊": "游", "話": "话",
+    "語": "语", "業": "业", "產": "产", "尋": "寻", "聞": "闻",
+    "聲": "声", "樂": "乐", "點": "点", "擊": "击", "關": "关",
+    "閉": "闭", "後": "后", "裡": "里", "幾": "几", "樣": "样",
+    "軟": "软", "碼": "码", "種": "种", "開": "开", "相關": "相关",
+}
+WORD_FIX = {"程式": "程序", "軟體": "软件", "檔案": "文件", "相關": "相关"}
+_TRAD_RE = re.compile("|".join(sorted(TRAD_TO_SIMP, key=len, reverse=True))) if TRAD_TO_SIMP else None
+
+DENY_WORDS = (
+    "关机", "關機", "重启", "重啟", "重新启动", "重新啟動", "格式化", "删除", "刪除",
+    "清空", "结束进程", "結束進程", "杀进程", "殺進程", "shutdown", "restart",
+    "format", "taskkill", "kill",
+)
+VERBS = ("帮我打开", "幫我打開", "打开", "打開", "开启", "開啟", "启动", "啟動", "运行", "運行")
+
+# 音乐播放：这类命令不是"打开某个 exe"，而是启动播放器并触发播放/切歌。
+# 只做白名单内的播放器，绝不接受"播放 XX 文件/网址"这种任意参数。
+PLAY_VERBS = ("播放", "播放下", "放首", "放一首", "放音乐", "放个音乐", "放一下音乐", "放点音乐",
+              "来首", "来一首", "来点音乐", "来点歌", "放点歌", "放个歌", "放歌", "开音乐",
+              "听歌", "听音乐", "听首歌")
+NEXT_WORDS = ("下一首", "下一曲", "切歌", "换一首", "換一首", "下一首歌", "下一手", "下一守",
+              "下首歌", "下首", "切下一首", "切到下一首", "换下一首", "换歌", "換歌")
+PREV_WORDS = ("上一首", "上一曲", "前一首", "上首歌", "上一手", "上一守", "上一首歌",
+              "前首歌", "回上一首", "回到上一首")
+# 关掉：直接退出程序进程（不是媒体键）。用户明确要求「关掉音乐/关掉某程序」就退出它。
+CLOSE_VERBS = ("关掉", "关闭", "关了", "退出")
+CLOSE_MUSIC_WORDS = ("关掉音乐", "关闭音乐", "关了音乐", "把音乐关了", "把音乐关掉", "关音乐",
+                     "关掉歌", "关了歌", "结束音乐", "結束音樂", "关掉歌曲")
+# 停止播放：只停播（暂停），不退出程序。优先级要高于播放/暂停。
+STOP_WORDS = ("停止音乐", "停止播放", "把音乐停掉", "音乐停掉", "停掉音乐", "把音乐停了",
+              "音乐停了", "把音乐停止", "音乐停止", "把歌停掉", "停掉歌", "把歌停了",
+              "别播放了", "別播放了", "不要放了", "不要播放",
+              "关掉声音", "关闭声音", "把声音关掉")
+PAUSE_WORDS = ("暂停", "暫停", "暂停音乐", "暫停音樂", "音乐暂停", "暂停播放", "暂停一下",
+               "先暂停", "停一下", "停一下音乐", "停一下歌", "暂停歌", "别放了", "別放了", "先停一下")
+MUSIC_APPS = {
+    "网易云": "网易云音乐", "易云": "网易云音乐", "网抑云": "网易云音乐",
+    "163音乐": "网易云音乐", "cloudmusic": "网易云音乐",
+    "qq音乐": "qq音乐", "QQ音乐": "qq音乐", "q音": "qq音乐",
+    "酷狗": "酷狗音乐", "kugou": "酷狗音乐",
+    "汽水音乐": "汽水音乐",
+}
+# 兜底哨兵：不写死任何品牌。真正默认由 _detect_favorite_player() 按本机情况探测。
+DEFAULT_MUSIC_APP = None
+
+# 各播放器的用户数据目录（存在且最近修改＝用户最近在用它）。用于自动识别「常用播放器」。
+_PLAYER_DATA_DIRS = {
+    "网易云音乐": (r"%LOCALAPPDATA%\NetEase\CloudMusic", r"%APPDATA%\NetEase\CloudMusic"),
+    "qq音乐": (r"%APPDATA%\Tencent\QQMusic", r"%LOCALAPPDATA%\Tencent\QQMusic"),
+    "酷狗音乐": (r"%APPDATA%\KuGou", r"%LOCALAPPDATA%\KuGou"),
+    "汽水音乐": (r"%LOCALAPPDATA%\Qishui", r"%APPDATA%\Qishui"),
+}
+
+# 语音识别在降质/小声输入下的常见同音近音误写。仅在"打开…"句式内做整句替换，
+# 替换结果仍必须命中下方内置白名单或 config 白名单，不改变安全边界。
+# 格式：(易错写法, 正确写法)；长词在前，避免子串先命中。
+ASR_TYPO_FIX = (
+    ("记算器", "计算器"), ("计算机", "计算器"), ("计箅器", "计算器"),
+    ("记事薄", "记事本"), ("记录本", "记事本"),
+    ("人物管理", "任务管理"), ("认务管理", "任务管理"),
+    ("白度", "百度"), ("百渡", "百度"),
+    ("逼站", "b站"), ("笔站", "b站"), ("B站", "b站"),
+    ("维信", "微信"), ("威信", "微信"), ("微言", "微信"),
+    ("芝乎", "知乎"), ("扣扣", "qq"),
+    ("设订", "设置"), ("设定", "设置"), ("開起", "开启"), ("开起", "开启"),
+    # ASR 常把「网易云」听成「易云 / 网抑云」；负向预查避免把「网易云」重复补成「网网易云」
+    ("网抑云", "网易云"),
+)
+
+
+def _fix_typos(n):
+    """在规范化文本上纠正高频同音错字；只影响白名单匹配，不执行命令。"""
+    for wrong, right in ASR_TYPO_FIX:
+        if wrong.lower() in n:
+            n = n.replace(wrong.lower(), right.lower())
+    # 「易云」单独出现=漏了「网」的网易云；已带「网」的不动
+    n = re.sub(r"(?<!网)易云", "网易云", n)
+    return n
+
+
+# ---- 音乐指令的同音兜底：简短的「下一首/上一首/暂停音乐/把音乐停掉」等，ASR 常听成同音/近音字
+# （如「下一手」「上衣首」「暂体」「切哥」）。仅在整句是很短的中文（≤9 个汉字、无外文/数字）时，
+# 按无声调拼音做近音匹配，避免让普通长句/外语句子误触。
+_SOUND_PATTERNS = {
+    "close": ("关掉音乐", "关闭音乐", "把音乐关掉", "关音乐"),
+    "stop": ("停止音乐", "停止播放", "把音乐停掉", "音乐停掉", "停掉音乐", "把音乐停了",
+             "停止", "把歌停掉", "停掉歌", "关掉声音"),
+    "next": ("下一首", "下一曲", "切歌", "换一首", "下一首歌", "下首歌", "换歌"),
+    "prev": ("上一首", "上一曲", "前一首", "上一首歌", "上首歌"),
+    "pause": ("暂停音乐", "暂停播放", "暂停一下", "暂停"),
+    "play": ("放音乐", "播放音乐", "来首歌", "听音乐", "播放", "放歌"),
+}
+_SOUND_PRIO = {"close": 5, "stop": 4, "next": 3, "prev": 3, "pause": 2, "play": 1}
+_PY_CACHE = {}
+_SOUND_FILLER = {"ba", "ya", "a", "ma", "ne", "le", "o", "yo", "ah", "de"}
+
+
+def _py_syllables(text):
+    if text in _PY_CACHE:
+        return _PY_CACHE[text]
+    try:
+        from pypinyin import lazy_pinyin, Style
+        out = lazy_pinyin(text, style=Style.NORMAL)
+    except Exception:
+        out = None
+    _PY_CACHE[text] = out
+    return out
+
+
+def _py_parts(s):
+    m = re.match(r"^(zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?(.*)$", str(s or ""))
+    return (m.group(1) or "", m.group(2) if m else "")
+
+
+def _syl_sim(a, b):
+    """2=同音，1=近音（同韵母/同声母/前后鼻音），0=不像。"""
+    if a == b:
+        return 2
+    ia, fa = _py_parts(a)
+    ib, fb = _py_parts(b)
+    if fa and fa == fb:
+        return 1
+    if ia and ia == ib:
+        return 1
+    # 韵母只差字母顺序（如 ia≈ai：下一首→「带一手」）也算近音
+    if fa and fb and len(fa) >= 2 and sorted(fa) == sorted(fb):
+        return 1
+    na, nb = fa.replace("ng", "n"), fb.replace("ng", "n")
+    if na and na == nb:
+        return 1
+    return 0
+
+
+def _sound_window_score(u, p):
+    """等长音节窗口打分：返回 (exact, sim)。"""
+    exact = sim = 0
+    for x, y in zip(u, p):
+        s = _syl_sim(x, y)
+        if s == 2:
+            exact += 1
+        elif s == 1:
+            sim += 1
+    return exact, sim
+
+
+def _sound_window_ok(exact, sim, n):
+    if n <= 0:
+        return False
+    if exact == n:
+        return True
+    if n == 2:
+        return exact == 1 and sim == 1      # 如「暂体」≈暂停；「暂时」不算
+    return exact + sim == n and exact >= n - 2  # 3~4 音：允许最多 2 个近音，不允许不像的音节
+
+
+def _sound_music_command(text):
+    """把短中文句按同音/近音映射成 next/prev/pause/stop/close/play；不像则 None。"""
+    t = str(text or "")
+    if not t or re.search(r"[A-Za-z0-9\u3040-\u30ff\uac00-\ud7af]", t):
+        return None
+    han = "".join(re.findall(r"[\u3400-\u9fff]", t))
+    if len(han) < 2 or len(han) > 9:
+        return None
+    u = _py_syllables(han)
+    if not u:
+        return None
+    while len(u) > 2 and u[-1] in _SOUND_FILLER:
+        u = u[:-1]
+    if len(u) < 2:
+        return None
+    best = None  # (score, prio, -len, order, cmd)
+    for order, (cmd, phrases) in enumerate(_SOUND_PATTERNS.items()):
+        for ph in phrases:
+            p = _py_syllables(ph)
+            if not p:
+                continue
+            n = len(p)
+            if n > len(u):
+                continue
+            for size in (n, n + 1):           # 允许命令里多一个语气词/衬字
+                if size > len(u):
+                    continue
+                for i in range(0, len(u) - size + 1):
+                    w = u[i:i + size]
+                    if size == n:
+                        exact, sim = _sound_window_score(w, p)
+                        if _sound_window_ok(exact, sim, n):
+                            score = exact * 2 + sim
+                            key = (score, _SOUND_PRIO.get(cmd, 0), -abs(len(u) - n), -order)
+                            if best is None or key > best[0]:
+                                best = (key, cmd)
+                    else:
+                        # 多一个音节：去掉任意一个音节后再比（多为语气词/口水音）
+                        for k in range(size):
+                            exact, sim = _sound_window_score(w[:k] + w[k + 1:], p)
+                            if _sound_window_ok(exact, sim, n):
+                                score = exact * 2 + sim
+                                key = (score, _SOUND_PRIO.get(cmd, 0), -abs(len(u) - n), -order)
+                                if best is None or key > best[0]:
+                                    best = (key, cmd)
+    return best[1] if best else None
+
+SITES = {
+    "百度": "https://www.baidu.com", "baidu": "https://www.baidu.com",
+    "谷歌": "https://www.google.com", "google": "https://www.google.com",
+    "哔哩哔哩": "https://www.bilibili.com", "b站": "https://www.bilibili.com",
+    "bilibili": "https://www.bilibili.com",
+    "抖音": "https://www.douyin.com", "douyin": "https://www.douyin.com",
+    "微博": "https://weibo.com", "weibo": "https://weibo.com",
+    "知乎": "https://www.zhihu.com", "zhihu": "https://www.zhihu.com",
+    "淘宝": "https://www.taobao.com", "taobao": "https://www.taobao.com",
+    "京东": "https://www.jd.com", "jd": "https://www.jd.com",
+    "github": "https://github.com", "youtube": "https://www.youtube.com",
+    "网易云音乐": "https://music.163.com", "163音乐": "https://music.163.com",
+}
+
+# 语音里常见的简称 → 真实程序别名。必须放在通用扫描之前，
+# 否则 "打开PS" 会命中 Git 自带的 ps.EXE（进程查看工具），看起来像没反应。
+ALIASES = {
+    "ps": ["C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe"],
+    "photoshop": ["C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe"],
+    "photoshop2026": ["C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe"],
+    "pr": ["C:/Program Files/Adobe/Adobe Premiere Pro 2026/Adobe Premiere Pro.exe"],
+    "ai": ["C:/Program Files/Adobe/Adobe Illustrator 2026/Illustrator.exe"],
+    "vscode": ["%LOCALAPPDATA%/Programs/Microsoft VS Code/Code.exe"],
+    "code": ["%LOCALAPPDATA%/Programs/Microsoft VS Code/Code.exe"],
+    "visualstudiocode": ["%LOCALAPPDATA%/Programs/Microsoft VS Code/Code.exe"],
+    "blender": ["C:/Program Files/Blender Foundation/Blender 5.0/blender.exe"],
+    "剪映": ["D:/soft/jianying/JianyingPro/JianyingPro.exe"],
+    "剪映专业版": ["D:/soft/jianying/JianyingPro/JianyingPro.exe"],
+    "capcut": ["D:/soft/jianying/JianyingPro/JianyingPro.exe"],
+}
+
+BUILTIN_APPS = {
+    "ps": ALIASES["ps"], "photoshop": ALIASES["photoshop"],
+    "vscode": ALIASES["vscode"], "code": ALIASES["code"],
+    "blender": ALIASES["blender"],
+    "计算器": ["calc.exe"], "calculator": ["calc.exe"],
+    "记事本": ["notepad.exe"], "notepad": ["notepad.exe"],
+    "画图": ["mspaint.exe"], "画图板": ["mspaint.exe"], "mspaint": ["mspaint.exe"],
+    "任务管理器": ["taskmgr.exe"], "taskmgr": ["taskmgr.exe"],
+    "资源管理器": ["explorer.exe"], "文件管理器": ["explorer.exe"], "explorer": ["explorer.exe"],
+    "设置": ["ms-settings:"], "系统设置": ["ms-settings:"],
+    "微信": [r"C:\Program Files\Tencent\Weixin\Weixin.exe",
+             r"C:\Program Files (x86)\Tencent\Weixin\Weixin.exe"],
+    "qq音乐": [r"C:\Program Files (x86)\Tencent\QQMusic\QQMusic2276.07.42.16\QQMusic.exe",
+               r"C:\Program Files (x86)\Tencent\QQMusic\QQMusic.exe",
+               r"C:\Program Files\Tencent\QQMusic\QQMusic.exe"],
+    "网易云音乐": [r"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe",
+                   r"C:\Program Files (x86)\NetEase\CloudMusic\cloudmusic.exe"],
+    "cloudmusic": [r"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe"],
+    "酷狗音乐": [r"C:\Program Files (x86)\KuGou\KuGou.exe",
+                r"C:\Program Files\KuGou\KuGou.exe"],
+    "汽水音乐": [r"C:\Program Files (x86)\Qishui\Qishui.exe",
+                r"C:\Program Files\Qishui\Qishui.exe"],
+    "飞书": [r"C:\Users\Administrator.DESKTOP-VBCVPMR\AppData\Local\Feishu\Feishu.exe",
+             r"C:\Program Files\Feishu\Feishu.exe",
+             r"C:\Program Files (x86)\Feishu\Feishu.exe"],
+    "chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+               r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"],
+    "edge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"],
+    "steam": [r"D:\soft\STEAM\steam.exe"],
+    "豆包": [r"C:\Users\Administrator.DESKTOP-VBCVPMR\AppData\Local\Doubao\Application\Doubao.exe"],
+    "workbuddy": [r"C:\Program Files\WorkBuddy\WorkBuddy.exe"],
+}
+
+SETTINGS_WORDS = ("设置", "設定", "settings")
+
+
+def _norm(text):
+    value = str(text or "").strip().lower()
+    if _TRAD_RE is not None:
+        value = _TRAD_RE.sub(lambda m: TRAD_TO_SIMP[m.group(0)], value)
+    for wrong, right in WORD_FIX.items():
+        value = value.replace(wrong, right)
+    return re.sub(r"[\s，。！？、,.!?：:]+", "", value).strip()
+
+
+def _cfg_apps(cfg):
+    section = (cfg or {}).get("voice_actions", {}) or {}
+    apps = section.get("apps", {}) or {}
+    return {_norm(k): v for k, v in apps.items() if isinstance(k, str)}
+
+
+def _cfg_sites(cfg):
+    section = (cfg or {}).get("voice_actions", {}) or {}
+    sites = section.get("sites", {}) or {}
+    out = dict(SITES)
+    out.update({_norm(k): str(v) for k, v in sites.items() if isinstance(k, str) and v})
+    return out
+
+
+def _homepage(cfg):
+    section = (cfg or {}).get("voice_actions", {}) or {}
+    return str(section.get("homepage") or "https://www.baidu.com")
+
+
+def _msg(lang, key, **kw):
+    """按指令语言取提示文案（zh/en/ja/ko）。"""
+    if i18n is None:
+        return ""
+    return i18n.msg(lang, key, **kw)
+
+
+def _dname(name, lang):
+    """程序/网站名的显示名（中文原样，其它语言用英文名）。"""
+    if i18n is None or lang == "zh":
+        return str(name)
+    return i18n.display_name(name, lang)
+
+
+def interpret(text, cfg=None):
+    """把一句话翻译成动作；返回 None 表示不是语音操作命令。
+
+    多语言：先经 command_i18n 把 英/日/韩 指令归一成中文规范指令，
+    再走同一套白名单逻辑；未命中的句子返回 None 交回本地 AI 聊天。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    lang, canon = "zh", raw
+    if i18n is not None:
+        lang, canon = i18n.canonicalize(raw)
+        if lang == "zh":
+            canon = raw
+        elif canon == i18n.DENY:
+            _log("multilang_deny", raw=raw, lang=lang)
+            return {"kind": "deny", "lang": lang, "message": _msg(lang, "deny")}
+        elif canon is None:
+            return None
+    plan = _interpret_core(canon, cfg, lang=lang)
+    if plan is not None:
+        plan.setdefault("lang", lang)
+        if lang != "zh":
+            _log("multilang", raw=raw, lang=lang, canonical=canon, kind=plan.get("kind"))
+    return plan
+
+
+def _interpret_core(text, cfg=None, lang="zh"):
+    raw = str(text or "").strip()
+    n = _norm(raw)
+    if not n:
+        return None
+    if any(word in n for word in DENY_WORDS):
+        return {"kind": "deny", "lang": lang, "message": _msg(lang, "deny")}
+    # 先纠正识别错字，再做动词判定与白名单匹配；危险词检查已在纠错前完成。
+    n = _fix_typos(n)
+    section = (cfg or {}).get("voice_actions", {}) or {}
+
+    # ---- 关掉程序：直接退出进程（最高优先级，先于一切播放/打开判定）----
+    # 「关掉音乐」「关掉QQ音乐」「关掉微信」「退出VSCode」→ 结束对应进程。
+    is_close_music = any(v in n for v in CLOSE_MUSIC_WORDS) or _sound_music_command(n) == "close"
+    is_close_verb = any(v in n for v in CLOSE_VERBS)
+    if is_close_music or is_close_verb:
+        if not section.get("allow_close", True):
+            return None
+        named_player = None
+        for key in sorted(MUSIC_APPS, key=len, reverse=True):
+            if key in n:
+                named_player = MUSIC_APPS[key]
+                break
+        if is_close_music and not named_player:
+            # 没点名关音乐：关真正出声的那个；都没出声才退回锁定的播放器。
+            # （关掉是「结束它」，关一个从没播起来的程序没有意义。）
+            named_player = _detect_playing() or _get_active_player(cfg)
+        target_name = named_player
+        if not target_name:
+            cand = n
+            for v in CLOSE_VERBS + ("音乐", "程序", "软件", "应用", "歌曲", "歌", "这个", "那个"):
+                cand = cand.replace(v, "")
+            target_name = cand.strip()
+        if not target_name:
+            return None
+        procs = _close_procs_for(target_name, cfg)
+        if not procs:
+            return None
+        return {"kind": "close", "name": target_name, "procs": procs, "lang": lang,
+                "message": _msg(lang, "closed", name=_dname(target_name, lang))}
+
+    # 停止词：只停播，不退出程序。
+    is_stop = any(v in n for v in STOP_WORDS)
+    is_next = any(v in n for v in NEXT_WORDS)
+    is_prev = any(v in n for v in PREV_WORDS)
+    is_pause = any(v in n for v in PAUSE_WORDS)
+    is_play_sound = False
+    if not (is_stop or is_next or is_prev or is_pause or any(v in n for v in PLAY_VERBS)):
+        snd = _sound_music_command(n)
+        if snd == "next":
+            is_next = True
+        elif snd == "prev":
+            is_prev = True
+        elif snd == "pause":
+            is_pause = True
+        elif snd == "stop":
+            is_stop = True
+        elif snd == "play":
+            is_play_sound = True
+    is_play = (any(v in n for v in PLAY_VERBS) or is_play_sound) and not is_stop
+    is_music = is_play or is_next or is_prev or is_pause or is_stop
+    # 句子里点名了某个音乐 App（如「开网易云音乐」「qq音乐」）
+    named_music = None
+    for key in sorted(MUSIC_APPS, key=len, reverse=True):
+        if key in n:
+            named_music = MUSIC_APPS[key]
+            break
+    if not is_music and not named_music and not any(verb in n for verb in VERBS):
+        return None
+
+    # ---- 音乐播放 / 切歌 / 暂停 ----
+    # "播放音乐""播放易云""来首歌"→ 启动默认播放器并触发播放；
+    # "下一首/上一首/暂停" → 给已运行的播放器发系统媒体键。
+    if is_music:
+        if not section.get("allow_music", True):
+            return None
+        # 选播放器：句子里点名了就用它，否则用配置默认（voice_actions.music_app）
+        chosen = None
+        for key in sorted(MUSIC_APPS, key=len, reverse=True):
+            if key in n:
+                chosen = MUSIC_APPS[key]
+                break
+        # 点名就用点名的；没点名时：
+        # - 播放类命令（「放音乐」「听歌」等）→ 自动用本机最常用的音乐 App 并按下播放键；
+        # - 暂停/切歌/停止 → 沿用当前锁定的播放器（上次点名/配置默认），
+        #   不每次猜「谁在播」——那会和用户的点名冲突（用户抱怨暂停跳去网易云）。
+        pure_play = is_play and not (is_stop or is_next or is_prev or is_pause)
+        if chosen:
+            app = chosen
+            _set_active_player(app)
+        elif pure_play:
+            app = _detect_favorite_player() or _get_active_player(cfg)
+            if app:
+                _set_active_player(app)
+        else:
+            # 暂停/切歌/停止：谁此刻真的在出声就用谁；没有出声的再用锁定的播放器。
+            app = _detect_audible_player() or _get_active_player(cfg)
+        if is_stop:
+            return {"kind": "media", "media": "stop", "app": app, "lang": lang, "message": _msg(lang, "m_stop")}
+        if is_next:
+            return {"kind": "media", "media": "next", "app": app, "lang": lang, "message": _msg(lang, "m_next")}
+        if is_prev:
+            return {"kind": "media", "media": "prev", "app": app, "lang": lang, "message": _msg(lang, "m_prev")}
+        if is_pause:
+            return {"kind": "media", "media": "pause", "app": app, "lang": lang, "message": _msg(lang, "m_pause")}
+        targets = _builtin_targets(app)
+        return {"kind": "music", "name": app, "targets": targets, "lang": lang,
+                "message": _msg(lang, "m_playing")}
+    if "计算器" in n or "calculator" in n:
+        return {"kind": "app", "name": "计算器", "targets": BUILTIN_APPS["计算器"]} if section.get("allow_apps", True) else None
+    if "记事本" in n or "notepad" in n:
+        return {"kind": "app", "name": "记事本", "targets": BUILTIN_APPS["记事本"]} if section.get("allow_apps", True) else None
+    if "画图" in n or "mspaint" in n:
+        return {"kind": "app", "name": "画图", "targets": BUILTIN_APPS["画图"]} if section.get("allow_apps", True) else None
+    if "任务管理器" in n or "taskmgr" in n:
+        return {"kind": "app", "name": "任务管理器", "targets": BUILTIN_APPS["任务管理器"]} if section.get("allow_apps", True) else None
+    if any(w in n for w in SETTINGS_WORDS):
+        return {"kind": "app", "name": "设置", "targets": BUILTIN_APPS["设置"]} if section.get("allow_apps", True) else None
+    if "资源管理器" in n or "文件管理器" in n or "explorer" in n:
+        return {"kind": "app", "name": "资源管理器", "targets": BUILTIN_APPS["资源管理器"]} if section.get("allow_apps", True) else None
+
+    # ---- 点名音乐 App（「打开网易云音乐」「开QQ音乐」等）：优先开本机安装的 App，不要去开网页 ----
+    # 必须在网页分支之前：SITES 里有「网易云音乐→music.163.com」，否则会被当成网址打开。
+    # 只有用户明说要网页/浏览器时才走网址分支。
+    wants_web = any(w in n for w in ("网页", "网站", "浏览器", "上网", "网址", "官网", "http"))
+    if named_music and not wants_web and not is_music and section.get("allow_apps", True):
+        app_targets = _builtin_targets(named_music)
+        if app_targets:
+            _set_active_player(named_music)
+            return {"kind": "app", "name": named_music, "targets": app_targets, "lang": lang}
+
+    if any(w in n for w in ("网页", "网站", "浏览器", "上网", "网址")) or any(k in n for k in _cfg_sites(cfg)):
+        if not section.get("allow_urls", True):
+            return None
+        url = None
+        label = "网页"
+        sites = _cfg_sites(cfg)
+        for key in sorted(sites, key=len, reverse=True):
+            if key in n:
+                url = sites[key]
+                label = key
+                break
+        if url is None:
+            m = re.search(r"(https?://[^\s]+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+)", raw, re.I)
+            if m:
+                url = m.group(1)
+                if not url.startswith("http"):
+                    url = "https://" + url
+                label = url
+        if url is None:
+            url = _homepage(cfg)
+            label = "网页"
+        return {"kind": "url", "url": url, "label": label, "lang": lang,
+                "message": _msg(lang, "opening", label=_dname(label, lang))}
+
+    if not section.get("allow_apps", True):
+        return None
+    name = n
+    for prefix in ("帮我打开", "幫我打開", "打开程序", "打開程序", "启动程序", "啟動程序", "打开软件", "打開軟件", "运行程序", "運行程序"):
+        if prefix in name:
+            name = name.split(prefix, 1)[1]
+            break
+    else:
+        for verb in VERBS:
+            name = name.replace(verb, "")
+    name = re.sub(r"(应用|應用|程序|软件|軟件)$", "", name).strip()
+    if not name:
+        return None
+
+    targets = _config_targets(name, cfg)
+    if targets is None:
+        targets = _builtin_targets(name)
+    if targets is None:
+        which = shutil.which(name) or shutil.which(name + ".exe")
+        if which:
+            targets = [which]
+    if targets is None:
+        return {"kind": "app", "name": name, "targets": None, "lang": lang}
+    return {"kind": "app", "name": name, "targets": targets, "lang": lang}
+
+
+def _config_targets(name, cfg):
+    apps = _cfg_apps(cfg)
+    key = _norm(name)
+    if key in apps:
+        value = apps[key]
+        return value if isinstance(value, list) else [value]
+    for k, v in apps.items():
+        if k and (k in key or key in k):
+            return v if isinstance(v, list) else [v]
+    return None
+
+
+def _close_procs_for(name, cfg):
+    """把用户说的程序名翻译成要结束的进程名列表。只认内置白名单/配置白名单，
+    绝不把任意语音文本当进程名，防止误杀系统进程。"""
+    key = _norm(name)
+
+    # 播放器：直接走已知进程映射
+    if key in MUSIC_APPS:
+        key = _norm(MUSIC_APPS[key])
+    player = _PLAYER_PROCS.get(key)
+    if player:
+        return list(player)
+
+    # 配置 apps + 内置 apps：从白名单路径提取 exe 名
+    targets = _config_targets(key, cfg)
+    if targets is None:
+        targets = BUILTIN_APPS.get(key) or ALIASES.get(key)
+    procs = []
+    for t in (targets or []):
+        if not isinstance(t, str) or t.lower().startswith("ms-settings:"):
+            continue
+        exe = os.path.basename(t.replace("\\", "/")).lower()
+        if exe.endswith(".exe"):
+            procs.append(exe)
+    return procs
+
+
+_INSTALLED_CACHE = None
+
+
+def _installed_apps():
+    """从 Windows 卸载注册表收集已安装程序；只作为白名单候选，不执行任意命令。"""
+    global _INSTALLED_CACHE
+    if _INSTALLED_CACHE is not None:
+        return _INSTALLED_CACHE
+    result = {}
+    if os.name == "nt":
+        try:
+            import winreg
+            hives = (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER)
+            paths = (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                     r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")
+            for hive in hives:
+                for path in paths:
+                    try:
+                        root = winreg.OpenKey(hive, path)
+                    except OSError:
+                        continue
+                    index = 0
+                    while True:
+                        try:
+                            sub_name = winreg.EnumKey(root, index)
+                            index += 1
+                        except OSError:
+                            break
+                        try:
+                            sub = winreg.OpenKey(root, sub_name)
+                            display = str(winreg.QueryValueEx(sub, "DisplayName")[0])
+                        except OSError:
+                            continue
+                        if any(w in display.lower() for w in ("卸载", "uninstall")):
+                            continue
+                        exe = None
+                        try:
+                            raw = str(winreg.QueryValueEx(sub, "DisplayIcon")[0]).split(",")[0].strip('"')
+                            if raw.lower().endswith(".exe") and "uninst" not in raw.lower() and Path(raw).exists():
+                                exe = raw
+                        except OSError:
+                            pass
+                        if exe is None:
+                            try:
+                                location = str(winreg.QueryValueEx(sub, "InstallLocation")[0]).strip('"')
+                                folder = Path(location)
+                                if folder.is_dir():
+                                    for candidate in folder.glob("*.exe"):
+                                        stem = candidate.stem.lower()
+                                        if "uninst" not in stem and len(stem) >= 3:
+                                            exe = str(candidate)
+                                            break
+                            except OSError:
+                                pass
+                        if exe and display:
+                            result[_norm(display)] = [exe]
+                    try:
+                        winreg.CloseKey(root)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+    _INSTALLED_CACHE = result
+    return result
+
+
+def _resolve_targets(targets):
+    """展开环境变量并剔除不存在的路径；系统命令（calc.exe 等）原样保留。"""
+    if isinstance(targets, str):
+        targets = [targets]
+    found = []
+    for target in targets or []:
+        value = os.path.expandvars(str(target)).replace("/", os.sep)
+        name = os.path.basename(value).lower()
+        if value.lower().startswith("ms-settings:") or shutil.which(value) or shutil.which(name):
+            found.append(value)
+        elif Path(value).exists():
+            found.append(value)
+    return found or None
+
+
+def _builtin_targets(name):
+    key = _norm(name)
+    alias = ALIASES.get(key)
+    if alias:
+        resolved = _resolve_targets(alias)
+        if resolved:
+            return resolved
+    if key in BUILTIN_APPS:
+        resolved = _resolve_targets(BUILTIN_APPS[key])
+        if resolved:
+            return resolved
+    for item, targets in BUILTIN_APPS.items():
+        if item and len(item) >= 2 and (item in key or key in item):
+            resolved = _resolve_targets(targets)
+            if resolved:
+                return resolved
+    installed = _installed_apps()
+    if key in installed:
+        return installed[key]
+    for item, targets in installed.items():
+        if len(item) >= 2 and (item in key or key in item):
+            return targets
+    # 常见安装目录一层扫描，只匹配名字相近的 exe，绝不执行任意命令。
+    roots = []
+    if os.name == "nt":
+        for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            p = os.environ.get(env)
+            if p:
+                roots.append(Path(p))
+                if env == "LOCALAPPDATA":
+                    roots.append(Path(p) / "Programs")
+    found = []
+    for root in roots:
+        try:
+            for child in root.iterdir():
+                if not child.is_dir() or key not in _norm(child.name):
+                    continue
+                for exe in child.glob("*.exe"):
+                    if key in _norm(exe.stem) or _norm(exe.stem) in key:
+                        found.append(str(exe))
+                    if len(found) >= 3:
+                        return found
+        except OSError:
+            continue
+    return found or None
+
+
+def _launch(targets):
+    if isinstance(targets, str):
+        targets = [targets]
+    targets = [str(t) for t in targets if t]
+    if not targets:
+        raise FileNotFoundError("empty target")
+    if targets[0].startswith("ms-settings:"):
+        if os.name == "nt":
+            os.startfile(targets[0])
+        else:
+            webbrowser.open(targets[0])
+        return
+    if os.name == "nt":
+        flags = 0x00000008 | 0x00000200 | 0x08000000  # detached, new group, no window
+        subprocess.Popen(targets, close_fds=True, creationflags=flags)
+    else:
+        subprocess.Popen(targets, close_fds=True, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# Windows 虚拟媒体键：发给系统当前活跃播放器，网易云/QQ音乐/酷狗都认。
+# 注意：pause 必须单独映射。Windows 没有独立的 VK_MEDIA_PAUSE，
+# 统用 PLAY_PAUSE（0xB3）作「播放/暂停」切换键；漏配会导致静默无操作。
+_VK_MEDIA = {"play_pause": 0xB3, "pause": 0xB3, "next": 0xB0, "prev": 0xB1, "stop": 0xB2}
+
+# 播放器进程名：用它找 PID，再找该进程的可见顶层窗口切前台。
+# 不能靠标题关键字——网易云标题是歌名、QQ音乐主窗口常缩在托盘。
+_PLAYER_PROCS = {
+    "网易云音乐": ("cloudmusic.exe",),
+    "qq音乐": ("qqmusic.exe",),
+    "酷狗音乐": ("kugou.exe",),
+    "汽水音乐": ("qishui.exe",),
+}
+
+# 控制方式分组：
+# - 全局媒体键组：QQ音乐/酷狗/汽水的主窗口不认空格与 Ctrl+方向键，实测只响应系统媒体键
+#   （PLAY_PAUSE 0xB3 / NEXT 0xB0 / PREV 0xB1）。必须先聚焦该播放器再发，否则媒体键会
+#   发给系统里别的活跃媒体会话。
+# - 窗口快捷键组：网易云实测认窗口空格与 Ctrl+方向键，且不响应全局媒体键，保留原方案。
+_MEDIA_KEY_PLAYERS = {"qq音乐", "酷狗音乐", "汽水音乐"}
+
+
+def _all_process_pids():
+    """一次性枚举全部进程名→PID 集合（毫秒级），替代反复启动 tasklist 子进程。"""
+    if os.name != "nt":
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_void_p),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if snap in (None, -1, 0xFFFFFFFF):
+            return {}
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        out = {}
+        try:
+            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                out.setdefault(entry.szExeFile.lower(), set()).add(entry.th32ProcessID)
+                ok = k32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            k32.CloseHandle(snap)
+        return out
+    except Exception as exc:
+        _log("enum_process_failed", error=repr(exc))
+        return {}
+
+
+# 绝不允许语音关掉的进程：系统/桌面外壳、桌宠自己与宿主、终端、驱动宿主。
+_PROTECTED_PROCS = {
+    "explorer.exe", "winlogon.exe", "csrss.exe", "smss.exe", "services.exe",
+    "svchost.exe", "lsass.exe", "wininit.exe", "fontdrvhost.exe", "dwm.exe",
+    "python.exe", "pythonw.exe", "py.exe", "workbuddy.exe",
+    "cmd.exe", "conhost.exe", "powershell.exe", "pwsh.exe", "taskmgr.exe",
+}
+
+
+def _close_process(procs, dry_run=False):
+    """关闭白名单进程：先发 WM_CLOSE 让其正常退出，2.5 秒后仍在才强杀。
+    返回被关闭的进程数。保护清单内的进程一律跳过。"""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.windll.user32
+    targets = {str(p).lower() for p in (procs or [])}
+    targets = {p if p.endswith(".exe") else p + ".exe" for p in targets}
+    blocked = targets & _PROTECTED_PROCS
+    targets -= _PROTECTED_PROCS
+    if blocked and not targets:
+        _log("close_blocked", procs=sorted(blocked))
+        return 0
+    if not targets:
+        _log("close_blocked", procs=sorted(blocked))
+        return 0
+
+    def _pids_of_wanted():
+        wanted = set()
+        for name, pids in _all_process_pids().items():
+            if name in targets:
+                wanted.update(pids)
+        return wanted
+
+    pids = _pids_of_wanted()
+    if not pids:
+        _log("close_not_running", procs=sorted(targets))
+        return 0
+    if dry_run:
+        return len(pids)
+
+    # 第一步：向每个进程的顶层窗口发 WM_CLOSE，让程序正常保存退出
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    sent = set()
+
+    @EnumWindowsProc
+    def _cb(hwnd, lparam):
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and pid.value not in sent:
+            u32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            sent.add(pid.value)
+        return True
+
+    try:
+        u32.EnumWindows(_cb, 0)
+    except Exception as exc:
+        _log("close_wm_close_failed", error=repr(exc))
+
+    # 第二步：轮询最多 2.5 秒，仍存活的进程用 taskkill /F 强杀
+    import subprocess
+    deadline = time.time() + 2.5
+    while time.time() < deadline and pids:
+        time.sleep(0.25)
+        pids = _pids_of_wanted()
+
+    forced = 0
+    for pid in pids:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"],
+                           capture_output=True, timeout=6, creationflags=0x08000000)
+            _log("proc_killed", pid=pid)
+            forced += 1
+        except Exception as exc:
+            _log("proc_kill_failed", pid=pid, error=repr(exc))
+    closed = len(pids - _pids_of_wanted()) + forced
+    _log("close_process", procs=sorted(targets), wm_close=len(sent), forced=forced, closed=closed)
+    return closed or len(sent)
+
+
+def _proc_pids(procs):
+    """取这些进程名对应的所有 PID（一次枚举，无 tasklist 子进程开销）。"""
+    if isinstance(procs, str):
+        procs = (procs,)
+    wanted = {str(p).lower() for p in procs}
+    allp = _all_process_pids()
+    pids = set()
+    for name in wanted:
+        pids.update(allp.get(name, ()))
+    if pids:
+        return pids
+    # ctypes 枚举失败时回退到 tasklist，保证功能不丢
+    import subprocess
+    try:
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, timeout=6,
+                             creationflags=0x08000000).stdout
+        for line in out.splitlines():
+            parts = line.strip('"').split('","')
+            if len(parts) >= 2 and parts[0].lower() in wanted:
+                try:
+                    pids.add(int(parts[1]))
+                except ValueError:
+                    pass
+    except Exception as exc:
+        _log("proc_pids_failed", error=repr(exc))
+    return pids
+
+
+def _focus_player(name):
+    """按进程 PID 找到该播放器的可见主窗口并切到前台。返回是否成功。"""
+    if os.name != "nt" or not name:
+        return False
+    procs = _PLAYER_PROCS.get(name, ())
+    if not procs:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        pids = _proc_pids(procs)
+        if not pids:
+            _log("focus_player_no_process", name=name)
+            return False
+        u32 = ctypes.windll.user32
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        hits = []
+
+        @EnumWindowsProc
+        def _cb(hwnd, lparam):
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in pids:
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            hits.append((hwnd, buf.value, bool(u32.IsWindowVisible(hwnd))))
+            return True
+
+        u32.EnumWindows(_cb, 0)
+        if not hits:
+            _log("focus_player_no_window", name=name, pids=sorted(pids))
+            return False
+        # 优先：可见窗口 > 标题像主窗口（歌名/应用名，非歌词/迷你/系统窗）
+        bad = ("歌词", "迷你", "gdi+", "dum", "ime", "menu", "plugin", "toast", "提示",
+               "队列", "msctf", "default", "com_wnd", "_wnd", "dummy", "dynamic",
+               "desktop", "desktoplyric", "tray")
+
+        def _score(item):
+            _, t, visible = item
+            # 标题像不像主窗口优先；歌名窗即使在托盘(不可见)也比 COM 隐藏窗该唤醒
+            return (1 if any(b in t.lower() for b in bad) else 0,
+                    0 if visible else 1,
+                    -len(t))
+        hwnd, title, _ = sorted(hits, key=_score)[0]
+        # 无论是否最小化/隐藏，都 WS_RESTORE 唤醒再置前
+        if u32.IsIconic(hwnd) or not u32.IsWindowVisible(hwnd):
+            u32.ShowWindow(hwnd, 9)       # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+        u32.BringWindowToTop(hwnd)
+        focused = (u32.GetForegroundWindow() == hwnd)
+        if not focused:
+            # Windows 前台锁定：后台进程直接 SetForegroundWindow 会静默失败。
+            # 用 AttachThreadInput + 一次 Alt 按键（视作真实输入）绕过，再置前。
+            try:
+                k32 = ctypes.windll.kernel32
+                fg = u32.GetForegroundWindow()
+                fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+                cur_tid = k32.GetCurrentThreadId()
+                attached = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
+                try:
+                    u32.keybd_event(0x12, 0, 0, 0)          # Alt down
+                    u32.keybd_event(0x12, 0, 0x0002, 0)     # Alt up
+                    u32.ShowWindow(hwnd, 5)                 # SW_SHOW
+                    u32.BringWindowToTop(hwnd)
+                    u32.SetForegroundWindow(hwnd)
+                    u32.SetActiveWindow(hwnd)
+                finally:
+                    if attached:
+                        u32.AttachThreadInput(cur_tid, fg_tid, False)
+                focused = (u32.GetForegroundWindow() == hwnd)
+            except Exception:
+                pass
+        # 只有真的置前成功才返回 True —— 否则上层绝不能按空格（会敲到别的窗口里）
+        _log("focus_player", name=name, hwnd=hwnd, title=title, ok=focused)
+        return focused
+    except Exception as exc:
+        _log("focus_player_failed", name=name, error=repr(exc))
+        return False
+
+
+def _player_is_playing(app, samples=8, gap=0.13, threshold=0.008):
+    """用 Core Audio 峰值电平判断目标播放器是否真的在出声。
+    多次采样取最大值，避开音符间隙的瞬时静音。返回 None 表示无法判断。"""
+    if os.name != "nt" or not app:
+        return None
+    procs = tuple(_PLAYER_PROCS.get(app, ()))
+    if not procs:
+        return None
+    try:
+        # pycaw/comtypes 需要 COM 初始化；Qt 工作线程默认未初始化，
+        # 不初始化会抛「尚未调用 CoInitialize」导致探测永远返回 None。
+        import comtypes
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        except Exception:
+            pass  # 已初始化（RPC_E_CHANGED_MODE）也无妨
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+        peak = 0.0
+        found = False
+        for _ in range(samples):
+            for s in AudioUtilities.GetAllSessions():
+                p = s.Process
+                if p is None:
+                    continue
+                try:
+                    name = (p.name() or "").lower()
+                except Exception:
+                    continue
+                if name not in procs:
+                    continue
+                found = True
+                try:
+                    peak = max(peak, s._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
+                except Exception:
+                    pass
+            if peak > threshold:
+                break
+            time.sleep(gap)
+        if not found:
+            return None
+        return peak > threshold
+    except Exception as exc:
+        _log("peak_probe_failed", app=app, error=repr(exc))
+        return None
+
+
+_MUSIC_STATE_PATH = Path(__file__).with_name("voice_actions_music_state.json")
+
+
+def _read_music_state():
+    try:
+        import json
+        with open(_MUSIC_STATE_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _save_music_state(st):
+    try:
+        import json
+        tmp = str(_MUSIC_STATE_PATH) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(st, fh, ensure_ascii=False)
+        os.replace(tmp, _MUSIC_STATE_PATH)
+    except Exception as exc:
+        _log("music_state_write_failed", error=repr(exc))
+
+
+def _write_music_state(app, playing):
+    st = _read_music_state()
+    st[_norm(app)] = bool(playing)
+    _save_music_state(st)
+
+
+def _latest_activity(path, max_files=20000):
+    """取目录树里最新文件/目录的修改时间（秒）。只看顶层目录 mtime 会漏掉
+    深层缓存/日志的更新（如 QQ 音乐的 WNS 日志），所以往下扫一层文件。"""
+    import time as _t
+    latest = 0.0
+    try:
+        if not os.path.isdir(path):
+            return 0.0
+        latest = os.path.getmtime(path)
+        seen = 0
+        for root, _dirs, files in os.walk(path):
+            for f in files:
+                try:
+                    m = os.path.getmtime(os.path.join(root, f))
+                except OSError:
+                    continue
+                if m > latest:
+                    latest = m
+                seen += 1
+                if seen >= max_files:
+                    return latest
+    except Exception:
+        pass
+    return latest
+
+
+def _proc_start_time(pid):
+    """进程启动时间（FILETIME 秒数）；拿不到返回 0。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return 0.0
+        try:
+            ct, et, kt, ut = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+            if not k32.GetProcessTimes(h, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+                return 0.0
+            return float((ct.dwHighDateTime << 32) | ct.dwLowDateTime) / 1e7
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return 0.0
+
+
+def _foreground_player(allp=None):
+    """当前前台窗口属于哪个播放器（用户此刻正在操作它）；不是播放器返回 None。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        allp = allp or _all_process_pids()
+        proc_to_name = {p: label for label, procs in _PLAYER_PROCS.items() for p in procs}
+        for proc, pids in allp.items():
+            if proc in proc_to_name and pid.value in pids:
+                return proc_to_name[proc]
+        return None
+    except Exception:
+        return None
+
+
+def _detect_favorite_player():
+    """自动识别这次「放音乐」该用哪个播放器，不写死品牌。判据按用户意图排序：
+    1) 前台窗口就是某个播放器 → 用户此刻正在用它；
+    2) 有播放器开着 → 取最近启动（刚打开）的那个（＝最近使用）；
+    3) 都没开 → 有播放器正在出声的；
+    4) 再没有 → 取用户数据目录最近活动时间最晚的（历史最常用）；
+    5) 一个都找不到返回 None（让上层提示用户点名，而不是乱猜）。"""
+    try:
+        allp = _all_process_pids()
+        running = set()
+        for label, procs in _PLAYER_PROCS.items():
+            if any(allp.get(p) for p in procs):
+                running.add(label)
+
+        fg = _foreground_player(allp)
+        if fg:
+            _log("detect_favorite", result=fg, reason="foreground", running=sorted(running))
+            return fg
+
+        if running:
+            best_label, best_t = None, -1.0
+            proc_to_name = {p: label for label, procs in _PLAYER_PROCS.items() for p in procs}
+            for proc, pids in allp.items():
+                label = proc_to_name.get(proc)
+                if label not in running:
+                    continue
+                for pid in pids:
+                    t = _proc_start_time(pid)
+                    if t > best_t:
+                        best_t, best_label = t, label
+            if best_label:
+                when = time.strftime("%H:%M:%S", time.localtime(best_t - 11644473600)) if best_t > 0 else "?"
+                _log("detect_favorite", result=best_label, reason="recently_started", started=when,
+                     running=sorted(running))
+                return best_label
+            best_label = sorted(running)[0]
+            _log("detect_favorite", result=best_label, reason="running", running=sorted(running))
+            return best_label
+
+        for label in sorted(_PLAYER_PROCS):
+            try:
+                probe = _player_is_playing(label, samples=3, gap=0.08)
+            except Exception:
+                probe = None
+            if probe is True:
+                _log("detect_favorite", result=label, reason="playing")
+                return label
+
+        scored = []  # (最近活动时间, label)
+        for label, dirs in _PLAYER_DATA_DIRS.items():
+            latest = 0.0
+            for d in dirs:
+                latest = max(latest, _latest_activity(os.path.expandvars(d)))
+            if latest:
+                scored.append((latest, label))
+        if scored:
+            scored.sort(key=lambda x: x[0], reverse=True)
+            best = scored[0]
+            _log("detect_favorite", result=best[1], reason="recent_activity",
+                 latest=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(best[0])),
+                 all=[(s[1], time.strftime("%m-%d %H:%M", time.localtime(s[0]))) for s in scored])
+            return best[1]
+        return None
+    except Exception as exc:
+        _log("detect_favorite_failed", error=repr(exc))
+        return None
+
+
+def _get_active_player(cfg=None):
+    """当前播放器：用户点名锁定的 > 配置显式指定的 > 自动探测的本机常用播放器。"""
+    st = _read_music_state()
+    active = st.get("_active")
+    if active:
+        return active
+    configured = ((cfg or {}).get("voice_actions", {}) or {}).get("music_app")
+    if configured:
+        return configured
+    return _detect_favorite_player()
+
+
+def _set_active_player(app):
+    if not app:
+        return
+    st = _read_music_state()
+    if st.get("_active") != _norm(app):
+        st["_active"] = _norm(app)
+        _save_music_state(st)
+        _log("active_player", app=app)
+
+
+def _send_player_key(action, app):
+    """按播放器特性发播放控制键。
+
+    - QQ音乐/酷狗/汽水：主窗口不认空格与 Ctrl+方向键，实测只响应系统全局媒体键，
+      必须先聚焦播放器再发媒体键（否则媒体键落到系统里别的活跃会话）。
+    - 网易云：不响应全局媒体键，认窗口空格与 Ctrl+方向键，保留窗口快捷键方案。
+
+    播放/暂停是 toggle 键，无脑按会「连喊两次反而暂停」，所以靠真实音频峰值探测：
+    只有在「当前状态 != 目标状态」时才按一次，发键后再复核写回真实状态。
+    """
+    if os.name != "nt" or not app:
+        return
+    import ctypes
+    u32 = ctypes.windll.user32
+    keyup = 0x0002
+    ctrl = 0x11
+    use_media = _norm(app) in {_norm(x) for x in _MEDIA_KEY_PLAYERS}
+
+    def _press(vk, with_ctrl=False):
+        if with_ctrl:
+            u32.keybd_event(ctrl, 0, 0, 0)
+        u32.keybd_event(vk, 0, 0, 0)
+        u32.keybd_event(vk, 0, keyup, 0)
+        if with_ctrl:
+            u32.keybd_event(ctrl, 0, keyup, 0)
+
+    try:
+        focused = False
+        for _try in range(8):  # 刚启动的播放器窗口可能还没出来，重试等它就绪
+            if _focus_player(app):
+                focused = True
+                break
+            time.sleep(0.7)
+        if not focused:
+            _log("player_key_no_focus", action=action, app=app)
+            return
+        time.sleep(0.2)  # 等焦点稳定
+
+        key = _norm(app)
+        state = _read_music_state()
+
+        if action in ("play", "play_pause", "pause", "stop"):
+            want_play = action in ("play", "play_pause")
+            # 用真实音频峰值判断，不信状态文件（它可能撒谎：程序被手动关/没真正出声，
+            # 导致「点名播放时状态说在播→直接跳过→喊了不理」）。probe None=无音频会话：退回状态文件。
+            probe = _player_is_playing(app)
+            playing = bool(state.get(key)) if probe is None else (probe is True)
+            if playing == want_play:
+                _log("player_state_unchanged", action=action, app=app,
+                     actual=playing, probe=probe, state_file=state.get(key))
+                if state.get(key) is not playing:
+                    _write_music_state(app, playing)
+                return
+            # 媒体键组用系统 PLAY_PAUSE(0xB3)，窗口组用空格(0x20)，都是 toggle；
+            # 停止(不带退程序)也走 pause：确保停在播放态，不因盲按把已暂停的歌又播起来。
+            _press(_VK_MEDIA["play_pause"] if use_media else 0x20)
+            # 发键后用峰值复核真实结果，写回状态文件，保证它不再撒谎
+            time.sleep(1.5 if action != "stop" else 1.0)
+            after = _player_is_playing(app)
+            actual = after is True if after is not None else False
+            _write_music_state(app, actual)
+            _log("player_key", action=action, app=app, method="media" if use_media else "window",
+                 from_state=playing, to_state=actual, probe_before=probe, probe_after=after)
+        elif action in ("next", "prev"):
+            if use_media:
+                _press(_VK_MEDIA[action])  # 系统媒体键 NEXT/PREV
+            else:
+                _press(0x27 if action == "next" else 0x25, with_ctrl=True)  # Ctrl+Right/Left
+            if state.get(key) is False:
+                _write_music_state(app, True)  # 切歌通常在暂停态也会开始播
+            _log("player_key", action=action, app=app, method="media" if use_media else "window")
+    except Exception as exc:
+        _log("player_key_failed", action=action, app=app, error=repr(exc))
+
+
+def _send_media_key(action, app=None):
+    """统一入口：播放控制走播放器窗口快捷键，停止走媒体键。异步执行。"""
+    def _fire():
+        if os.name != "nt":
+            return
+        if action in ("play", "play_pause", "pause", "next", "prev", "stop") and app:
+            _send_player_key(action, app)
+            return
+        vk = _VK_MEDIA.get(action)
+        if vk is None:
+            _log("media_key_unknown_action", action=action, app=app)
+            return
+        try:
+            import ctypes
+            if app:
+                _focus_player(app)
+            u32 = ctypes.windll.user32
+            keyeventf_keyup = 0x0002
+            u32.keybd_event(vk, 0, 0, 0)
+            u32.keybd_event(vk, 0, keyeventf_keyup, 0)
+            _log("media_key", action=action, vk=hex(vk), app=app)
+        except Exception as exc:
+            _log("media_key_failed", action=action, error=repr(exc))
+    threading.Thread(target=_fire, daemon=True).start()
+
+
+def _player_running(name):
+    """播放器已在运行就不重复启动，避免弹出第二个实例/白屏。"""
+    return bool(_proc_pids(_PLAYER_PROCS.get(name, ())))
+
+
+def _detect_audible_player():
+    """按系统混音器的真实输出电平找「此刻正在出声」的播放器；没有返回 None。"""
+    if os.name != "nt":
+        return None
+    try:
+        for label in sorted(_PLAYER_PROCS):
+            try:
+                if _player_is_playing(label, samples=3, gap=0.07) is True:
+                    _log("detect_audible", result=label)
+                    return label
+            except Exception:
+                continue
+    except Exception as exc:
+        _log("detect_audible_failed", error=repr(exc))
+    return None
+
+
+def _detect_playing():
+    """猜测当前正在播放的播放器：先看谁真的在出声（音频峰值），
+    再退回旧的「歌名窗口」判断。返回规范名（如「网易云音乐」）或 None。"""
+    if os.name != "nt":
+        return None
+    audible = _detect_audible_player()
+    if audible:
+        return audible
+    try:
+        import ctypes
+        from ctypes import wintypes
+        proc_to_name = {p: label for label, procs in _PLAYER_PROCS.items() for p in procs}
+        pid_to_name = {}
+        # 一次枚举全部进程，避免对每个播放器各起一次 tasklist（原来约 1.8 秒）
+        for proc, pids in _all_process_pids().items():
+            label = proc_to_name.get(proc)
+            if label:
+                for pid in pids:
+                    pid_to_name[pid] = label
+        if not pid_to_name:
+            return None
+        u32 = ctypes.windll.user32
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        hits = []
+
+        @EnumWindowsProc
+        def _cb(hwnd, lparam):
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            label = pid_to_name.get(pid.value)
+            if not label:
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            t = buf.value
+            bad = ("歌词", "迷你", "gdi+", "dum", "ime", "menu", "plugin", "toast", "提示", "队列")
+            if any(b in t.lower() for b in bad):
+                return True
+            hits.append((label, t))
+            return True
+
+        u32.EnumWindows(_cb, 0)
+        result = hits[0][0] if hits else None
+        _log("detect_playing", result=result, candidates=[h[0] for h in hits])
+        return result
+    except Exception as exc:
+        _log("detect_playing_failed", error=repr(exc))
+        return None
+
+
+def _play_music(plan, dry_run):
+    """启动播放器（如需要），延迟触发播放。返回 (是否执行, 提示)。"""
+    targets = plan.get("targets")
+    name = plan.get("name", DEFAULT_MUSIC_APP)
+    lang = plan.get("lang", "zh")
+    if not name:
+        _log("music_no_player", raw=plan)
+        return False, _msg(lang, "no_player")
+    launched = False
+    running = _player_running(name) if not dry_run else False
+    if targets and not running:
+        if dry_run:
+            launched = True
+        else:
+            try:
+                _launch(targets)
+                launched = True
+                _log("music_launch", name=name, targets=targets)
+            except Exception as exc:
+                _log("music_launch_failed", name=name, error=repr(exc))
+    if running:
+        _log("music_already_running", name=name)
+    if not dry_run:
+        # 冷启动要等播放器起来（QQ音乐等冷启动更慢，起来后再由 _send_player_key 重试找窗口）；
+        # 已在运行则短等即可。play 幂等：在播就不按。
+        delay = 4.0 if launched else 0.4
+        timer = threading.Timer(delay, lambda: _play_routine(name))
+        timer.daemon = True
+        timer.start()
+    if launched:
+        return True, _msg(lang, "music_launched", name=_dname(name, lang))
+    return True, _msg(lang, "m_playing")
+
+
+def _play_routine(target):
+    """执行「放音乐」：先把别的正在出声的播放器暂停（避免两个 App 同时放歌），
+    再让目标播放器按下播放键。在后台线程里顺序执行，避免抢焦点/按键互相打架。"""
+    try:
+        for other in list(_PLAYER_PROCS):
+            if _norm(other) == _norm(target):
+                continue
+            try:
+                if _player_is_playing(other, samples=2, gap=0.06) is True:
+                    _log("music_pause_other", other=other, target=target)
+                    _send_player_key("pause", other)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        _send_player_key("play", target)
+    except Exception as exc:
+        _log("music_play_failed", target=target, error=repr(exc))
+
+
+def execute(text, cfg=None, dry_run=False):
+    """返回 (是否执行, 给用户看的提示)。未识别的命令返回 (False, '')。"""
+    global LAST_KIND
+    plan = interpret(text, cfg)
+    LAST_KIND = plan.get("kind") if plan else None
+    _log("interpret", raw=text, plan=plan, dry_run=dry_run)
+    if plan is None:
+        return False, ""
+    lang = plan.get("lang", "zh")
+    if plan["kind"] == "deny":
+        _log("denied", raw=text, lang=lang)
+        return False, plan["message"]
+    if plan["kind"] == "close":
+        procs = plan["procs"]
+        name = plan["name"]
+        if dry_run:
+            n = _close_process(procs, dry_run=True)
+            _log("close_dry", raw=text, name=name, procs=procs, found=n)
+            return n > 0, plan["message"] if n else _msg(lang, "not_running", name=_dname(name, lang))
+        n = _close_process(procs)
+        _log("close", raw=text, name=name, procs=procs, closed=n)
+        if n <= 0:
+            norm = {p.lower() if p.lower().endswith(".exe") else p.lower() + ".exe" for p in procs}
+            if norm & _PROTECTED_PROCS:
+                return False, _msg(lang, "protected", name=_dname(name, lang))
+            return False, _msg(lang, "not_running", name=_dname(name, lang))
+        return True, plan["message"]
+    if plan["kind"] == "media":
+        action = plan["media"]
+        app = plan.get("app")
+        if not dry_run:
+            _send_media_key(action, app)
+        _log("media", raw=text, action=action, app=app)
+        return True, plan["message"]
+    if plan["kind"] == "music":
+        ok, message = _play_music(plan, dry_run)
+        _log("music", raw=text, result=(ok, message))
+        return ok, message
+    if plan["kind"] == "url":
+        if not dry_run:
+            try:
+                webbrowser.open(plan["url"], new=2)
+            except Exception:
+                try:
+                    os.startfile(plan["url"]) if os.name == "nt" else None
+                except Exception as exc:
+                    _log("url_open_failed", url=plan["url"], error=repr(exc))
+        _log("url", raw=text, url=plan["url"])
+        return True, plan["message"]
+    targets = plan.get("targets")
+    if not targets:
+        _log("not_found", raw=text, name=plan["name"])
+        return False, _msg(lang, "app_not_found", name=_dname(plan["name"], lang))
+    if not dry_run:
+        try:
+            _launch(targets)
+            _log("launched", raw=text, name=plan["name"], targets=targets)
+        except Exception as e:
+            _log("launch_failed", raw=text, name=plan["name"], error=repr(e))
+            return False, _msg(lang, "launch_failed", name=_dname(plan["name"], lang), err=type(e).__name__)
+    return True, _msg(lang, "opened", name=_dname(plan["name"], lang))
+
+
+if __name__ == "__main__":
+    sample = sys.argv[1] if len(sys.argv) > 1 else "打开计算器"
+    print(execute(sample, dry_run=True))
