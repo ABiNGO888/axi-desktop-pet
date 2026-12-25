@@ -1,5 +1,5 @@
 """Offline conversation backend. Local Ollama plus explicit daily lookups; no cloud AI fallback."""
-import json, os, queue, re, shutil, tempfile, threading, time, http.client
+import json, os, queue, re, shutil, tempfile, threading, time, http.client, gc
 from pathlib import Path
 from functools import lru_cache
 import numpy as np
@@ -252,22 +252,63 @@ def asr_label():
     try:return _asr_choice()[2]
     except Exception:return 'none'
 
-@lru_cache(maxsize=4)
-def recognizer(language="zh",_variant='auto',_fallback=False):
+# 语音识别模型池：最多 1 个高精度槽位 + 1 个 int8 轻量槽位。
+# SenseVoice 的语种只能在创建识别器时指定（per-stream 的 set_option('language')
+# 实测对 SenseVoice 无效），所以不能再按语种缓存多份完整模型：
+#   - language='auto' 探测：走高精度槽位（fp32；配置 int8 时复用 int8）
+#   - 指定语种（唤醒兜底、音乐伴奏下强制当前语种、弱证据重解码）：走 int8 轻量槽位，
+#     换语种时先释放旧实例再加载，始终只占一份。
+_RECOGNIZERS={}
+
+def _load_recognizer(language,label,_fallback=False):
     import sherpa_onnx as so
-    p,model_file,label=_asr_choice() if _variant=='auto' else (BASE/'models'/(ASR_FP32_NAME if _variant=='fp32' else ASR_NAME),('model.onnx' if _variant=='fp32' else 'model.int8.onnx'),_variant)
+    p=BASE/'models'/(ASR_FP32_NAME if label=='fp32' else ASR_NAME)
+    model_file='model.onnx' if label=='fp32' else 'model.int8.onnx'
     if not (p/model_file).is_file():
-        if not _fallback:raise LocalError('缺少本地语音识别模型，请退出后运行新版启动脚本。')
-        p=BASE/'models'/ASR_NAME;model_file='model.int8.onnx';label='int8'
+        q=BASE/'models'/ASR_NAME
+        if label=='fp32' and not _fallback and all((q/n).is_file() for n in ('model.int8.onnx','tokens.txt')):
+            return _load_recognizer(language,'int8',True)
+        raise LocalError('缺少本地语音识别模型，请退出后运行新版启动脚本。')
     try:
         return so.OfflineRecognizer.from_sense_voice(model=str(p/model_file),tokens=str(p/'tokens.txt'),language=language,use_itn=True,num_threads=2,provider='cpu')
     except Exception as e:
         if not _fallback and label=='fp32':
-            # 非量化模型加载失败（例如内存不足）时静默回退，保证可用性。
+            # 非量化模型加载失败（例如内存不足）时回退 int8，保证可用性。
             q=BASE/'models'/ASR_NAME
             if all((q/n).is_file() for n in ('model.int8.onnx','tokens.txt')):
-                return recognizer(language,'int8',True)
+                return _load_recognizer(language,'int8',True)
         raise LocalError('本地语音识别模型加载失败（'+type(e).__name__+'），请检查安装。') from e
+
+def _slot_recognizer(slot,label,language,_fallback=False):
+    cur=_RECOGNIZERS.get(slot)
+    if cur and cur[0]==label and cur[1]==language:return cur[2]
+    # 先释放旧实例再加载新实例，避免切换语种瞬间同时占两份大模型。
+    old=_RECOGNIZERS.pop(slot,None)
+    if old is not None:
+        del old; gc.collect()
+    rec=_load_recognizer(language,label,_fallback)
+    _RECOGNIZERS[slot]=(label,language,rec)
+    return rec
+
+def clear_recognizers():
+    _RECOGNIZERS.clear(); gc.collect()
+
+def recognizer(language="zh",_variant='auto',_fallback=False):
+    if _variant=='fp32':return _slot_recognizer('auto','fp32',language,_fallback)
+    if _variant=='int8':return _slot_recognizer('auto' if language=='auto' else 'forced','int8',language,_fallback)
+    try:_,_,label=_asr_choice()
+    except LocalError:
+        if _fallback:label='int8'
+        else:raise
+    if label=='fp32' and language=='auto':
+        try:return _slot_recognizer('auto','fp32','auto',_fallback)
+        except LocalError:
+            if _fallback:raise
+            return _slot_recognizer('auto','int8','auto',True)
+    return _slot_recognizer('auto' if language=='auto' else 'forced','int8',language,_fallback)
+
+# 设置页切换精度时仍调用 recognizer.cache_clear()。
+recognizer.cache_clear=clear_recognizers
 
 def _tts_rule_paths(p):
     """返回可用的规则 fst 路径；Windows 下 kaldifst 打不开含中文的路径，自动复制到 ASCII 临时目录。"""
@@ -499,7 +540,7 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
         if stop.is_set():return
         emit('status','正在播放本地招呼…');say(greeting)
         if stop.is_set():return
-        emit('status','正在加载本地语音识别模型…');recognizer(policy.active);deadline=time.monotonic()+seconds
+        emit('status','正在加载本地语音识别模型…');recognizer('auto');deadline=time.monotonic()+seconds
         while not stop.is_set() and time.monotonic()<deadline:
             # 背景有音乐/视频在放：先把其它程序音量临时压低再录，录完立刻恢复原音量。
             ducked=_duck_begin(duck_level)
