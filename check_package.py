@@ -51,8 +51,7 @@ def check(runtime=False):
         conn = None
         try:
             cfg = json.loads((BASE/'config.json').read_text(encoding='utf-8'))
-            model = cfg.get('local_ai',{}).get('model','qwen2.5:0.5b')
-            if model not in ('qwen2.5:0.5b','qwen2.5:1.5b'): model = 'qwen2.5:0.5b'
+            model = cfg.get('local_ai',{}).get('model','qwen3.5:4b')
             conn = http.client.HTTPConnection('127.0.0.1',11434,timeout=3)
             conn.request('GET','/api/tags'); res = conn.getresponse()
             if res.status != 200: raise RuntimeError(f'HTTP {res.status}')
