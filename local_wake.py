@@ -14,11 +14,11 @@ STEM='epoch-12-avg-2-chunk-16-left-64'
 SINGLE='ā x ī'
 DOUBLE=SINGLE+' '+SINGLE
 BOOST=2.0  # 关键词加权：提高连读「阿西阿西」双词命中率
-# 同音 ASR 兜底节流：没有 KWS 命中时，至少要有约 0.4 秒有效人声，且不要被短噪声
-# 反复触发；连续有声（音乐/视频）时最多约每 6 秒看一次窗口。
+# 同音 ASR 兜底节流：没有 KWS 命中时，至少要有约 0.4 秒有效人声，且短噪声不要
+# 反复触发；连续有声（音乐/视频）时仍按约 3 秒窗口检查（保留音乐中唤醒跟手度）。
 ASR_MIN_VOICED=10
 ASR_MIN_GAP=2.5
-ASR_CONT_GAP=4.5
+ASR_CONT_GAP=1.5
 DEBUG_LOG=Path(__file__).resolve().parent/'wake_debug.log'
 
 def debug_log(msg):
