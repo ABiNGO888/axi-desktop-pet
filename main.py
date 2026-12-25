@@ -74,6 +74,21 @@ def save_config(cfg):
         pass
 
 
+def append_log_rotated(filename, line, max_bytes=1_000_000):
+    """追加一行日志；超过 max_bytes 时轮转到 .old，避免单个日志无限膨胀。"""
+    path = os.path.join(BASE_DIR, filename)
+    try:
+        if os.path.exists(path) and os.path.getsize(path) >= max_bytes:
+            os.replace(path, path + ".old")
+    except Exception:
+        pass
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:
+        pass
+
+
 def remove_white_bg(src, dst, thresh):
     """从图片四边做连通域 flood-fill，把与边缘连通的近白背景置透明；
     角色内部的眼白等被描边包围，不会被误删。结果缓存到 dst。"""
@@ -3079,14 +3094,12 @@ class PetWindow(QWidget):
                 self.sign_state, bool(self._playback.cue))
         if diag != getattr(self, "_music_diag", None):
             self._music_diag = diag
-            try:
-                with open(os.path.join(BASE_DIR, "music_detect.log"), "a", encoding="utf-8") as _f:
-                    _f.write("%s active=%s detected=%s current=%s chat=%s sign=%s speech=%s reason=%s\n" %
-                             (time.strftime("%H:%M:%S"), active, detected, self.current,
-                              diag[3], diag[4], diag[5],
-                              getattr(self.music_detector, "reason", "")))
-            except Exception:
-                pass
+            append_log_rotated(
+                "music_detect.log",
+                "%s active=%s detected=%s current=%s chat=%s sign=%s speech=%s reason=%s\n" %
+                (time.strftime("%H:%M:%S"), active, detected, self.current,
+                 diag[3], diag[4], diag[5],
+                 getattr(self.music_detector, "reason", "")))
         if active and not self.music_active:
             self.music_since = now
             self.next_music_note = min(self.next_music_note, now + 0.35)
@@ -3115,13 +3128,11 @@ class PetWindow(QWidget):
                 self.nod_beat_interval = self.beat_tracker.interval(nod_period)
                 if mono_now - self._beat_log_at > 5.0:
                     self._beat_log_at = mono_now
-                    try:
-                        with open(os.path.join(BASE_DIR, "music_detect.log"), "a", encoding="utf-8") as _f:
-                            _f.write("%s beat bpm=%.0f peak=%.4f %s\n" % (
-                                time.strftime("%H:%M:%S"), self.beat_tracker.bpm,
-                                self.beat_tracker.last_peak, self.beat_tracker.reason))
-                    except Exception:
-                        pass
+                    append_log_rotated(
+                        "music_detect.log",
+                        "%s beat bpm=%.0f peak=%.4f %s\n" % (
+                            time.strftime("%H:%M:%S"), self.beat_tracker.bpm,
+                            self.beat_tracker.last_peak, self.beat_tracker.reason))
         if now >= self.next_music_blink:
             gap = random.uniform(*cfg.get("blink_interval", [2.2, 5.0]))
             self.next_music_blink = now + gap

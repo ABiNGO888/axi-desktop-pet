@@ -49,6 +49,11 @@ RESTART_WINDOW = 120.0      # 重启统计时间窗（秒）
 def _log(msg):
     line = "[%s] %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg)
     try:
+        if LOG.exists() and LOG.stat().st_size >= 512 * 1024:
+            LOG.replace(LOG.with_suffix(".log.old"))
+    except Exception:
+        pass
+    try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
@@ -99,6 +104,22 @@ def _rss_mb(proc):
 # 重定向句柄必须长期持有：Windows 上若父进程关闭了用于 stdout/stderr 的
 # 文件对象，子进程后续写入会失败，表现为启动几秒后以退出码 5 结束。
 _KEEP_HANDLES = []
+_KEEP_MAIN_LOGS = 12   # 每次启动都会留一对主程序日志，只保留最近 N 对
+_CURRENT_LOGS = (None, None)
+
+
+def _prune_main_logs(keep=_KEEP_MAIN_LOGS):
+    """清理旧的 axi_main_out_*/err_* 日志，避免根目录积累几百个文件。"""
+    for pat in ("axi_main_out_*.log", "axi_main_err_*.log"):
+        try:
+            files = sorted(HERE.glob(pat), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in files[keep:]:
+                try:
+                    old.unlink()
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
 
 def _spawn_child():
@@ -107,9 +128,14 @@ def _spawn_child():
     """
     script = HERE / "main.py"
     # 每次 spawn 用独立日志文件，避免多实例输出混淆，便于定位重启失败
+    _prune_main_logs()
     stamp = time.strftime("%H%M%S")
-    out = open(HERE / ("axi_main_out_%s.log" % stamp), "a", encoding="utf-8")
-    err = open(HERE / ("axi_main_err_%s.log" % stamp), "a", encoding="utf-8")
+    out_path = HERE / ("axi_main_out_%s.log" % stamp)
+    err_path = HERE / ("axi_main_err_%s.log" % stamp)
+    global _CURRENT_LOGS
+    _CURRENT_LOGS = (out_path, err_path)
+    out = open(out_path, "a", encoding="utf-8")
+    err = open(err_path, "a", encoding="utf-8")
     _KEEP_HANDLES.append((out, err))  # 持久持有，防止 GC 关闭句柄
     kwargs = dict(cwd=str(HERE), stdout=out, stderr=err, close_fds=True)
     # 用 python.exe + CREATE_NO_WINDOW：不弹黑框，但标准句柄正常，
@@ -222,12 +248,14 @@ def run():
                     child.pid, rc, reason, _fmt_dur(uptime)))
                 # 短命进程 dump 子进程日志，便于定位启动期失败
                 if uptime < 12:
-                    for lf in ("axi_main_out.log", "axi_main_err.log"):
+                    for lf in _CURRENT_LOGS:
+                        if lf is None:
+                            continue
                         try:
-                            txt = (HERE / lf).read_text(encoding="utf-8", errors="replace")
+                            txt = lf.read_text(encoding="utf-8", errors="replace")
                             tail = txt.strip().splitlines()[-6:]
                             if tail:
-                                _log("  %s 尾部: %s" % (lf, " | ".join(tail)))
+                                _log("  %s 尾部: %s" % (lf.name, " | ".join(tail)))
                         except Exception:
                             pass
                 # 显式 wait 回收进程句柄，避免僵尸 Popen 影响下一次 spawn
