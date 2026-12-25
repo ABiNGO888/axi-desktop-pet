@@ -14,6 +14,11 @@ STEM='epoch-12-avg-2-chunk-16-left-64'
 SINGLE='ā x ī'
 DOUBLE=SINGLE+' '+SINGLE
 BOOST=2.0  # 关键词加权：提高连读「阿西阿西」双词命中率
+# 同音 ASR 兜底节流：没有 KWS 命中时，至少要有约 0.4 秒有效人声，且不要被短噪声
+# 反复触发；连续有声（音乐/视频）时最多约每 6 秒看一次窗口。
+ASR_MIN_VOICED=10
+ASR_MIN_GAP=2.5
+ASR_CONT_GAP=4.5
 DEBUG_LOG=Path(__file__).resolve().parent/'wake_debug.log'
 
 def debug_log(msg):
@@ -106,7 +111,9 @@ class LocalWake:
             fallback=None
             try:
                 from local_ai import recognizer, transcribe
-                self.status='正在加载本地同音识别模型';recognizer("zh");fallback=transcribe
+                # 唤醒兜底只需要同音转写，固定加载 int8 轻量模型（~230MB），
+                # 不再在待机时加载 900MB 的 fp32 高精度模型。
+                self.status='正在加载本地同音识别模型';recognizer("zh","int8");fallback=transcribe
                 self.fallback_status='可用'
             except Exception as e:
                 self.fallback_status='不可用：'+type(e).__name__
@@ -153,7 +160,7 @@ class LocalWake:
                     self.status="监听中（离线）";self._emit('ready',None)
                     sequence=WakeSequence(self.seconds);last_audio=time.monotonic()
                     pre=deque(maxlen=8);phrase=[];quiet=0;voiced=0;phrase_hits=0;last_loud=None
-                    last_single=None;last_guard=0.;recent=deque(maxlen=50)
+                    last_single=None;last_guard=0.;recent=deque(maxlen=50);last_asr_at=0.
                     def publish(count,at,source):
                         kind=sequence.hit(count,at)
                         debug_log(f'hit count={count} source={source} -> {kind} (window={sequence.seconds:.1f}s)')
@@ -240,7 +247,15 @@ class LocalWake:
                         # 播放音乐时唤醒更跟手；普通安静环境仍按 8 块静音 / 4 秒上限。
                         if phrase and (quiet>=8 or len(phrase)>=100 or (quiet==0 and len(phrase)>=72)):
                             asr_checked=False
-                            if fallback is not None and voiced>=3:
+                            now_asr=time.monotonic()
+                            continuous=quiet==0 and len(phrase)>=72
+                            min_gap=ASR_CONT_GAP if continuous else ASR_MIN_GAP
+                            # 已有 KWS 命中（例如只听到第一声阿西）时不受间隔限制，优先补抓第二声；
+                            # 否则短噪声要够长，且按间隔节流，避免待机时反复空转 ASR。
+                            enough=voiced>=(3 if phrase_hits>0 else ASR_MIN_VOICED)
+                            due=phrase_hits>0 or (now_asr-last_asr_at)>=min_gap
+                            if fallback is not None and enough and due:
+                                last_asr_at=now_asr
                                 try:
                                     samples=np.concatenate(phrase)
                                     peak=float(np.max(np.abs(samples)))
