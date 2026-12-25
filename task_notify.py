@@ -227,7 +227,12 @@ def accepted(event,settings):
     if event.get('verify_agent') in AGENT_NAMES:return True # explicitly requested test, independent of routine filters
     source=event.get('source','').lower().replace(' ','')
     source=source.replace('workbody','workbuddy')
-    key='workbuddy' if 'workbuddy' in source else 'claude' if 'claude' in source else 'codex' if 'codex' in source else 'other'
+    if '豆包' in source:key='doubao'
+    elif 'workbuddy' in source or 'codebuddy' in source:key='workbuddy'
+    elif 'claude' in source:key='claude'
+    elif 'codex' in source:key='codex'
+    elif 'cursor' in source:key='cursor'
+    else:key='other'
     return settings.get('statuses',{}).get(event['status'],True) and settings.get('sources',{}).get(key,True)
 
 if __name__=='__main__':

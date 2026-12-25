@@ -11,6 +11,16 @@ BASE = Path(__file__).resolve().parent
 AGENTS = {'workbuddy':'WorkBuddy', 'doubao':'豆包工作', 'claude':'Claude Code', 'codex':'Codex', 'other':'其他 Agent'}
 
 
+def mcp_script(base=BASE):
+    """Prefer the version-independent entry beside this install, fall back to this copy."""
+    base = Path(base).resolve()
+    for candidate in (base, base.parent, base.parent.parent):
+        stable = candidate / 'axi_mcp_stable.py'
+        if stable.is_file():
+            return stable
+    return base / 'agent_mcp.py'
+
+
 def shell_command(parts, windows=None):
     if windows is None:
         windows = os.name == 'nt'
@@ -21,7 +31,7 @@ def shell_command(parts, windows=None):
 
 def configuration(agent, python=None, base=BASE, windows=None):
     python = python or sys.executable
-    script = str(Path(base) / 'agent_mcp.py')
+    script = str(mcp_script(base) if agent == 'doubao' else Path(base) / 'agent_mcp.py')
     args=[script,'--agent',agent]
     if agent == 'claude':
         return shell_command(['claude','mcp','add','--transport','stdio','--scope','user','axi','--',python,*args], windows)
@@ -91,10 +101,11 @@ def instructions(agent):
         return '1. 開啟 WorkBuddy，確認執行位置是「這台電腦」而非雲電腦，進入「連接器 / MCP」管理，選擇自訂連接器或 Add MCP。\n2. 複製下方 JSON，加入 axi 服務，使用本機 stdio 模式。已有其他服務時只合併 axi 項，不要覆蓋。儲存並重新載入。'
     if agent == 'doubao':
         return ('1. 開啟豆包工作客戶端（必須用「本地電腦」，自訂連接器只在本地電腦可用）。\n'
-                '2. 左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」。\n'
-                '3. 伺服器名稱填 axi，傳輸類型選 STDIO，運行命令與參數照下方填入，環境變數留空，儲存。\n'
+                '2. 阿蜥已把 4 個要貼的欄位準備好：在阿蜥連動視窗按「打開豆包並複製第 1 項」，再依序貼上。\n'
+                '3. 豆包左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」。\n'
+                '   伺服器名稱貼 axi；傳輸類型選 STDIO；運行命令、參數 1、參數 2 各貼一次；環境變數留空，按「保存」。\n'
                 '4. 在連接器列表按「啟用」，再點 axi 查看「包含的操作」：要看到 axi_notify、axi_deleted、axi_verify 三個工具才代表載入成功。\n'
-                '5. 回阿蜥按「開始連動」，把複製到的驗證指令貼進豆包的新對話送出。')
+                '5. 回阿蜥按「複製驗證指令」，貼進豆包的新對話送出；看到阿蜥舉牌即完成。最後按「複製豆包長期規則」貼給豆包一次，日後完成任務才會主動舉牌。')
     if agent in ('claude','codex'):
         return f'1. 確定本機已安裝 {AGENTS[agent]} CLI。Windows 開啟 PowerShell，Mac 開啟終端機。\n2. 複製並執行下方指令，再執行 '+('claude mcp list' if agent=='claude' else 'codex mcp list')+' 檢查 axi；重新開啟 Agent 工作階段。若已有 axi，先在 Agent 中確認或更新舊設定，不要重複新增。'
     return '1. 在本機 Agent 的設定中找到自訂 MCP 服務，選擇 stdio（本地命令）。\n2. 合併下方 JSON；如果介面分開要求 command 與 args，填入對應欄位。若不支援 MCP，但可執行本機指令，改用下方腳本。'

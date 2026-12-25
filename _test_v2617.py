@@ -31,10 +31,28 @@ class DoubaoAgentTests(unittest.TestCase):
 
     def test_doubao_form_matches_connector_dialog(self):
         form = ac.doubao_form('doubao')
-        for field in ('伺服器名稱：axi', 'STDIO', '運行命令：', '參數：', '環境變數：留空'):
+        for field in ('伺服器名稱：axi', 'STDIO', '運行命令：',
+                      '參數 1：', '參數 2：--agent doubao', '環境變數：留空'):
             self.assertIn(field, form)
-        self.assertIn('agent_mcp.py', form)
-        self.assertIn('--agent doubao', form)
+        self.assertNotIn('agent_mcp.py --agent doubao', form)  # args must remain separate fields
+
+    def test_doubao_fields_are_paste_ready_one_by_one(self):
+        fields = ac.doubao_fields('doubao')
+        copyable = [f['value'] for f in fields if f['copy']]
+        self.assertEqual(len(copyable), 4)
+        self.assertEqual(copyable[0], 'axi')
+        self.assertTrue(copyable[1].lower().endswith('python.exe') or 'python' in copyable[1].lower())
+        self.assertIn(Path(copyable[2]).name, ('axi_mcp_stable.py', 'agent_mcp.py'))
+        self.assertEqual(copyable[3], '--agent doubao')
+        self.assertEqual(ac.doubao_fields()[0]['copy'], True)
+        self.assertFalse(ac.doubao_fields()[1]['copy'])
+
+    def test_doubao_source_has_its_own_filter(self):
+        self.assertFalse(tn.accepted({'source': '豆包工作', 'status': 'completed'},
+                                     {'sources': {'doubao': False}}))
+        self.assertTrue(tn.accepted({'source': '豆包工作', 'status': 'completed'},
+                                    {'sources': {'other': False}}))
+        self.assertIn('source 填 豆包工作', ac.long_rule_text('doubao'))
 
     def test_doubao_server_is_bound_to_its_own_agent(self):
         entry = ac.server(key='doubao')

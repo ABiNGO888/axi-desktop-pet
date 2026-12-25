@@ -3018,9 +3018,9 @@ class PetWindow(QWidget):
     def _save_agent_setup(self):
         save_config(self.cfg)
 
-    def _agent_connect(self,first=False):
+    def _agent_connect(self,first=False,prefer=None):
         from agent_connect import show
-        show(self,first)
+        show(self,first,prefer)
 
     def _agent_autolink(self):
         from agent_autolink import show
@@ -3036,9 +3036,19 @@ class PetWindow(QWidget):
             self.cfg['agent_autolink']['last_run'] = time.time()
             self.cfg['agent_autolink']['last_report'] = {
                 k: {'status': r['status'], 'path': r['path']} for k, r in report.items()}
+            setup = self.cfg.setdefault('agent_setup', {})
+            fresh = not setup.get('seen') and not setup.get('prompted')
+            auto_ready = any(r['status'] in ('ok', 'repaired') for r in report.values())
+            if fresh and not auto_ready:
+                from agent_connect import doubao_app_path
+                if doubao_app_path():
+                    # 首次啟動、沒有可自動寫入的 Agent，但偵測到豆包：直接打開豆包接入助手一次。
+                    setup['prompted'] = True
+                    self._save_agent_setup()
+                    QTimer.singleShot(700, lambda: self._agent_connect(prefer='doubao'))
             # 已設定過就萬年不再彈首次精靈；啟動自癒本身即視為已設定。
-            if self.cfg.get('agent_setup', {}).get('seen') or changed or al.healthy(report):
-                self.cfg.setdefault('agent_setup', {})['seen'] = True
+            if setup.get('seen') or auto_ready or changed:
+                setup['seen'] = True
             self._save_agent_setup()
             if changed:
                 print('AXI autolink: repaired ' + ', '.join(changed))

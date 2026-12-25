@@ -30,6 +30,11 @@ def detect(home=None):
 def server(base=guide.BASE,python=None,key=None):
     return {'command':str(python or sys.executable),'args':[str(Path(base).resolve()/'agent_mcp.py')]+(['--agent',key] if key else [])}
 
+
+def doubao_entry(base=guide.BASE,python=None,key='doubao'):
+    """Doubao's one-off connector uses the version-independent entry when available."""
+    return {'command':str(python or sys.executable),'args':[str(guide.mcp_script(base)),'--agent',key]}
+
 _AXI_SCRIPTS = ('agent_mcp.py','axi_mcp_stable.py')
 def is_axi(value):
     return isinstance(value,dict) and isinstance(value.get('args'),list) and any(
@@ -105,7 +110,8 @@ def install(key,home=None,base=guide.BASE,python=None):
     return '已配置 MCP'+('及使用者級長期規則' if rule else '；仍需在 Cursor 加入專案規則')+'。請重載 Agent 並完成真實任務驗證。'
 
 def verification_prompt(key,record):
-    return (f'請在 {record.get("name",NAMES[key])} 的全新會話中實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。若找不到工具，請先確認 MCP 管理頁的 axi 已啟用，再建立新會話；仍找不到時請檢查配置中的 agent_mcp.py 路徑及 --agent '+key+'，重新載入 MCP 並建立新會話。收到 queued 後等阿蜥實際舉牌。')
+    extra=('請使用已啟用的 axi 連接器（必要時在對話框輸入 @axi 選取），' if key=='doubao' else '')
+    return (f'請在 {record.get("name",NAMES[key])} 的全新會話中{extra}實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。若找不到工具，請先確認 MCP 管理頁／連接器列表的 axi 已啟用，再建立新會話；仍找不到時請檢查配置中的 MCP 腳本路徑及 --agent '+key+'，重新載入 MCP 並建立新會話。收到 queued 後等阿蜥實際舉牌。')
 
 def recovery_prompt(key):
     config_text=_wizard_config_text(key)
@@ -150,15 +156,66 @@ def _wizard_config_text(key):
 
 GRAY='#9aa0a6';AMBER='#e6a23c';GREEN='#2fb344';RED='#e5484d'
 
-def doubao_form(key='doubao'):
-    """Field-by-field values for Doubao Work's 'new custom connector' (STDIO) dialog."""
-    entry=server(key=key)
-    args=' '.join(('"'+a+'"') if (' ' in a or '\t' in a) else a for a in entry['args'])
-    return ('伺服器名稱：axi\n'
-            '傳輸類型：STDIO（連接本機執行的程式）\n'
-            '運行命令：'+entry['command']+'\n'
-            '參數：'+args+'\n'
-            '環境變數：留空\n')
+def doubao_fields(key='doubao',base=guide.BASE,python=None):
+    """Exact values for Doubao Work's 'new custom connector' dialog, one field per paste."""
+    entry=doubao_entry(base,python,key)
+    return [
+        {'label':'伺服器名稱','value':'axi','copy':True,'hint':'直接貼上'},
+        {'label':'傳輸類型','value':'STDIO','copy':False,'hint':'下拉選 STDIO（連接本機執行的程式）'},
+        {'label':'運行命令','value':entry['command'],'copy':True,'hint':'直接貼上'},
+        {'label':'參數 1','value':entry['args'][0],'copy':True,'hint':'先點「+ 添加」，再貼上'},
+        {'label':'參數 2','value':' '.join(entry['args'][1:]),'copy':True,'hint':'再點一次「+ 添加」，貼上第二條'},
+        {'label':'環境變數','value':'','copy':False,'hint':'留空，不用新增'},
+    ]
+
+
+def doubao_form(key='doubao',base=guide.BASE,python=None):
+    """Readable overview of the Doubao connector dialog (not meant to be pasted as one blob)."""
+    lines=[]
+    for field in doubao_fields(key,base,python):
+        value=field['value'] or '留空'
+        lines.append(field['label']+'：'+value+('' if field['copy'] else '（'+field['hint']+'）'))
+    return '\n'.join(lines)
+
+
+def doubao_app_path():
+    """Locate the installed Doubao desktop client without guessing user data paths."""
+    if os.name=='nt':
+        roots=[Path(os.environ.get('LOCALAPPDATA',Path.home()/'AppData/Local')),
+               Path(os.environ.get('PROGRAMFILES','C:/Program Files')),
+               Path(os.environ.get('PROGRAMFILES(X86)','C:/Program Files (x86)'))]
+        rels=('Doubao/Application/app/Doubao.exe','Programs/Doubao/Doubao.exe','Doubao/Doubao.exe','Doubao/Application/Doubao.exe')
+        for root in roots:
+            for rel in rels:
+                p=root/rel
+                if p.is_file():return str(p)
+    else:
+        for p in (Path('/Applications/Doubao.app'),Path('/Applications/豆包.app'),Path.home()/'Applications/Doubao.app'):
+            if p.exists():return str(p)
+    return ''
+
+
+def open_doubao():
+    """Open or focus the Doubao client; returns True when a launch was issued."""
+    path=doubao_app_path()
+    if not path:return False
+    try:
+        if os.name=='nt':
+            flags=getattr(subprocess,'DETACHED_PROCESS',0)|getattr(subprocess,'CREATE_NEW_PROCESS_GROUP',0)
+            p=Path(path)
+            subprocess.Popen([str(p)],cwd=str(p.parent),creationflags=flags,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        elif path.endswith('.app'):
+            subprocess.Popen(['open','-a',path],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen([path],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def long_rule_text(key='doubao'):
+    mapped=key if key in guide.AGENTS else ('workbuddy' if key=='codebuddy' else 'other')
+    return '請把下面這段設為你之後所有任務的長期規則（記住即可，不用回覆全文）：\n'+guide.routine_prompt(mapped)
 
 
 def _manual(key):
@@ -166,25 +223,25 @@ def _manual(key):
     return key in ('workbuddy','doubao','other')
 
 
-def show(parent,first=False):
+def show(parent,first=False,prefer=None):
     """One-choice, self-verifying wizard.
 
-    The user only picks an Agent and presses one button. Every light is driven by a
-    program-side check: a real stdio probe for the 3 tools, the configuration that was
-    actually produced, and the Agent's real axi_verify receipt. A failing light turns
-    red and carries the one action that fixes it; nothing is self-reported.
+    The user picks an Agent and presses one button. File-based clients are written
+    automatically; Doubao has no local config file, so the wizard prepares every field
+    and copies them one by one (no typing, no hunting for paths). Every light is driven
+    by a program-side check; the final proof is the Agent's real axi_verify receipt.
     """
     import html
     from PySide6.QtCore import Qt,QTimer
     from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,
-                                   QPlainTextEdit,QPushButton,QProgressBar,QFrame,QCheckBox)
+                                   QPlainTextEdit,QPushButton,QProgressBar,QFrame,QCheckBox,QLineEdit)
 
     home=Path.home()
     setup=parent.cfg.setdefault('agent_setup',{})
-    start=setup.get('agent') if setup.get('agent') in NAMES else 'workbuddy'
+    start_key=prefer if prefer in NAMES else (setup.get('agent') if setup.get('agent') in NAMES else 'workbuddy')
     q=QDialog(parent)
     q.setWindowTitle('阿蜥｜首次連動' if first else '阿蜥｜一鍵連動中心')
-    q.resize(880,760)
+    q.resize(900,800)
     v=QVBoxLayout(q)
 
     title=QLabel('<b>只選一個 Agent，按一下開始；其他交給阿蜥。</b><br>'
@@ -195,7 +252,7 @@ def show(parent,first=False):
     top.addWidget(QLabel('要連動的 Agent'))
     combo=QComboBox();keys=list(NAMES)
     for k in keys:combo.addItem(NAMES[k],k)
-    combo.setCurrentIndex(keys.index(start))
+    combo.setCurrentIndex(keys.index(start_key))
     top.addWidget(combo,1)
     go=QPushButton('開始連動');go.setMinimumWidth(120);top.addWidget(go)
     v.addLayout(top)
@@ -219,21 +276,50 @@ def show(parent,first=False):
 
     c1=card(1,'本機 MCP 服務自檢（程式自動）')
     c2=card(2,'把 axi 接進 Agent（程式產生配置）')
+
+    db=QFrame();db.setFrameShape(QFrame.StyledPanel);dbv=QVBoxLayout(db);dbv.setContentsMargins(14,10,14,10)
+    db_head=QLabel('<b>豆包工作：沒有本機設定檔，只能貼一次。</b><br>'
+                   '阿蜥已把每個格子備好；按「複製」→ 到豆包對應欄位按 Ctrl+V。不用打字，也不用找路徑。')
+    db_head.setWordWrap(True);dbv.addWidget(db_head)
+    db_fields=doubao_fields('doubao')
+    db_rows=[]
+    for i,field in enumerate(db_fields,1):
+        row=QHBoxLayout()
+        lab=QLabel('<b>%d. %s</b>'%(i,field['label']));lab.setMinimumWidth(110);row.addWidget(lab)
+        edit=QLineEdit(field['value'] if field['copy'] else field['hint']);edit.setReadOnly(True)
+        if not field['copy']:edit.setStyleSheet('color:#666')
+        row.addWidget(edit,1)
+        if field['copy']:
+            cp=QPushButton('複製');cp.setMinimumWidth(76);row.addWidget(cp)
+            db_rows.append((field,cp))
+        dbv.addLayout(row)
+    db_actions=QHBoxLayout()
+    db_open=QPushButton('打開豆包');db_open.setVisible(bool(doubao_app_path()))
+    db_seq=QPushButton('');db_seq.setMinimumWidth(260)
+    db_actions.addWidget(db_open);db_actions.addWidget(db_seq,1);dbv.addLayout(db_actions)
+    db_status=QLabel('');db_status.setWordWrap(True);db_status.setStyleSheet('color:#555');dbv.addWidget(db_status)
+    db.setVisible(False);v.addWidget(db)
+
     c3=card(3,'Agent 真實回執（程式監聽，不需你回報）')
     c4=card(4,'阿蜥舉牌收尾（程式確認牌面已繪製）')
+    rule_tip=QLabel('');rule_tip.setWordWrap(True);rule_tip.setTextFormat(Qt.RichText);rule_tip.setVisible(False)
+    v.addWidget(rule_tip)
 
-    preview=QPlainTextEdit();preview.setReadOnly(True);preview.setMaximumHeight(150);preview.setVisible(False)
+    preview=QPlainTextEdit();preview.setReadOnly(True);preview.setMaximumHeight(135);preview.setVisible(False)
     v.addWidget(preview)
     toggle=QCheckBox('顯示要貼進 Agent 的配置內容');v.addWidget(toggle)
 
     bottom=QHBoxLayout()
-    diag=QPushButton('通知收件診斷');assist=QPushButton('複製「請 Agent 協助」全文');close=QPushButton('關閉')
-    for b in (diag,assist):bottom.addWidget(b)
+    diag=QPushButton('通知收件診斷');assist=QPushButton('複製「請 Agent 協助」全文')
+    rule_btn=QPushButton('複製豆包長期規則');rule_btn.setVisible(False)
+    close=QPushButton('關閉')
+    for b in (diag,assist,rule_btn):bottom.addWidget(b)
     bottom.addStretch(1);bottom.addWidget(close);v.addLayout(bottom)
 
     st={'key':combo.currentData(),'l1':None,'l2':False,'l3':False,'l4':False,
-        'deadline':0,'token':'','manual':False,'waiting':False}
+        'deadline':0,'token':'','manual':False,'waiting':False,'seq':0}
     timer=QTimer(q);timer.setInterval(700);timer.start()
+    copy_fields=[f for f in db_fields if f['copy']]
 
     def paint(c,color,text):
         c['light'].setStyleSheet('color:'+color+';font-size:22px')
@@ -244,10 +330,50 @@ def show(parent,first=False):
         bar.setValue(done)
         summary.setText('目前完成 %d/4 步'%done+(('　連動完成，收工。') if done==4 else ''))
 
+    def copy_field(field,button=None):
+        QApplication.clipboard().setText(field['value'])
+        if button is not None:button.setText('已複製 ✓')
+
+    def copy_seq():
+        idx=st['seq'];total=len(copy_fields)
+        if idx>=total:return
+        field,button=db_rows[idx]
+        copy_field(field,button)
+        st['seq']=idx+1
+        if st['seq']<total:
+            nxt=copy_fields[st['seq']]
+            db_status.setText('第 %d/%d 項已複製：%s。到豆包對應格子按 Ctrl+V；貼好再按「複製下一項：%s」。'
+                              %(st['seq'],total,field['label'],nxt['label']))
+            db_seq.setText('複製第 %d 項：%s'%(st['seq']+1,nxt['label']))
+        else:
+            db_status.setText('4 項都複製好了。請在豆包按「保存」→ 按「啟用」→ 點 axi 確認「包含的操作」有 '
+                              'axi_notify、axi_deleted、axi_verify；然後按第 3 步「複製驗證指令」。')
+            db_seq.setText('4 項都已複製 ✓');db_seq.setEnabled(False)
+            st['l2']=True
+            paint(c2,GREEN,'綠燈：4 個欄位都已複製完成。請在豆包按「保存」→「啟用」，再按第 3 步「複製驗證指令」。')
+            bump()
+
+    def seq_clicked():
+        if st['seq']==0 and doubao_app_path():open_doubao()
+        copy_seq()
+
+    def reset_db():
+        st['seq']=0
+        for field,button in db_rows:
+            button.setText('複製');button.setEnabled(True)
+        db_seq.setEnabled(True)
+        has_app=bool(doubao_app_path());db_open.setVisible(has_app)
+        db_seq.setText(('打開豆包並複製第 1 項' if has_app else '複製第 1 項')+'：伺服器名稱 axi')
+        db_status.setText('先按上方按鈕打開豆包，左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；'
+                          '再照 1–4 項逐格複製貼上。')
+
     def reset(key):
-        st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False)
+        st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False,seq=0)
         for c in (c1,c2,c3,c4):paint(c,GRAY,'待開始');c['btn'].setVisible(False)
-        preview.setPlainText('');bump()
+        preview.setPlainText('');rule_tip.setVisible(False);rule_btn.setVisible(key in ('doubao','other'))
+        db.setVisible(key=='doubao')
+        if key=='doubao':reset_db()
+        bump()
 
     def probe():
         key=st['key']
@@ -267,13 +393,16 @@ def show(parent,first=False):
 
     def configured():
         key=st['key'];name=NAMES[key]
+        if key=='doubao':
+            preview.setPlainText(doubao_form(key))
+            if not st.get('l2'):
+                paint(c2,AMBER,'配置已備好，還沒貼進豆包。按下方 1–4 項逐格「複製 → 貼上」，4 項貼完才會亮綠燈。')
+            bump();return True
         if _manual(key):
-            text=doubao_form(key) if key=='doubao' else _wizard_config_text(key)
+            text=_wizard_config_text(key)
             QApplication.clipboard().setText(text);preview.setPlainText(text)
             st['l2']=True
-            how=('豆包工作：左側「技能·連接器·夥伴」→ 插件 → 右上「+ 添加」→「新建自定義連接器」→ 傳輸類型選 STDIO，'
-                 '把命令與參數貼上（環境變數留空）→ 儲存 → 啟用 → 點名稱確認「包含的操作」有 3 個工具。'
-                 ) if key=='doubao' else ('在 '+name+' 的 MCP／連接器管理頁新增 axi（stdio），貼上已複製的配置，儲存並啟用。')
+            how='在 '+name+' 的 MCP／連接器管理頁新增 axi（stdio），貼上已複製的配置，儲存並啟用。'
             paint(c2,GREEN,'綠燈：配置已產生並複製到剪貼簿。<br>'+how)
         else:
             target,rule=locations(home)[key]
@@ -294,7 +423,7 @@ def show(parent,first=False):
                 paint(c2,RED,'紅燈：配置沒寫進去。<br>原因：'+html.escape((str(exc) or exc.__class__.__name__)[:220])+
                       '<br>按右邊「重試寫入」；或改用「複製協助全文」讓 Agent 自己接。')
                 c2['btn'].setText('重試寫入');c2['btn'].setVisible(True)
-        preview.setPlainText((doubao_form(key) if key=='doubao' else _wizard_config_text(key)))
+        preview.setPlainText(_wizard_config_text(key))
         bump();return st['l2']
 
     def begin_verify():
@@ -313,7 +442,11 @@ def show(parent,first=False):
         timer.start()
         if not probe():return
         if not configured():return
-        if _manual(st['key']):
+        key=st['key']
+        if key=='doubao':
+            paint(c3,GRAY,'先在豆包按「保存」→「啟用」，確認「包含的操作」有 3 個工具，再按右邊「複製驗證指令」，貼進豆包的新對話送出；這裡會自動變綠。')
+            c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
+        elif _manual(key):
             paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
             c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         else:
@@ -328,6 +461,10 @@ def show(parent,first=False):
                 paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
             st['l3']=True;st['l4']=True;st['waiting']=False
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
+            if key=='doubao':
+                rule_tip.setText('<b>最後一步：</b>按右下「複製豆包長期規則」，貼進豆包對話送出一次，'
+                                 '之後完成任務、失敗或需要確認時才會主動舉牌。')
+                rule_tip.setVisible(True)
             setup['seen']=True;_wizard_save(parent)
             bump();return
         if label.startswith('已收到'):
@@ -347,6 +484,19 @@ def show(parent,first=False):
         if st['key']==combo.currentData():return
         reset(combo.currentData());setup['agent']=st['key'];_wizard_save(parent)
 
+    def open_db_clicked():
+        if open_doubao():db_status.setText('已幫你打開豆包。左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；再照上方 1–4 項貼上。')
+        else:db_status.setText('找不到豆包程式，請手動切到豆包工作；再照上方 1–4 項貼上。')
+
+    def copy_rule_clicked():
+        QApplication.clipboard().setText(long_rule_text(st['key']))
+        rule_tip.setText('已複製長期規則（'+NAMES[st['key']]+'）。貼進豆包對話送出，讓它記住即可。')
+        rule_tip.setVisible(True)
+
+    for field,button in db_rows:
+        button.clicked.connect(lambda _c=False,f=field,b=button:copy_field(f,b))
+    db_open.clicked.connect(open_db_clicked)
+    db_seq.clicked.connect(seq_clicked)
     c1['btn'].clicked.connect(lambda:(probe() and configured()))
     c2['btn'].clicked.connect(configured)
     c3['btn'].clicked.connect(begin_verify)
@@ -355,10 +505,11 @@ def show(parent,first=False):
     toggle.toggled.connect(lambda on:preview.setVisible(on))
     diag.clicked.connect(lambda:guide.show_diagnostics(parent))
     assist.clicked.connect(lambda:QApplication.clipboard().setText(assistance(st['key'])))
+    rule_btn.clicked.connect(copy_rule_clicked)
     close.clicked.connect(q.accept)
     timer.timeout.connect(tick)
 
-    reset(start)
+    reset(start_key)
     q.finished.connect(timer.stop)
     QTimer.singleShot(400,start)
     q.exec()

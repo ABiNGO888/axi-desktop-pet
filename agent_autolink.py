@@ -134,13 +134,7 @@ def config_text(key, python=None, home=None):
 
 
 def doubao_form(python=None, home=None):
-    entry = server_entry('doubao', python, home)
-    args = ' '.join(('"' + a + '"') if (' ' in a or '\t' in a) else a for a in entry['args'])
-    return ('伺服器名稱：axi\n'
-            '傳輸類型：STDIO（連接本機執行的程式）\n'
-            '運行命令：' + entry['command'] + '\n'
-            '參數：' + args + '\n'
-            '環境變數：留空\n')
+    return ac.doubao_form('doubao', base=BASE, python=python)
 
 
 # ---------- 寫入 ----------
@@ -241,21 +235,24 @@ def show(parent, first=False):
 
     dlg = QDialog(parent)
     dlg.setWindowTitle('阿蜥｜多 Agent 永久聯動' if not first else '阿蜥｜一次設定，永久生效')
-    dlg.resize(760, 620)
+    dlg.resize(760, 640)
     root = QVBoxLayout(dlg)
 
     head = QLabel('<b>設定一次，以後開機不用再設。</b><br>'
-                  '每個 Agent 的連線都指向同一個穩定入口；阿蜥啟動時會自動檢查並修好舊路徑，'
-                  '版本升級也不用重設。支援同時連多個 Agent。')
+                  'WorkBuddy、Claude Code、Codex 等可寫設定檔的 Agent 會由程式一鍵寫好；'
+                  '豆包工作沒有本機設定檔，按「一鍵接入豆包」逐格複製貼上 4 次就能完成。'
+                  '所有連線都指向同一個穩定入口，版本升級免重設。')
     head.setWordWrap(True)
     root.addWidget(head)
 
     bar = QHBoxLayout()
-    btn_all = QPushButton('一鍵設定全部 Agent')
-    btn_all.setMinimumWidth(190)
+    btn_all = QPushButton('一鍵連接（自動寫入）')
+    btn_all.setMinimumWidth(180)
+    btn_doubao = QPushButton('一鍵接入豆包')
+    btn_doubao.setMinimumWidth(130)
     btn_refresh = QPushButton('重新檢查')
     btn_adv = QPushButton('進階：單一 Agent 驗證精靈')
-    bar.addWidget(btn_all); bar.addWidget(btn_refresh); bar.addWidget(btn_adv); bar.addStretch(1)
+    bar.addWidget(btn_all); bar.addWidget(btn_doubao); bar.addWidget(btn_refresh); bar.addWidget(btn_adv); bar.addStretch(1)
     root.addLayout(bar)
 
     note = QLabel('')
@@ -275,7 +272,10 @@ def show(parent, first=False):
         copy = QPushButton('複製設定'); copy.setVisible(False); h.addWidget(copy)
         root.addWidget(f)
         rows[key] = {'light': light, 'state': state, 'copy': copy, 'chk': chk, 'text': ''}
-        copy.clicked.connect(lambda _c=False, k=key: QApplication.clipboard().setText(rows[k]['text']))
+        if key == 'doubao':
+            copy.clicked.connect(lambda _c=False: (dlg.accept(), QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao'))))
+        else:
+            copy.clicked.connect(lambda _c=False, k=key: QApplication.clipboard().setText(rows[k]['text']))
 
     out = QPlainTextEdit(); out.setReadOnly(True); out.setMaximumHeight(110)
     root.addWidget(out)
@@ -293,7 +293,12 @@ def show(parent, first=False):
             row['light'].setStyleSheet('color:' + color + ';font-size:18px')
             extra = ''
             if r['status'] == 'manual':
-                extra = '（在 Agent 的 MCP／連接器管理頁新增 axi，貼上設定，啟用一次即可）'
+                if key == 'doubao':
+                    extra = '（沒有本機設定檔：按右邊「一鍵接入豆包」，照 4 格複製貼上，啟用一次即可）'
+                    row['copy'].setText('一鍵接入豆包')
+                else:
+                    extra = '（在 Agent 的 MCP／連接器管理頁新增 axi，貼上設定，啟用一次即可）'
+                    row['copy'].setText('複製設定')
                 row['copy'].setVisible(True)
                 row['text'] = r['detail']
             elif r['status'] == 'absent':
@@ -306,7 +311,7 @@ def show(parent, first=False):
             if r.get('changed'):
                 changed.append(NAMES[key])
         note.setText(('已自動設定／修復：<b>' + '、'.join(changed) + '</b>。' if changed else '全部已是最新設定，未改動任何檔案。') +
-                     '<br>手動類型（豆包／其他）只需設定一次，之後驗證記錄會保留。')
+                     '<br>豆包／其他 Agent 沒有可寫的本機設定檔：豆包請按「一鍵接入豆包」，其他按「複製設定」貼一次，之後驗證記錄會保留。')
         return changed
 
     def run(apply=True):
@@ -325,7 +330,11 @@ def show(parent, first=False):
             if hasattr(parent, '_save_agent_setup'):
                 parent._save_agent_setup()
 
+    def open_doubao_wizard():
+        dlg.accept(); QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao'))
+
     btn_all.clicked.connect(lambda: run(True))
+    btn_doubao.clicked.connect(open_doubao_wizard)
     btn_refresh.clicked.connect(lambda: run(False))
     btn_adv.clicked.connect(lambda: __import__('agent_connect').show(parent))
     btn_close.clicked.connect(dlg.accept)
