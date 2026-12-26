@@ -128,8 +128,8 @@ def recovery_prompt(key):
     config_text=_wizard_config_text(key)
     if key=='doubao':
         return ('【阿蜥豆包連接器找不到時的修復步驟】\n'
-                '1. 打開豆包「技能 · 連接器 · 夥伴」→「插件」右上「管理」→「連接器」找到 axi。\n'
-                '2. 確認傳輸類型是 HTTP、伺服器 URL 與下方一致（阿蜥要保持開啟）、自定義 Headers 留空，並打開 axi 的啟用開關；點進去確認包含的操作有 3 個工具。\n'
+                '1. 打開豆包左側「插件 · 技能」→「插件」頁右上「管理」找到 axi（也可在新對話輸入 @axi 選取）。\n'
+                '2. 確認傳輸類型是 HTTP、伺服器 URL 與下方一致（阿蜥要保持開啟）、自定義 Headers 留空；如列表有啟用開關就打開，點進去確認包含的操作有 3 個工具。\n'
                 '3. 對話必須在「本地電腦」模式；舊對話通常不會載入新工具，請關掉舊對話，建立全新對話，必要時輸入 @axi 選取。\n'
                 '4. 回阿蜥按「重新產生驗證碼」，把新指令貼進新對話送出。\n'
                 '本機應有的連接器設定：\n'+config_text+'\n'
@@ -366,11 +366,11 @@ def show(parent,first=False,prefer=None):
                               %(st['seq'],total,field['label'],nxt['label']))
             db_seq.setText('複製第 %d 項：%s'%(st['seq']+1,nxt['label']))
         else:
-            db_status.setText('%d 項都複製好了。請在豆包把「傳輸類型」選 HTTP、「自定義 Headers」留空，按「保存」→ 打開 axi 的啟用開關 → '
+            db_status.setText('%d 項都複製好了。請在豆包把「傳輸類型」選 HTTP、「自定義 Headers」留空，按「保存」（如列表有啟用開關就打開）→ '
                               '點 axi 確認「包含的操作」有 axi_notify、axi_deleted、axi_verify；然後按第 3 步「複製驗證指令」。'%total)
             db_seq.setText('%d 項都已複製 ✓'%total);db_seq.setEnabled(False)
             st['l2']=True
-            paint(c2,GREEN,'綠燈：名稱和本機地址都已複製好。請在豆包選 HTTP、Headers 留空 →「保存」→「啟用」，再按第 3 步「複製驗證指令」。')
+            paint(c2,GREEN,'綠燈：名稱和本機地址都已複製好。請在豆包選 HTTP、Headers 留空 →「保存」（如有啟用開關就打開），再按第 3 步「複製驗證指令」。')
             bump()
 
     def seq_clicked():
@@ -384,7 +384,7 @@ def show(parent,first=False,prefer=None):
         db_seq.setEnabled(True)
         has_app=bool(doubao_app_path());db_open.setVisible(has_app)
         db_seq.setText(('打開豆包並複製第 1 項' if has_app else '複製第 1 項')+'：服务器名称 axi')
-        db_status.setText('先按上方按鈕打開豆包，左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；'
+        db_status.setText('先按上方按鈕打開豆包，左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」；'
                           '傳輸類型選 HTTP，再照 1–4 項貼（只有名稱和 URL 需要貼，Headers 留空）。')
 
     def reset(key):
@@ -464,7 +464,7 @@ def show(parent,first=False,prefer=None):
         if not configured():return
         key=st['key']
         if key=='doubao':
-            paint(c3,GRAY,'先在豆包按「保存」→ 打開 axi 的啟用開關（傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
+            paint(c3,GRAY,'先在豆包按「保存」（如有啟用開關就打開；傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
             c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         elif _manual(key):
             paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
@@ -505,7 +505,7 @@ def show(parent,first=False,prefer=None):
         reset(combo.currentData());setup['agent']=st['key'];_wizard_save(parent)
 
     def open_db_clicked():
-        if open_doubao():db_status.setText('已幫你打開豆包。左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
+        if open_doubao():db_status.setText('已幫你打開豆包。左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
         else:db_status.setText('找不到豆包程式，請手動切到豆包工作；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
 
     def copy_rule_clicked():

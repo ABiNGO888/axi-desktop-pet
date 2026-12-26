@@ -97,8 +97,10 @@ class DoubaoAgentTests(unittest.TestCase):
 
     def test_doubao_instructions_point_at_official_entry(self):
         text = gd.instructions('doubao')
-        for needle in ('技能', '新建自定義連接器', 'HTTP', '服务器 URL', '包含的操作'):
+        for needle in ('插件 · 技能', '新建自定義連接器', 'HTTP', '服务器 URL', '包含的操作'):
             self.assertIn(needle, text)
+        for gone in ('夥伴', '技能 · 連接器', '技能·連接器'):
+            self.assertNotIn(gone, text)
         self.assertNotIn('STDIO', text)
 
 
