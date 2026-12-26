@@ -452,6 +452,8 @@ def show(parent,first=False,prefer=None):
 
     def begin_verify():
         key=st['key']
+        if notify.verification_state(key).startswith('已驗證'):
+            tick();return
         notify.reset_verification(key)
         record=notify.start_verification(key,name=NAMES[key])
         st['token']=record['token'];st['waiting']=True;st['deadline']=time.time()+180
@@ -468,8 +470,12 @@ def show(parent,first=False,prefer=None):
         if not configured():return
         key=st['key']
         if key=='doubao':
-            paint(c3,GRAY,'先在豆包按「保存」（如有啟用開關就打開；傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
-            c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
+            if notify.verification_state(key).startswith('已驗證'):
+                paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
+                c3['btn'].setVisible(False)
+            else:
+                paint(c3,GRAY,'先在豆包按「保存」（如有啟用開關就打開；傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
+                c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         elif _manual(key):
             paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
             c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
@@ -487,6 +493,7 @@ def show(parent,first=False,prefer=None):
                 st['l2']=True
                 paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按複製按鈕。')
             st['l3']=True;st['l4']=True;st['waiting']=False
+            c3['btn'].setVisible(False)
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
             if key=='doubao':
                 rule_tip.setText('<b>最後一步：</b>按右下「複製豆包長期規則」，貼進豆包對話送出一次，'
