@@ -2,7 +2,8 @@
 
 This release replaces the five-step self-report wizard with a one-choice flow whose
 lights are driven by the program itself, and adds 豆包工作 (Doubao Work) as a
-supported Agent through its official STDIO custom connector.
+supported Agent through AXI's loopback HTTP MCP endpoint (two paste fields:
+server name + URL).
 
   1. 豆包 is a first-class Agent: registered, probed, notified, verified;
   2. the wizard no longer asks the user to confirm what only the Agent knows;
@@ -16,9 +17,14 @@ from pathlib import Path
 
 import agent_connect as ac
 import agent_guide as gd
+import mcp_http
 import task_notify as tn
 
 BASE = Path(__file__).resolve().parent
+
+
+def tearDownModule():
+    mcp_http.stop()
 
 
 class DoubaoAgentTests(unittest.TestCase):
@@ -31,21 +37,23 @@ class DoubaoAgentTests(unittest.TestCase):
 
     def test_doubao_form_matches_connector_dialog(self):
         form = ac.doubao_form('doubao')
-        for field in ('伺服器名稱：axi', 'STDIO', '運行命令：',
-                      '參數 1：', '參數 2：--agent doubao', '環境變數：留空'):
+        for field in ('服务器名称：axi', '传输类型：HTTP', '服务器 URL：http://127.0.0.1:',
+                      '自定义 Headers：留空'):
             self.assertIn(field, form)
-        self.assertNotIn('agent_mcp.py --agent doubao', form)  # args must remain separate fields
+        for gone in ('STDIO', '運行命令', '參數 1', '參數 2', '環境變數'):
+            self.assertNotIn(gone, form)
 
     def test_doubao_fields_are_paste_ready_one_by_one(self):
         fields = ac.doubao_fields('doubao')
         copyable = [f['value'] for f in fields if f['copy']]
-        self.assertEqual(len(copyable), 4)
+        self.assertEqual(len(copyable), 2)
         self.assertEqual(copyable[0], 'axi')
-        self.assertTrue(copyable[1].lower().endswith('python.exe') or 'python' in copyable[1].lower())
-        self.assertIn(Path(copyable[2]).name, ('axi_mcp_stable.py', 'agent_mcp.py'))
-        self.assertEqual(copyable[3], '--agent doubao')
-        self.assertEqual(ac.doubao_fields()[0]['copy'], True)
-        self.assertFalse(ac.doubao_fields()[1]['copy'])
+        self.assertEqual(copyable[1], ac.doubao_url())
+        self.assertTrue(copyable[1].startswith('http://127.0.0.1:'))
+        self.assertTrue(copyable[1].endswith('/mcp'))
+        self.assertEqual(fields[1]['value'], 'HTTP')
+        self.assertFalse(fields[1]['copy'])
+        self.assertFalse(fields[3]['copy'])
 
     def test_doubao_source_has_its_own_filter(self):
         self.assertFalse(tn.accepted({'source': '豆包工作', 'status': 'completed'},
@@ -54,10 +62,16 @@ class DoubaoAgentTests(unittest.TestCase):
                                     {'sources': {'other': False}}))
         self.assertIn('source 填 豆包工作', ac.long_rule_text('doubao'))
 
-    def test_doubao_server_is_bound_to_its_own_agent(self):
-        entry = ac.server(key='doubao')
-        self.assertEqual(entry['args'][-2:], ['--agent', 'doubao'])
-        self.assertTrue(entry['command'].lower().endswith('python.exe') or 'python' in entry['command'].lower())
+    def test_doubao_http_endpoint_is_loopback_and_complete(self):
+        info = mcp_http.ensure_running()
+        self.assertTrue(info['url'].startswith('http://127.0.0.1:'))
+        self.assertTrue(info['url'].endswith('/mcp'))
+        self.assertTrue(mcp_http.probe(info['url']))
+        listed = mcp_http.rpc('tools/list', {}, url_value=info['url'], request_id=9)
+        names = {t['name'] for t in listed['result']['tools']}
+        self.assertEqual(names, {'axi_notify', 'axi_deleted', 'axi_verify'})
+        listed_notification = mcp_http.rpc('notifications/initialized', None, url_value=info['url'], request_id=None)
+        self.assertEqual(listed_notification, {})  # notifications return 202 with empty body
 
     def test_doubao_probe_exposes_all_three_tools(self):
         self.assertTrue(gd.probe(agent='doubao'))
@@ -83,8 +97,9 @@ class DoubaoAgentTests(unittest.TestCase):
 
     def test_doubao_instructions_point_at_official_entry(self):
         text = gd.instructions('doubao')
-        for needle in ('技能', '新建自定義連接器', 'STDIO', '包含的操作'):
+        for needle in ('技能', '新建自定義連接器', 'HTTP', '服务器 URL', '包含的操作'):
             self.assertIn(needle, text)
+        self.assertNotIn('STDIO', text)
 
 
 class WizardRedesignTests(unittest.TestCase):

@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import mcp_http
 import task_notify
 
 BASE = Path(__file__).resolve().parent
@@ -30,15 +31,19 @@ def shell_command(parts, windows=None):
 
 
 def configuration(agent, python=None, base=BASE, windows=None):
+    if agent == 'doubao':
+        try:
+            url = mcp_http.ensure_running().get('url') or mcp_http.current_url()
+        except Exception:
+            url = mcp_http.current_url()
+        return json.dumps({'server_name':'axi','transport':'HTTP','url':url,'headers':{}},ensure_ascii=False,indent=2)
     python = python or sys.executable
-    script = str(mcp_script(base) if agent == 'doubao' else Path(base) / 'agent_mcp.py')
+    script = str(Path(base) / 'agent_mcp.py')
     args=[script,'--agent',agent]
     if agent == 'claude':
         return shell_command(['claude','mcp','add','--transport','stdio','--scope','user','axi','--',python,*args], windows)
     if agent == 'codex':
         return shell_command(['codex','mcp','add','axi','--',python,*args], windows)
-    if agent == 'doubao':
-        return json.dumps({'server_name':'axi','transport':'STDIO','command':python,'args':args,'env':{}},ensure_ascii=False,indent=2)
     return json.dumps({'mcpServers': {'axi': {'command':python,'args':args}}}, ensure_ascii=False, indent=2)
 
 
@@ -63,14 +68,15 @@ def persistence_instructions(agent):
         'workbuddy': 'WorkBuddy 桌面版：左側「項目／專案」→ 專案配置 →「指令」，追加下方規則，儲存，並在該專案內開新任務。確認專案允許 axi 連接器。專案以外的任務不保證繼承；有使用者級長期規則時可另設。沒有入口就使用下方協助指令。',
         'claude': 'Claude Code：可將規則加入使用者 ~/.claude/CLAUDE.md（跨專案）或專案 CLAUDE.md；保留既有內容。',
         'codex': 'Codex：可將規則加入使用者 ~/.codex/AGENTS.md（跨專案）或專案 AGENTS.md；保留既有內容。',
-        'doubao': '豆包工作：左側「技能·連接器·夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」，傳輸類型選 STDIO。建立後必須按「啟用」，再點名稱查看「包含的操作」要出現三個 axi 工具；開關本身不代表工具已載入。之後每個新對話都會帶上此連接器。',
+        'doubao': '豆包工作：左側「技能·連接器·夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」，伺服器名稱填 axi、傳輸類型選 HTTP、伺服器 URL 填阿蜥提供的本機位址（阿蜥開啟時會自動運行）、自定義 Headers 留空。建立後必須打開啟用開關，再點名稱查看「包含的操作」要出現三個 axi 工具；開關本身不代表工具已載入。對話需使用「本地電腦」模式；找不到工具時在新對話輸入 @axi 選取。',
         'other': '其他 Agent：尋找自訂指令、記憶、專案規則或工作流程；不支援持久規則時，每次新工作階段需貼入規則。',
     }
     return common+'\n'+places[agent]
 
 
 def assistance_prompt(agent):
-    return (f'我已安裝阿蜥桌寵，請協助我在本機 {AGENTS[agent]} 接入 axi MCP（stdio）。'
+    transport = 'HTTP（本機位址）' if agent == 'doubao' else 'stdio'
+    return (f'我已安裝阿蜥桌寵，請協助我在本機 {AGENTS[agent]} 接入 axi MCP（{transport}）。'
             '請先檢查你的客戶端是否支援本地 MCP、長期指令或任務 Hook；若無法存取我的電腦，請提供我可以自行操作的步驟。'
             '以下是阿蜥依本機路徑生成的配置，請不要覆蓋其他服務；修改前請先告知並取得我的同意。\n'
             +configuration(agent)+'\n接通後請協助儲存以下長期規則：\n'+routine_prompt(agent)
@@ -79,11 +85,14 @@ def assistance_prompt(agent):
             +'\n不要將普通回答結束視為任務完成；不要宣稱已連動；正式驗證須回到阿蜥一鍵連動中心使用 axi_verify。請核對工具回執的 mailbox 與阿蜥通知收件診斷的資料夾相同，並告知長期規則作用範圍。')
 
 def probe(python=None, base=BASE, agent=None):
-    """Check this package's stdio tool discovery, not an external Agent connection.
+    """Check this package's local tool discovery, not an external Agent connection.
     Pass agent to verify that the agent-bound server exposes axi_verify as well.
+    Doubao uses AXI's loopback HTTP endpoint; other agents use the stdio tool.
     """
     if agent is not None and agent not in task_notify.AGENT_NAMES:
         raise ValueError("unknown Agent key")
+    if agent == 'doubao':
+        return mcp_http.probe()
     reqs = [{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'axi-local-check','version':'1'}}}, {'jsonrpc':'2.0','method':'notifications/initialized'}, {'jsonrpc':'2.0','id':2,'method':'tools/list'}]
     cmd=[python or sys.executable, str(Path(base)/'agent_mcp.py')] + (['--agent',agent] if agent else [])
     proc = subprocess.run(cmd,input='\n'.join(json.dumps(r) for r in reqs)+'\n',encoding='utf-8',capture_output=True,timeout=5,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
@@ -100,12 +109,12 @@ def instructions(agent):
     if agent == 'workbuddy':
         return '1. 開啟 WorkBuddy，確認執行位置是「這台電腦」而非雲電腦，進入「連接器 / MCP」管理，選擇自訂連接器或 Add MCP。\n2. 複製下方 JSON，加入 axi 服務，使用本機 stdio 模式。已有其他服務時只合併 axi 項，不要覆蓋。儲存並重新載入。'
     if agent == 'doubao':
-        return ('1. 開啟豆包工作客戶端（必須用「本地電腦」，自訂連接器只在本地電腦可用）。\n'
-                '2. 阿蜥已把 4 個要貼的欄位準備好：在阿蜥連動視窗按「打開豆包並複製第 1 項」，再依序貼上。\n'
-                '3. 豆包左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」。\n'
-                '   伺服器名稱貼 axi；傳輸類型選 STDIO；運行命令、參數 1、參數 2 各貼一次；環境變數留空，按「保存」。\n'
-                '4. 在連接器列表按「啟用」，再點 axi 查看「包含的操作」：要看到 axi_notify、axi_deleted、axi_verify 三個工具才代表載入成功。\n'
-                '5. 回阿蜥按「複製驗證指令」，貼進豆包的新對話送出；看到阿蜥舉牌即完成。最後按「複製豆包長期規則」貼給豆包一次，日後完成任務才會主動舉牌。')
+        return ('1. 開啟豆包工作客戶端，對話模式選「本地電腦」；阿蜥保持開啟，本機 HTTP 連接服務會自動運行。\n'
+                '2. 阿蜥連動視窗已備好 2 個要貼的值：按「打開豆包並複製第 1 項：服务器名称 axi」，再按「複製第 2 項：服务器 URL」。\n'
+                '3. 豆包左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」：\n'
+                '   服务器名称貼 axi；傳輸類型選 HTTP；服务器 URL 貼本機位址；自定義 Headers 留空，按「保存」。\n'
+                '4. 打開 axi 的啟用開關，再點 axi 查看「包含的操作」：要看到 axi_notify、axi_deleted、axi_verify 三個工具才代表載入成功。\n'
+                '5. 回阿蜥按「複製驗證指令」，貼進豆包的新對話送出（必要時輸入 @axi 選取）；看到阿蜥舉牌即完成。最後按「複製豆包長期規則」貼給豆包一次，日後完成任務才會主動舉牌。')
     if agent in ('claude','codex'):
         return f'1. 確定本機已安裝 {AGENTS[agent]} CLI。Windows 開啟 PowerShell，Mac 開啟終端機。\n2. 複製並執行下方指令，再執行 '+('claude mcp list' if agent=='claude' else 'codex mcp list')+' 檢查 axi；重新開啟 Agent 工作階段。若已有 axi，先在 Agent 中確認或更新舊設定，不要重複新增。'
     return '1. 在本機 Agent 的設定中找到自訂 MCP 服務，選擇 stdio（本地命令）。\n2. 合併下方 JSON；如果介面分開要求 command 與 args，填入對應欄位。若不支援 MCP，但可執行本機指令，改用下方腳本。'
@@ -121,7 +130,7 @@ def show_diagnostics(parent):
     d=QDialog(parent);d.setWindowTitle('阿蜥｜通知收件診斷');d.resize(680,400);v=QVBoxLayout(d)
     box=QPlainTextEdit();box.setReadOnly(True);v.addWidget(box)
     def refresh():
-        lines=['目前執行版本：V2.6.17','安裝位置：'+str(BASE),'Python：'+sys.executable,task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
+        lines=['目前執行版本：V2.6.17','安裝位置：'+str(BASE),'Python：'+sys.executable,'豆包本機 MCP：'+mcp_http.current_url(),task_notify.diagnostics(parent.cfg.get('agent_notifications',{})), '目前舉牌：'+str(getattr(parent,'_task_text','') if getattr(parent,'_task_active',False) else '無'),'未收到：請檢查 Agent 實際工具呼叫及回執 mailbox。收到未顯示：檢查來源、狀態、舊牌及語音對話。']
         box.setPlainText('\n'.join(lines))
     for label,cb in [('重新整理',refresh),('複製診斷紀錄',lambda:QApplication.clipboard().setText(box.toPlainText()))]:
         b=QPushButton(label);b.clicked.connect(cb);v.addWidget(b)

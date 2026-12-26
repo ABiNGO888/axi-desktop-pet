@@ -3037,19 +3037,32 @@ class PetWindow(QWidget):
             self.cfg['agent_autolink']['last_report'] = {
                 k: {'status': r['status'], 'path': r['path']} for k, r in report.items()}
             setup = self.cfg.setdefault('agent_setup', {})
-            fresh = not setup.get('seen') and not setup.get('prompted')
+            was_seen = bool(setup.get('seen'))
+            fresh = not was_seen and not setup.get('prompted')
             auto_ready = any(r['status'] in ('ok', 'repaired') for r in report.values())
-            if fresh and not auto_ready:
-                from agent_connect import doubao_app_path
-                if doubao_app_path():
-                    # 首次啟動、沒有可自動寫入的 Agent，但偵測到豆包：直接打開豆包接入助手一次。
-                    setup['prompted'] = True
-                    self._save_agent_setup()
-                    QTimer.singleShot(700, lambda: self._agent_connect(prefer='doubao'))
+            prompt_doubao = False
+            from agent_connect import doubao_app_path
+            from task_notify import verification_state
+            if fresh and not auto_ready and doubao_app_path():
+                # 首次啟動、沒有可自動寫入的 Agent，但偵測到豆包：直接打開豆包接入助手一次。
+                setup['prompted'] = True
+                setup['doubao_http_prompted'] = True
+                prompt_doubao = True
+            elif (was_seen
+                  and doubao_app_path()
+                  and not setup.get('doubao_http_prompted')
+                  and not verification_state('doubao').startswith('已驗證')):
+                # 舊版升級上來的使用者：豆包已安裝但從未完成豆包驗證，主動打開新的 2 格 HTTP 接入助手一次。
+                setup['doubao_http_prompted'] = True
+                prompt_doubao = True
+            if fresh:
+                setup.setdefault('doubao_http_prompted', True)
             # 已設定過就萬年不再彈首次精靈；啟動自癒本身即視為已設定。
             if setup.get('seen') or auto_ready or changed:
                 setup['seen'] = True
             self._save_agent_setup()
+            if prompt_doubao:
+                QTimer.singleShot(700, lambda: self._agent_connect(prefer='doubao'))
             if changed:
                 print('AXI autolink: repaired ' + ', '.join(changed))
         except Exception as exc:
@@ -4309,6 +4322,13 @@ def main():
     _diag_log("START", VERSION_LABEL)
     cfg = load_config()
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
+    # 豆包工作的本机 HTTP MCP 端点：阿蜥开启期间自动监听 127.0.0.1，免去填脚本路径与参数。
+    try:
+        import mcp_http
+        info = mcp_http.start()
+        print('豆包本机连接地址：'+info['url'],flush=True)
+    except Exception as exc:
+        print('豆包本机连接服务未启动：%s'%exc,flush=True)
     # 默认开机自启；只有用户在托盘菜单关掉才会关闭。失败不影响主程序运行。
     try:
         ok,msg=autostart.sync(bool(cfg.get('autostart',{}).get('enabled',True)))
@@ -4323,6 +4343,8 @@ def main():
     win.setWindowTitle(VERSION_LABEL)
     win.show()
     app.aboutToQuit.connect(win._shutdown_head_voice)
+    try:app.aboutToQuit.connect(mcp_http.stop)
+    except Exception:pass
     sys.exit(app.exec())
 
 

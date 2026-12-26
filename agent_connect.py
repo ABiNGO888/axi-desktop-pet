@@ -2,6 +2,7 @@
 import json, os, shutil, sys, tempfile, time, subprocess, tomllib, re
 from pathlib import Path
 import agent_guide as guide
+import mcp_http
 import task_notify as notify
 
 NAMES={'workbuddy':'WorkBuddy 桌面版','doubao':'豆包工作','codebuddy':'WorkBuddy Code CLI','claude':'Claude Code','codex':'Codex','cursor':'Cursor','other':'其他 Agent'}
@@ -31,9 +32,15 @@ def server(base=guide.BASE,python=None,key=None):
     return {'command':str(python or sys.executable),'args':[str(Path(base).resolve()/'agent_mcp.py')]+(['--agent',key] if key else [])}
 
 
-def doubao_entry(base=guide.BASE,python=None,key='doubao'):
-    """Doubao's one-off connector uses the version-independent entry when available."""
-    return {'command':str(python or sys.executable),'args':[str(guide.mcp_script(base)),'--agent',key]}
+def doubao_url():
+    """Stable loopback HTTP endpoint hosted by AXI for Doubao's HTTP connector."""
+    try:
+        info = mcp_http.ensure_running()
+        if isinstance(info, dict) and info.get('url'):
+            return info['url']
+    except Exception:
+        pass
+    return mcp_http.current_url()
 
 _AXI_SCRIPTS = ('agent_mcp.py','axi_mcp_stable.py')
 def is_axi(value):
@@ -110,11 +117,23 @@ def install(key,home=None,base=guide.BASE,python=None):
     return '已配置 MCP'+('及使用者級長期規則' if rule else '；仍需在 Cursor 加入專案規則')+'。請重載 Agent 並完成真實任務驗證。'
 
 def verification_prompt(key,record):
-    extra=('請使用已啟用的 axi 連接器（必要時在對話框輸入 @axi 選取），' if key=='doubao' else '')
-    return (f'請在 {record.get("name",NAMES[key])} 的全新會話中{extra}實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。若找不到工具，請先確認 MCP 管理頁／連接器列表的 axi 已啟用，再建立新會話；仍找不到時請檢查配置中的 MCP 腳本路徑及 --agent '+key+'，重新載入 MCP 並建立新會話。收到 queued 後等阿蜥實際舉牌。')
+    extra=('請使用已啟用的 axi 連接器（必要時在對話框輸入 @axi 選取；確認對話在「本地電腦」模式），' if key=='doubao' else '')
+    if key=='doubao':
+        missing_hint='若找不到工具，請先確認豆包連接器列表的 axi 已啟用、傳輸類型是 HTTP、URL 與阿蜥顯示一致，再開新對話；'
+    else:
+        missing_hint='若找不到工具，請先確認 MCP 管理頁／連接器列表的 axi 已啟用，再建立新會話；仍找不到時請檢查配置中的 MCP 腳本路徑及 --agent '+key+'，重新載入 MCP 並建立新會話。'
+    return (f'請在 {record.get("name",NAMES[key])} 的全新會話中{extra}實際呼叫已配置的 MCP 工具 axi_verify，參數為 '+json.dumps({'token':record['token']})+'。這只是連線驗證，不是工作任務；不要使用 axi_notify、終端腳本或自行模擬回執。'+missing_hint+'收到 queued 後等阿蜥實際舉牌。')
 
 def recovery_prompt(key):
     config_text=_wizard_config_text(key)
+    if key=='doubao':
+        return ('【阿蜥豆包連接器找不到時的修復步驟】\n'
+                '1. 打開豆包「技能 · 連接器 · 夥伴」→「插件」右上「管理」→「連接器」找到 axi。\n'
+                '2. 確認傳輸類型是 HTTP、伺服器 URL 與下方一致（阿蜥要保持開啟）、自定義 Headers 留空，並打開 axi 的啟用開關；點進去確認包含的操作有 3 個工具。\n'
+                '3. 對話必須在「本地電腦」模式；舊對話通常不會載入新工具，請關掉舊對話，建立全新對話，必要時輸入 @axi 選取。\n'
+                '4. 回阿蜥按「重新產生驗證碼」，把新指令貼進新對話送出。\n'
+                '本機應有的連接器設定：\n'+config_text+'\n'
+                '請勿使用終端腳本、axi_notify 或文字模擬代替；必須由豆包真正呼叫 axi_verify。')
     return ('【阿蜥 MCP 工具找不到時的修復步驟】\n'
             '1. 打開 Agent 的 MCP 服務管理頁，找到 axi。確認服務已信任、已啟用，工具清單顯示 3/3。\n'
             '2. 若 MCP 頁面已顯示 3/3，但舊對話說找不到 axi_verify，通常是舊會話尚未載入新工具；關閉舊對話，直接建立全新會話。\n'
@@ -148,6 +167,8 @@ def _wizard_set(parent,key,**values):
     rec=_wizard_record(parent,key);rec.update(values);_wizard_save(parent);return rec
 
 def _wizard_config_text(key):
+    if key=='doubao':
+        return json.dumps({'server_name':'axi','transport':'HTTP','url':doubao_url(),'headers':{}},ensure_ascii=False,indent=2)
     entry=server(key=key)
     if key=='codex':
         return '[mcp_servers.axi]\ncommand = '+json.dumps(entry['command'])+'\nargs = '+json.dumps(entry['args'],ensure_ascii=False)+'\n'
@@ -157,15 +178,12 @@ def _wizard_config_text(key):
 GRAY='#9aa0a6';AMBER='#e6a23c';GREEN='#2fb344';RED='#e5484d'
 
 def doubao_fields(key='doubao',base=guide.BASE,python=None):
-    """Exact values for Doubao Work's 'new custom connector' dialog, one field per paste."""
-    entry=doubao_entry(base,python,key)
+    """Exact values for Doubao Work's 'new custom connector' HTTP dialog (2 paste fields)."""
     return [
-        {'label':'伺服器名稱','value':'axi','copy':True,'hint':'直接貼上'},
-        {'label':'傳輸類型','value':'STDIO','copy':False,'hint':'下拉選 STDIO（連接本機執行的程式）'},
-        {'label':'運行命令','value':entry['command'],'copy':True,'hint':'直接貼上'},
-        {'label':'參數 1','value':entry['args'][0],'copy':True,'hint':'先點「+ 添加」，再貼上'},
-        {'label':'參數 2','value':' '.join(entry['args'][1:]),'copy':True,'hint':'再點一次「+ 添加」，貼上第二條'},
-        {'label':'環境變數','value':'','copy':False,'hint':'留空，不用新增'},
+        {'label':'服务器名称','value':'axi','copy':True,'hint':'直接贴上'},
+        {'label':'传输类型','value':'HTTP','copy':False,'hint':'下拉选 HTTP（本机地址）'},
+        {'label':'服务器 URL','value':doubao_url(),'copy':True,'hint':'直接贴上'},
+        {'label':'自定义 Headers','value':'','copy':False,'hint':'留空，不用新增'},
     ]
 
 
@@ -237,6 +255,8 @@ def show(parent,first=False,prefer=None):
                                    QPlainTextEdit,QPushButton,QProgressBar,QFrame,QCheckBox,QLineEdit)
 
     home=Path.home()
+    try:mcp_http.ensure_running()
+    except Exception:pass
     setup=parent.cfg.setdefault('agent_setup',{})
     start_key=prefer if prefer in NAMES else (setup.get('agent') if setup.get('agent') in NAMES else 'workbuddy')
     q=QDialog(parent)
@@ -278,8 +298,8 @@ def show(parent,first=False,prefer=None):
     c2=card(2,'把 axi 接進 Agent（程式產生配置）')
 
     db=QFrame();db.setFrameShape(QFrame.StyledPanel);dbv=QVBoxLayout(db);dbv.setContentsMargins(14,10,14,10)
-    db_head=QLabel('<b>豆包工作：沒有本機設定檔，只能貼一次。</b><br>'
-                   '阿蜥已把每個格子備好；按「複製」→ 到豆包對應欄位按 Ctrl+V。不用打字，也不用找路徑。')
+    db_head=QLabel('<b>豆包工作：只需貼 2 格（名稱＋地址），不用填 Python、參數或環境變數。</b><br>'
+                   '阿蜥已把值備好；按「複製」→ 到豆包對應欄位按 Ctrl+V。傳輸類型選 HTTP，Headers 留空。')
     db_head.setWordWrap(True);dbv.addWidget(db_head)
     db_fields=doubao_fields('doubao')
     db_rows=[]
@@ -342,15 +362,15 @@ def show(parent,first=False,prefer=None):
         st['seq']=idx+1
         if st['seq']<total:
             nxt=copy_fields[st['seq']]
-            db_status.setText('第 %d/%d 項已複製：%s。到豆包對應格子按 Ctrl+V；貼好再按「複製下一項：%s」。'
+            db_status.setText('第 %d/%d 項已複製：%s。到豆包對應欄位按 Ctrl+V；貼好再按「複製下一項：%s」。'
                               %(st['seq'],total,field['label'],nxt['label']))
             db_seq.setText('複製第 %d 項：%s'%(st['seq']+1,nxt['label']))
         else:
-            db_status.setText('4 項都複製好了。請在豆包按「保存」→ 按「啟用」→ 點 axi 確認「包含的操作」有 '
-                              'axi_notify、axi_deleted、axi_verify；然後按第 3 步「複製驗證指令」。')
-            db_seq.setText('4 項都已複製 ✓');db_seq.setEnabled(False)
+            db_status.setText('%d 項都複製好了。請在豆包把「傳輸類型」選 HTTP、「自定義 Headers」留空，按「保存」→ 打開 axi 的啟用開關 → '
+                              '點 axi 確認「包含的操作」有 axi_notify、axi_deleted、axi_verify；然後按第 3 步「複製驗證指令」。'%total)
+            db_seq.setText('%d 項都已複製 ✓'%total);db_seq.setEnabled(False)
             st['l2']=True
-            paint(c2,GREEN,'綠燈：4 個欄位都已複製完成。請在豆包按「保存」→「啟用」，再按第 3 步「複製驗證指令」。')
+            paint(c2,GREEN,'綠燈：名稱和本機地址都已複製好。請在豆包選 HTTP、Headers 留空 →「保存」→「啟用」，再按第 3 步「複製驗證指令」。')
             bump()
 
     def seq_clicked():
@@ -363,9 +383,9 @@ def show(parent,first=False,prefer=None):
             button.setText('複製');button.setEnabled(True)
         db_seq.setEnabled(True)
         has_app=bool(doubao_app_path());db_open.setVisible(has_app)
-        db_seq.setText(('打開豆包並複製第 1 項' if has_app else '複製第 1 項')+'：伺服器名稱 axi')
+        db_seq.setText(('打開豆包並複製第 1 項' if has_app else '複製第 1 項')+'：服务器名称 axi')
         db_status.setText('先按上方按鈕打開豆包，左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；'
-                          '再照 1–4 項逐格複製貼上。')
+                          '傳輸類型選 HTTP，再照 1–4 項貼（只有名稱和 URL 需要貼，Headers 留空）。')
 
     def reset(key):
         st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False,seq=0)
@@ -396,7 +416,7 @@ def show(parent,first=False,prefer=None):
         if key=='doubao':
             preview.setPlainText(doubao_form(key))
             if not st.get('l2'):
-                paint(c2,AMBER,'配置已備好，還沒貼進豆包。按下方 1–4 項逐格「複製 → 貼上」，4 項貼完才會亮綠燈。')
+                paint(c2,AMBER,'配置已備好，還沒貼進豆包。按下方「複製」把名稱和本機 URL 貼進豆包（類型選 HTTP、Headers 留空），2 項貼完才會亮綠燈。')
             bump();return True
         if _manual(key):
             text=_wizard_config_text(key)
@@ -444,7 +464,7 @@ def show(parent,first=False,prefer=None):
         if not configured():return
         key=st['key']
         if key=='doubao':
-            paint(c3,GRAY,'先在豆包按「保存」→「啟用」，確認「包含的操作」有 3 個工具，再按右邊「複製驗證指令」，貼進豆包的新對話送出；這裡會自動變綠。')
+            paint(c3,GRAY,'先在豆包按「保存」→ 打開 axi 的啟用開關（傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
             c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         elif _manual(key):
             paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
@@ -463,7 +483,7 @@ def show(parent,first=False,prefer=None):
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
             if key=='doubao':
                 rule_tip.setText('<b>最後一步：</b>按右下「複製豆包長期規則」，貼進豆包對話送出一次，'
-                                 '之後完成任務、失敗或需要確認時才會主動舉牌。')
+                                 '之後完成任務、失敗或需要確認時才會主動舉牌。若新對話沒自動帶入工具，在輸入框打 <b>@axi</b> 選取。')
                 rule_tip.setVisible(True)
             setup['seen']=True;_wizard_save(parent)
             bump();return
@@ -485,8 +505,8 @@ def show(parent,first=False,prefer=None):
         reset(combo.currentData());setup['agent']=st['key'];_wizard_save(parent)
 
     def open_db_clicked():
-        if open_doubao():db_status.setText('已幫你打開豆包。左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；再照上方 1–4 項貼上。')
-        else:db_status.setText('找不到豆包程式，請手動切到豆包工作；再照上方 1–4 項貼上。')
+        if open_doubao():db_status.setText('已幫你打開豆包。左側「技能 · 連接器 · 夥伴」→「插件」→ 右上「+ 添加」→「新建自定義連接器」；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
+        else:db_status.setText('找不到豆包程式，請手動切到豆包工作；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
 
     def copy_rule_clicked():
         QApplication.clipboard().setText(long_rule_text(st['key']))
