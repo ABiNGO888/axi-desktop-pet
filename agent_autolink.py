@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 import agent_connect as ac
+import task_notify as tn
 
 BASE = Path(__file__).resolve().parent
 
@@ -167,6 +168,10 @@ def ensure_agent(key, home=None, apply=True, python=None):
     entry = server_entry(key, python, h)
     path = config_path(key, h)
     if key in MANUAL:
+        if key == 'doubao' and tn.verification_state('doubao').startswith('已驗證'):
+            return {'key': key, 'name': NAMES[key], 'status': 'ok',
+                    'path': ac.doubao_url(), 'detail': '已通過真實回執驗證（本機 HTTP MCP）',
+                    'changed': False}
         text = doubao_form(python, h) if key == 'doubao' else config_text(key, python, h)
         return {'key': key, 'name': NAMES[key], 'status': 'manual',
                 'path': None, 'detail': text, 'changed': False}
@@ -303,15 +308,24 @@ def show(parent, first=False):
                 row['text'] = r['detail']
             elif r['status'] == 'absent':
                 extra = ''
+                row['copy'].setVisible(False)
             elif r['status'] == 'error':
                 extra = '：' + html.escape(r['detail'])
+                row['copy'].setVisible(False)
             else:
                 extra = '　' + html.escape(r['path'] or '')
+                row['copy'].setVisible(False)
+                if key == 'doubao':
+                    row['chk'].setEnabled(True)
+                    row['chk'].setChecked(True)
             row['state'].setText(STATUS_TEXT.get(r['status'], r['status']) + extra)
             if r.get('changed'):
                 changed.append(NAMES[key])
-        note.setText(('已自動設定／修復：<b>' + '、'.join(changed) + '</b>。' if changed else '全部已是最新設定，未改動任何檔案。') +
-                     '<br>豆包請按「一鍵接入豆包」，貼名稱＋本機 URL 兩格（HTTP）；其他 Agent 按「複製設定」貼一次。阿蜥保持開啟即可，之後驗證記錄會保留。')
+        doubao_ok = report.get('doubao', {}).get('status') == 'ok'
+        tail = ('<br>豆包已通過真實回執驗證（本機 HTTP 連接器），其他 Agent 由程式自動維持。'
+                if doubao_ok else
+                '<br>豆包請按「一鍵接入豆包」，貼名稱＋本機 URL 兩格（HTTP）；其他 Agent 按「複製設定」貼一次。阿蜥保持開啟即可，之後驗證記錄會保留。')
+        note.setText(('已自動設定／修復：<b>' + '、'.join(changed) + '</b>。' if changed else '全部已是最新設定，未改動任何檔案。') + tail)
         return changed
 
     def run(apply=True):

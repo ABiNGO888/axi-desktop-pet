@@ -12,7 +12,7 @@ server name + URL).
 
 Run: python -m unittest _test_v2617 -v
 """
-import json, os, subprocess, sys, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 import agent_connect as ac
@@ -78,16 +78,18 @@ class DoubaoAgentTests(unittest.TestCase):
 
     def test_doubao_passes_verification_state_machine(self):
         key = 'doubao'
-        tn.reset_verification(key)
-        record = tn.start_verification(key)
-        self.assertEqual(tn.verification_state(key), '等待 Agent 實際呼叫')
-        ident = tn.verify_call(key, record['token'])
-        self.assertTrue(ident)
-        self.assertEqual(tn.verification_state(key), '已收到回執，等待舉牌')
-        event = {'verify_agent': key, 'verify_token': record['token'], 'id': ident}
-        self.assertTrue(tn.mark_verification_painted(tn.ROOT, event))
-        self.assertEqual(tn.verification_state(key), '已驗證：阿蜥已舉牌')
-        tn.reset_verification(key)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tn.reset_verification(key, root=root)
+            record = tn.start_verification(key, root=root)
+            self.assertEqual(tn.verification_state(key, root=root), '等待 Agent 實際呼叫')
+            ident = tn.verify_call(key, record['token'], root=root)
+            self.assertTrue(ident)
+            self.assertEqual(tn.verification_state(key, root=root), '已收到回執，等待舉牌')
+            event = {'verify_agent': key, 'verify_token': record['token'], 'id': ident}
+            self.assertTrue(tn.mark_verification_painted(root, event))
+            self.assertEqual(tn.verification_state(key, root=root), '已驗證：阿蜥已舉牌')
+            tn.reset_verification(key, root=root)
 
     def test_doubao_board_says_so(self):
         text = tn.board_text({'verify_agent': 'doubao', 'source': '豆包工作', 'title': '', 'text': ''},
