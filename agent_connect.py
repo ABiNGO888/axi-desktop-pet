@@ -415,7 +415,11 @@ def show(parent,first=False,prefer=None):
         key=st['key'];name=NAMES[key]
         if key=='doubao':
             preview.setPlainText(doubao_form(key))
-            if not st.get('l2'):
+            state=notify.verification_state(key)
+            if state.startswith('已驗證'):
+                st['l2']=True
+                paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按複製按鈕。')
+            elif not st.get('l2'):
                 paint(c2,AMBER,'配置已備好，還沒貼進豆包。按下方「複製」把名稱和本機 URL 貼進豆包（類型選 HTTP、Headers 留空），2 項貼完才會亮綠燈。')
             bump();return True
         if _manual(key):
@@ -479,6 +483,9 @@ def show(parent,first=False,prefer=None):
         if label.startswith('已驗證'):
             if not st['l3']:
                 paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
+            if key=='doubao' and not st.get('l2'):
+                st['l2']=True
+                paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按複製按鈕。')
             st['l3']=True;st['l4']=True;st['waiting']=False
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
             if key=='doubao':
