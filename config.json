@@ -1,6 +1,6 @@
 {
   "scale": 1.0,
-  "display_size": 276,
+  "display_size": 220,
   "initial_position": "bottom-right",
   "always_on_top": true,
   "assets_dir": "assets",
@@ -855,7 +855,7 @@
     "prefer_folded_hands": true
   },
   "local_wake": {
-    "enabled": true,
+    "enabled": false,
     "single_phrase": false,
     "threshold": 0.16,
     "pair_seconds": 6.0,
@@ -908,12 +908,13 @@
         "prepare_result": "需要客戶端確認：已可複製本機配置與長期通知規則，不會修改未知設定檔。"
       }
     },
-    "agent": "workbuddy",
-    "seen": true
+    "agent": "doubao",
+    "seen": true,
+    "doubao_http_prompted": true
   },
   "window_position": [
-    1867,
-    1031
+    2072,
+    1078
   ],
   "autostart": {
     "enabled": true
@@ -982,7 +983,7 @@
   },
   "head_dx": -4.0,
   "agent_autolink": {
-    "last_run": 1798160802.2563922,
+    "last_run": 1798289601.671394,
     "last_report": {
       "workbuddy": {
         "status": "ok",
@@ -1005,8 +1006,8 @@
         "path": "C:\\Users\\Administrator.DESKTOP-VBCVPMR\\.cursor\\mcp.json"
       },
       "doubao": {
-        "status": "manual",
-        "path": null
+        "status": "ok",
+        "path": "http://127.0.0.1:47653/mcp"
       },
       "other": {
         "status": "manual",
