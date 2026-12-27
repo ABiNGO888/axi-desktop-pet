@@ -241,7 +241,7 @@
     "local_dialog.py": "bc1501ff7e5b76c7aa0783e64af25a3f208cbfcd16757aff9703221066e236a6",
     "local_setup.py": "6debf4be60812c3b9c9fc4d8a3bc81b3da744675124ce09fb75fd61e1be3b5bc",
     "local_wake.py": "b831f11dbb514b20674d7c6d156855641f120a74ff2e83624fe083dc0018c67e",
-    "main.py": "97d40b592631c0f8ac39cc4f0b5dd7c339df1398badcd3c5ae9ad2234321b88e",
+    "main.py": "f9e693301055b7c578cc7a34ff2db620aa7bfd046e242de17f54f03eb442dab9",
     "mcp_http.py": "8ae722353a08b782b397835effc47924b2b190157e36a000cadbee3630e20da9",
     "models/README.txt": "ae0867a1710011f14c1da7ea5363cca931e79c7b5dff2a8d4f51060869bf1617",
     "monitor.py": "641e568552b809a1c1dbb472cee660106d41b536ec0f04925148da3ae49939a0",

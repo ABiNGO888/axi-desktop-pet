@@ -26,11 +26,14 @@ except Exception:
     AudioUtilities = None
     IAudioMeterInformation = None
 
+# 默认只认「专门放音乐」的播放器进程。浏览器、微信、会议、豆包、游戏、
+# PotPlayer/VLC 等也会出声（视频说话/语音通话），不再因为有声音就触发听音乐动画。
+# 若确实想让其它程序触发，把进程名加进 config.json 的 music_dance.apps。
 PLAYER_NAMES = (
-    "qqmusic", "cloudmusic", "spotify", "itunes", "foobar2000", "foobar",
-    "winamp", "aimp", "kugou", "kuwo", "tidal", "deezer", "pandora",
-    "applemusic", "music.exe", "wmplayer", "groove", "vlc", "potplayer",
-    "mcplayer", "neteasecloudmusic", "qqmusichd", "网易云音乐", "qq音乐",
+    "qqmusic", "qqmusichd", "cloudmusic", "neteasecloudmusic",
+    "spotify", "itunes", "applemusic", "foobar2000", "foobar",
+    "winamp", "aimp", "kugou", "kuwo", "qishui", "qishuimusic",
+    "tidal", "deezer", "pandora",
 )
 BROWSER_NAMES = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe")
 TITLE_HINTS = (
@@ -42,6 +45,32 @@ TITLE_MUTE = ("暂停", "已暂停", "paused", "stopped")
 
 def _norm(text):
     return str(text or "").lower().replace(" ", "")
+
+
+def _process_allowed(name, extra_apps=()):
+    """进程名是否属于音乐播放器白名单；空名/未知进程一律不认。"""
+    n = _norm(name)
+    if not n:
+        return False
+    keys = PLAYER_NAMES + tuple(_norm(x) for x in (extra_apps or ()) if x)
+    return any(k and k in n for k in keys)
+
+
+def _own_pids():
+    """桌宠自己 + 自己启动的非音乐子进程（TTS 等）的 PID；不排除阿蜥用语音启动的播放器子进程。"""
+    pids = {os.getpid()}
+    if psutil is not None:
+        try:
+            for child in psutil.Process().children(recursive=True):
+                try:
+                    cname = child.name()
+                except Exception:
+                    cname = ""
+                if not _process_allowed(cname):
+                    pids.add(child.pid)
+        except Exception:
+            pass
+    return pids
 
 
 def _window_titles():
@@ -73,6 +102,9 @@ class MusicDetector:
         self.release = max(0.2, float(cfg.get("release_seconds", 1.5)))
         self.audio_enabled = bool(cfg.get("audio_enabled", True))
         self.audio_threshold = max(0.0005, float(cfg.get("audio_threshold", 0.004)))
+        self.audio_source = str(cfg.get("audio_source", "music_players")).lower()
+        self.only_music_players = bool(cfg.get(
+            "only_music_players", self.audio_source not in ("any", "all")))
         self._audio_failed = False
         self.cpu_threshold = max(0.0, float(cfg.get("cpu_threshold", 0.002)))
         self.require_cpu = bool(cfg.get("require_cpu", True))
@@ -84,27 +116,51 @@ class MusicDetector:
         self._off_since = None
         self.playing = False
         self.reason = "idle"
+        self.last_peak = 0.0
+        self.last_source = ""
 
     def _audio_levels(self):
-        """返回 [(pid, 输出电平), ...]；只读系统混音器，不录音。失败返回 None。"""
+        """返回 [(pid, 进程名, 输出电平), ...]；只读系统混音器，不录音。失败返回 None。
+
+        默认只统计音乐播放器白名单进程（PLAYER_NAMES + music_dance.apps），
+        所以微信/浏览器/会议/豆包/游戏里有人说话不会被当成音乐；
+        桌宠自身及其子进程（TTS）按 PID 排除。
+        """
         if AudioUtilities is None or self._audio_failed:
             return None
         try:
             out = []
-            me = os.getpid()
+            own = _own_pids()
             for sess in AudioUtilities.GetAllSessions():
                 pid = int(getattr(sess, "ProcessId", 0) or 0)
-                if not pid or pid == me:      # 排除桌宠自己（TTS 语音）
+                if not pid or pid in own:
                     continue
                 try:
                     if int(getattr(sess, "State", 0)) != 1:   # ACTIVE
                         continue
+                except Exception:
+                    continue
+                name = ""
+                try:
+                    proc = getattr(sess, "Process", None)
+                    if proc is not None:
+                        name = proc.name() or ""
+                except Exception:
+                    name = ""
+                if not name and psutil is not None:
+                    try:
+                        name = psutil.Process(pid).name()
+                    except Exception:
+                        name = ""
+                if self.only_music_players and not _process_allowed(name, self.extra_apps):
+                    continue
+                try:
                     meter = sess._ctl.QueryInterface(IAudioMeterInformation)
                     peak = float(meter.GetPeakValue())
                 except Exception:
                     continue
                 if peak > 0.0:
-                    out.append((pid, peak))
+                    out.append((pid, name, peak))
             return out
         except Exception:
             self._audio_failed = True
@@ -116,11 +172,14 @@ class MusicDetector:
         self._off_since = None
         self.playing = False
         self.reason = "idle"
+        self.last_peak = 0.0
+        self.last_source = ""
 
     def update(self, now=None):
         now = time.monotonic() if now is None else now
         if not self.enabled or self.mode == "off":
             self.playing = False
+            self.last_peak = 0.0
             self.reason = "disabled"
             return False
         # 采样间隔：CPU 增量需要至少 0.7 秒才有意义；窗口标题也不要每帧拉。
@@ -132,24 +191,26 @@ class MusicDetector:
         active = False
         reason = "idle"
 
-        # 首选：系统音频会话电平。音乐一停，电平归零，动画马上退出。
+        # 首选：系统音频会话电平。只统计音乐播放器进程，说话类程序不会被当成音乐；
+        # 音乐一停，电平归零，动画马上退出。
         levels = None
         if self.audio_enabled and self.mode not in ("apps", "off"):
             levels = self._audio_levels()
         if levels is not None:
-            loud = [(pid, peak) for pid, peak in levels if peak >= self.audio_threshold]
+            self.last_peak = max([peak for _, _, peak in levels] or [0.0])
+            loud = [(pid, name, peak) for pid, name, peak in levels
+                    if peak >= self.audio_threshold]
             if loud:
-                pid, peak = max(loud, key=lambda item: item[1])
+                pid, pname, peak = max(loud, key=lambda item: item[2])
                 active = True
-                try:
-                    pname = psutil.Process(pid).name() if psutil and pid else "?"
-                except Exception:
-                    pname = "?"
-                reason = "audio %s(pid=%s) peak=%.4f" % (pname, pid, peak)
+                self.last_source = pname or "?"
+                reason = "audio %s(pid=%s) peak=%.4f" % (self.last_source, pid, peak)
             else:
-                reason = "audio silent peak=%.4f" % max([p for _, p in levels] or [0.0])
+                self.last_source = ""
+                reason = "audio silent peak=%.4f" % self.last_peak
         else:
-            # 回退：没有音频会话接口时，用进程 CPU + 窗口标题（旧逻辑）。
+            # 回退：没有音频会话接口时，只认真实音乐播放器进程的 CPU（不再看全局窗口标题，
+            # 避免浏览器里出现 "music/音乐" 标题但正在放说话视频时误触发）。
             candidates = {}
             if psutil is not None:
                 try:
@@ -192,7 +253,8 @@ class MusicDetector:
                 else:
                     reason = "app idle cpu=%.4f" % cpu
 
-            if self.mode in ("auto", "title") and not active:
+            # 仅显式 mode=title 时才做全局标题匹配；默认 auto 不靠标题猜。
+            if self.mode == "title" and not active:
                 for title in _window_titles():
                     low = _norm(title)
                     if any(k in low for k in TITLE_MUTE):
@@ -219,25 +281,25 @@ class MusicDetector:
         return self.playing
 
     def _hit_name(self, name):
-        if not name:
-            return False
-        return any(key in name for key in PLAYER_NAMES + self.extra_apps)
+        return _process_allowed(name, self.extra_apps)
 
     def beat_level(self):
-        """给节拍器用的即时峰值；会话对象做短路缓存，每帧调用开销很低。"""
-        return beat_peak(self.audio_enabled and self.mode not in ("apps", "off"))
+        """给节拍器用的即时峰值（只算音乐播放器进程）；会话对象做短路缓存，每帧调用开销很低。"""
+        return beat_peak(self.audio_enabled and self.mode not in ("apps", "off"),
+                         extra_apps=self.extra_apps,
+                         only_music_players=self.only_music_players)
 
 
 # ---------------- 节拍检测（驱动点头） ----------------
 # 读数来源与 MusicDetector 相同：系统混音器里每个程序的输出电平，不是麦克风。
 # 鼓点会让电平出现快速上升沿；对短时间窗内的上升量做自适应阈值即可抓到拍点。
-_METERS = None
+_METERS = None          # [(pid, name, meter), ...]
 _METERS_AT = 0.0
 _METERS_FAILED = False
 
 
-def beat_peak(enabled=True):
-    """返回当前最大输出电平（0..1）；失败/禁用返回 0.0。"""
+def beat_peak(enabled=True, extra_apps=(), only_music_players=True):
+    """返回当前最大输出电平（0..1）；默认只统计音乐播放器进程；失败/禁用返回 0.0。"""
     global _METERS, _METERS_AT, _METERS_FAILED
     if not enabled or AudioUtilities is None or _METERS_FAILED:
         return 0.0
@@ -245,16 +307,32 @@ def beat_peak(enabled=True):
     if _METERS is None or now - _METERS_AT > 2.0:
         _METERS_AT = now
         try:
-            me = os.getpid()
+            own = _own_pids()
             meters = []
             for sess in AudioUtilities.GetAllSessions():
                 pid = int(getattr(sess, "ProcessId", 0) or 0)
-                if not pid or pid == me:
+                if not pid or pid in own:
                     continue
                 try:
                     if int(getattr(sess, "State", 0)) != 1:
                         continue
-                    meters.append(sess._ctl.QueryInterface(IAudioMeterInformation))
+                except Exception:
+                    continue
+                name = ""
+                try:
+                    proc = getattr(sess, "Process", None)
+                    if proc is not None:
+                        name = proc.name() or ""
+                except Exception:
+                    name = ""
+                if not name and psutil is not None:
+                    try:
+                        name = psutil.Process(pid).name()
+                    except Exception:
+                        name = ""
+                try:
+                    meter = sess._ctl.QueryInterface(IAudioMeterInformation)
+                    meters.append((pid, name, meter))
                 except Exception:
                     continue
             _METERS = meters
@@ -262,7 +340,9 @@ def beat_peak(enabled=True):
             _METERS_FAILED = True
             return 0.0
     peak = 0.0
-    for meter in _METERS or ():
+    for _pid, name, meter in _METERS or ():
+        if only_music_players and not _process_allowed(name, extra_apps):
+            continue
         try:
             peak = max(peak, float(meter.GetPeakValue()))
         except Exception:

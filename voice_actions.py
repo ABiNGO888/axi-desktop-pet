@@ -57,7 +57,8 @@ TRAD_TO_SIMP = {
     "語": "语", "業": "业", "產": "产", "尋": "寻", "聞": "闻",
     "聲": "声", "樂": "乐", "點": "点", "擊": "击", "關": "关",
     "閉": "闭", "後": "后", "裡": "里", "幾": "几", "樣": "样",
-    "軟": "软", "碼": "码", "種": "种", "開": "开", "相關": "相关",
+    "碼": "码", "種": "种", "調": "调", "將": "将", "減": "减",
+    "統": "统", "個": "个",
 }
 WORD_FIX = {"程式": "程序", "軟體": "软件", "檔案": "文件", "相關": "相关"}
 _TRAD_RE = re.compile("|".join(sorted(TRAD_TO_SIMP, key=len, reverse=True))) if TRAD_TO_SIMP else None
@@ -132,6 +133,40 @@ def _fix_typos(n):
     # 「易云」单独出现=漏了「网」的网易云；已带「网」的不动
     n = re.sub(r"(?<!网)易云", "网易云", n)
     return n
+
+
+_VOLUME_UP_RE = re.compile(
+    r"(?:音量|声音).{0,12}?(?:调大|加大|开大|放大|调高|大声|大一点|大点|大些|高一点|高点)"
+)
+_VOLUME_UP_AFTER_RE = re.compile(
+    r"(?:调大|加大|开大|放大|调高)(?:一点|点|一些)?(?:音量|声音)"
+)
+_VOLUME_DOWN_RE = re.compile(
+    r"(?:音量|声音).{0,12}?(?:调小|减小|关小|放小|调低|小声|小一点|小点|小些|低一点|低点)"
+)
+_VOLUME_DOWN_AFTER_RE = re.compile(
+    r"(?:调小|减小|关小|放小|调低)(?:一点|点|一些)?(?:音量|声音)"
+)
+
+
+def _volume_direction(n):
+    """识别系统音量指令，返回 'up' / 'down' / None。
+
+    只认明确的调大/调小措辞，必须带「音量」或「声音」；
+    像「声音好听吗」「太大了」这类普通聊天不会命中。
+    """
+    s = str(n or "")
+    if not s or len(s) > 30:
+        return None
+    if not any(w in s for w in ("音量", "声音")):
+        return None
+    up_at = max([m.end() for m in (
+        _VOLUME_UP_RE.search(s), _VOLUME_UP_AFTER_RE.search(s)) if m] or [0])
+    down_at = max([m.end() for m in (
+        _VOLUME_DOWN_RE.search(s), _VOLUME_DOWN_AFTER_RE.search(s)) if m] or [0])
+    if up_at == down_at:
+        return None
+    return "up" if up_at > down_at else "down"
 
 
 # ---- 音乐指令的同音兜底：简短的「下一首/上一首/暂停音乐/把音乐停掉」等，ASR 常听成同音/近音字
@@ -403,6 +438,14 @@ def _interpret_core(text, cfg=None, lang="zh"):
     # 先纠正识别错字，再做动词判定与白名单匹配；危险词检查已在纠错前完成。
     n = _fix_typos(n)
     section = (cfg or {}).get("voice_actions", {}) or {}
+
+    # ---- 系统音量：音量大声 / 音量小声 / 音量调大 / 音量调小 ----
+    # 放在播放/关闭判定之前，避免「音量关小」被误判成关掉音乐。
+    vol_dir = _volume_direction(n)
+    if vol_dir:
+        if not section.get("allow_volume", True):
+            return None
+        return {"kind": "volume", "direction": vol_dir, "step": 0.1, "lang": lang}
 
     # ---- 关掉程序：直接退出进程（最高优先级，先于一切播放/打开判定）----
     # 「关掉音乐」「关掉QQ音乐」「关掉微信」「退出VSCode」→ 结束对应进程。
@@ -1020,7 +1063,12 @@ def _focus_player(name):
 
 def _player_is_playing(app, samples=8, gap=0.13, threshold=0.008):
     """用 Core Audio 峰值电平判断目标播放器是否真的在出声。
-    多次采样取最大值，避开音符间隙的瞬时静音。返回 None 表示无法判断。"""
+    多次采样取最大值，避开音符间隙的瞬时静音。
+    返回 True/False；只有音频会话接口不可用/抛异常时才返回 None（无法判断）。
+
+    注意：播放器暂停时 QQ音乐 可能没有任何音频会话，也可能保留 State=0 的静音会话。
+    这两种情况都是「没在播放」，必须返回 False，不能当成未知去信陈旧的状态文件。
+    """
     if os.name != "nt" or not app:
         return None
     procs = tuple(_PLAYER_PROCS.get(app, ()))
@@ -1050,6 +1098,8 @@ def _player_is_playing(app, samples=8, gap=0.13, threshold=0.008):
                     continue
                 found = True
                 try:
+                    if int(getattr(s, "State", 1)) != 1:   # 非 ACTIVE 的静音会话不算在播
+                        continue
                     peak = max(peak, s._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
                 except Exception:
                     pass
@@ -1057,7 +1107,8 @@ def _player_is_playing(app, samples=8, gap=0.13, threshold=0.008):
                 break
             time.sleep(gap)
         if not found:
-            return None
+            _log("peak_probe_no_session", app=app)
+            return False
         return peak > threshold
     except Exception as exc:
         _log("peak_probe_failed", app=app, error=repr(exc))
@@ -1079,6 +1130,7 @@ def _read_music_state():
 def _save_music_state(st):
     try:
         import json
+        st["_updated_at"] = time.time()
         tmp = str(_MUSIC_STATE_PATH) + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(st, fh, ensure_ascii=False)
@@ -1091,6 +1143,26 @@ def _write_music_state(app, playing):
     st = _read_music_state()
     st[_norm(app)] = bool(playing)
     _save_music_state(st)
+
+
+def _effective_music_playing(app, probe, state=None, now=None):
+    """结合音频探测与状态文件得出「当前是否在播放」。
+
+    probe 为 True/False 时以真实音频为准；只有 probe is None（音频接口
+    不可用）才参考状态文件，并且只信 15 分钟内的新鲜记录，避免 2026-12-21
+    那种陈旧 state 把已暂停的 QQ音乐误判成正在播放、跳过播放键。
+    """
+    if probe is not None:
+        return probe is True
+    st = _read_music_state() if state is None else (state or {})
+    if not st.get(_norm(app)):
+        return False
+    try:
+        stamp = float(st.get("_updated_at", 0) or 0)
+    except Exception:
+        stamp = 0.0
+    now = time.time() if now is None else float(now)
+    return stamp > 0 and 0 <= (now - stamp) <= 900.0
 
 
 def _latest_activity(path, max_files=20000):
@@ -1295,10 +1367,11 @@ def _send_player_key(action, app):
 
         if action in ("play", "play_pause", "pause", "stop"):
             want_play = action in ("play", "play_pause")
-            # 用真实音频峰值判断，不信状态文件（它可能撒谎：程序被手动关/没真正出声，
-            # 导致「点名播放时状态说在播→直接跳过→喊了不理」）。probe None=无音频会话：退回状态文件。
+            # 用真实音频峰值判断，不信陈旧状态文件（它可能撒谎：程序被手动关/没真正出声，
+            # 导致「点名播放时状态说在播→直接跳过→喊了不理」）。
+            # probe None（音频接口不可用）才退回 15 分钟内新鲜的状态文件。
             probe = _player_is_playing(app)
-            playing = bool(state.get(key)) if probe is None else (probe is True)
+            playing = _effective_music_playing(app, probe, state)
             if playing == want_play:
                 _log("player_state_unchanged", action=action, app=app,
                      actual=playing, probe=probe, state_file=state.get(key))
@@ -1308,13 +1381,26 @@ def _send_player_key(action, app):
             # 媒体键组用系统 PLAY_PAUSE(0xB3)，窗口组用空格(0x20)，都是 toggle；
             # 停止(不带退程序)也走 pause：确保停在播放态，不因盲按把已暂停的歌又播起来。
             _press(_VK_MEDIA["play_pause"] if use_media else 0x20)
-            # 发键后用峰值复核真实结果，写回状态文件，保证它不再撒谎
-            time.sleep(1.5 if action != "stop" else 1.0)
-            after = _player_is_playing(app)
-            actual = after is True if after is not None else False
+            # 发键后轮询峰值复核真实结果（QQ音乐起播可能滞后 1~2 秒），写回状态文件。
+            time.sleep(0.35)
+            deadline = time.time() + (3.5 if action != "stop" else 2.0)
+            after = None
+            actual = None
+            while time.time() < deadline:
+                after = _player_is_playing(app, samples=3, gap=0.12)
+                if after is None:
+                    actual = want_play  # 没有音频探测接口，假定按键生效
+                    break
+                actual = after is True
+                if actual == want_play:
+                    break
+                time.sleep(0.35)
+            if actual is None:
+                actual = want_play if after is None else (after is True)
             _write_music_state(app, actual)
             _log("player_key", action=action, app=app, method="media" if use_media else "window",
-                 from_state=playing, to_state=actual, probe_before=probe, probe_after=after)
+                 from_state=playing, to_state=actual, probe_before=probe, probe_after=after,
+                 verified=(actual == want_play))
         elif action in ("next", "prev"):
             if use_media:
                 _press(_VK_MEDIA[action])  # 系统媒体键 NEXT/PREV
@@ -1430,6 +1516,66 @@ def _detect_playing():
         return None
 
 
+def _system_endpoint_volume():
+    """取 Windows 默认输出设备的主音量控制器，返回 (endpoint, 当前比例, 是否静音)。"""
+    if os.name != "nt":
+        raise RuntimeError("windows only")
+    import comtypes
+    try:
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    except Exception:
+        pass
+    from pycaw.pycaw import AudioUtilities
+    ev = AudioUtilities.GetSpeakers().EndpointVolume
+    cur = float(ev.GetMasterVolumeLevelScalar())
+    muted = bool(ev.GetMute())
+    return ev, cur, muted
+
+
+def _adjust_system_volume(direction, step=0.1):
+    """调系统主音量。返回 (ok, status, level)：
+    status='ok'（level 为调整后的 0..1 比例）、'max'、'min'、'fallback'（无比例）、'failed'。"""
+    try:
+        step = max(0.01, min(0.5, float(step)))
+    except Exception:
+        step = 0.1
+    try:
+        ev, cur, muted = _system_endpoint_volume()
+        if direction == "up" and cur >= 0.995:
+            return True, "max", 1.0
+        if direction == "down" and cur <= 0.005:
+            return True, "min", 0.0
+        target = cur + (step if direction == "up" else -step)
+        target = max(0.0, min(1.0, round(target, 2)))
+        ev.SetMasterVolumeLevelScalar(target, None)
+        if direction == "up" and muted:
+            try:
+                ev.SetMute(False, None)
+            except Exception:
+                pass
+        actual = float(ev.GetMasterVolumeLevelScalar())
+        _log("volume_endpoint", direction=direction, before=round(cur, 4),
+             after=round(actual, 4), muted_before=muted)
+        return True, "ok", actual
+    except Exception as exc:
+        _log("volume_endpoint_failed", direction=direction, error=repr(exc))
+    # 回退：音频设备接口不可用时，用系统音量媒体键（每按一次约 2%，按 5 次约 10%）。
+    try:
+        if os.name == "nt":
+            import ctypes
+            vk = 0xAF if direction == "up" else 0xAE   # VK_VOLUME_UP / VK_VOLUME_DOWN
+            u32 = ctypes.windll.user32
+            for _ in range(5):
+                u32.keybd_event(vk, 0, 0, 0)
+                u32.keybd_event(vk, 0, 0x0002, 0)
+                time.sleep(0.03)
+            _log("volume_fallback_keys", direction=direction)
+            return True, "fallback", None
+    except Exception as exc:
+        _log("volume_fallback_failed", direction=direction, error=repr(exc))
+    return False, "failed", None
+
+
 def _play_music(plan, dry_run):
     """启动播放器（如需要），延迟触发播放。返回 (是否执行, 提示)。"""
     targets = plan.get("targets")
@@ -1450,6 +1596,10 @@ def _play_music(plan, dry_run):
                 _log("music_launch", name=name, targets=targets)
             except Exception as exc:
                 _log("music_launch_failed", name=name, error=repr(exc))
+    elif not running and not targets and not dry_run:
+        # 没运行也找不到安装路径：不能假装「正在播放音乐」。
+        _log("music_no_targets", name=name)
+        return False, _msg(lang, "no_player")
     if running:
         _log("music_already_running", name=name)
     if not dry_run:
@@ -1519,6 +1669,26 @@ def execute(text, cfg=None, dry_run=False):
             _send_media_key(action, app)
         _log("media", raw=text, action=action, app=app)
         return True, plan["message"]
+    if plan["kind"] == "volume":
+        direction = plan.get("direction")
+        step = float(plan.get("step", 0.1))
+        if dry_run:
+            key = "volume_up" if direction == "up" else "volume_down"
+            _log("volume_dry", raw=text, direction=direction)
+            return True, _msg(lang, key, level=50)
+        ok, status, level = _adjust_system_volume(direction, step)
+        _log("volume", raw=text, direction=direction, ok=ok, status=status, level=level)
+        if status == "max":
+            return True, _msg(lang, "volume_max")
+        if status == "min":
+            return True, _msg(lang, "volume_min")
+        if ok and level is not None:
+            key = "volume_up" if direction == "up" else "volume_down"
+            return True, _msg(lang, key, level=int(round(level * 100)))
+        if ok:
+            key = "volume_up_plain" if direction == "up" else "volume_down_plain"
+            return True, _msg(lang, key)
+        return False, _msg(lang, "volume_failed")
     if plan["kind"] == "music":
         ok, message = _play_music(plan, dry_run)
         _log("music", raw=text, result=(ok, message))

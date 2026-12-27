@@ -3146,7 +3146,8 @@ class PetWindow(QWidget):
                 self.beat_tracker = False
         if self.beat_tracker:
             mono_now = time.monotonic()
-            if self.beat_tracker.sample(mono_now):
+            beat_peak = self.music_detector.beat_level() if hasattr(self.music_detector, "beat_level") else None
+            if self.beat_tracker.sample(mono_now, peak=beat_peak):
                 self.nod_hit_at = mono_now
                 self.nod_beat_interval = self.beat_tracker.interval(nod_period)
                 if mono_now - self._beat_log_at > 5.0:
@@ -3586,8 +3587,9 @@ class PetWindow(QWidget):
             "• 打开计算器 / 打开记事本 / 打开任务管理器 / 打开设置\n"
             "• 打开百度 / 打开B站 / 打开GitHub / 打开网页\n"
             "• 打开微信 / 打开 Chrome（可在 voice_actions.apps 增加程序）\n"
-            "• 播放音乐 / 播放网易云 / 播放QQ音乐 / 来首歌\n"
+            "• 播放音乐 / 播放网易云 / 播放QQ音乐 / 来首歌（没开会自动打开并开始播放）\n"
             "• 下一首 / 上一首 / 暂停音乐 / 停止播放\n"
+            "• 音量大声 / 音量小声 / 音量调大 / 音量调小（直接调电脑系统音量）\n"
             "• 关掉音乐 / 关掉QQ音乐 / 关掉微信 / 关掉VSCode（直接退出程序）\n"
             "点名哪个就锁定哪个：说过「播放QQ音乐」后，直接说「暂停音乐/下一首」都作用于QQ音乐。\n"
             "没点名过会自动用电脑上最常用的音乐播放器（可在 voice_actions.music_app 手动指定）。\n\n"
