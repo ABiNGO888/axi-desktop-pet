@@ -147,17 +147,30 @@ _VOLUME_DOWN_RE = re.compile(
 _VOLUME_DOWN_AFTER_RE = re.compile(
     r"(?:调小|减小|关小|放小|调低)(?:一点|点|一些)?(?:音量|声音)"
 )
+# 不带「音量/声音」的简短口语：「大声一点」「小声一点」「大点声」「小点声」
+_VOLUME_BARE_PREFIX = r"^(?:请|请帮我|帮我|麻烦|阿西|你|把|音乐|把音乐)?"
+_VOLUME_BARE_SUFFIX = r"(?:一点|点|一些|些|点儿)?(?:吧|啊)?$"
+_VOLUME_BARE_UP_RE = re.compile(
+    _VOLUME_BARE_PREFIX + r"(?:大声|大点声|大一点声|大些声|调大|开大|放大|调高)" + _VOLUME_BARE_SUFFIX
+)
+_VOLUME_BARE_DOWN_RE = re.compile(
+    _VOLUME_BARE_PREFIX + r"(?:小声|小点声|小一点声|小些声|调小|关小|放小|调低)" + _VOLUME_BARE_SUFFIX
+)
 
 
 def _volume_direction(n):
-    """识别系统音量指令，返回 'up' / 'down' / None。
+    """识别音量指令，返回 'up' / 'down' / None。
 
-    只认明确的调大/调小措辞，必须带「音量」或「声音」；
-    像「声音好听吗」「太大了」这类普通聊天不会命中。
+    支持「大声一点 / 小声一点 / 大点声 / 小点声」这类短口语，
+    也支持带「音量/声音」的调大调小说法；普通聊天不会命中。
     """
     s = str(n or "")
     if not s or len(s) > 30:
         return None
+    if _VOLUME_BARE_UP_RE.match(s) and not _VOLUME_BARE_DOWN_RE.match(s):
+        return "up"
+    if _VOLUME_BARE_DOWN_RE.match(s):
+        return "down"
     if not any(w in s for w in ("音量", "声音")):
         return None
     up_at = max([m.end() for m in (
@@ -1013,18 +1026,27 @@ def _focus_player(name):
         if not hits:
             _log("focus_player_no_window", name=name, pids=sorted(pids))
             return False
-        # 优先：可见窗口 > 标题像主窗口（歌名/应用名，非歌词/迷你/系统窗）
+        # 必须排除辅助窗口（GDI+/歌词/迷你/IME 等）。冷启动网易云时主窗口还没出来，
+        # 只剩「GDI+ Window (cloudmusic.exe)」；若把空格发进 GDI+ 窗口不会播放，
+        # 所以这里返回 False 让上层重试等待真正的主窗口，绝不向辅助窗口发按键。
         bad = ("歌词", "迷你", "gdi+", "dum", "ime", "menu", "plugin", "toast", "提示",
                "队列", "msctf", "default", "com_wnd", "_wnd", "dummy", "dynamic",
                "desktop", "desktoplyric", "tray")
 
+        def _is_main_title(title):
+            return bool(title.strip()) and not any(b in title.lower() for b in bad)
+
+        good = [item for item in hits if _is_main_title(item[1])]
+        if not good:
+            _log("focus_player_no_main_window", name=name,
+                 titles=[t for _, t, _ in hits[:8]])
+            return False
+
         def _score(item):
             _, t, visible = item
-            # 标题像不像主窗口优先；歌名窗即使在托盘(不可见)也比 COM 隐藏窗该唤醒
-            return (1 if any(b in t.lower() for b in bad) else 0,
-                    0 if visible else 1,
-                    -len(t))
-        hwnd, title, _ = sorted(hits, key=_score)[0]
+            # 主窗口里优先可见、标题较长（通常是「歌名 - 歌手」）
+            return (0 if visible else 1, -len(t))
+        hwnd, title, _ = sorted(good, key=_score)[0]
         # 无论是否最小化/隐藏，都 WS_RESTORE 唤醒再置前
         if u32.IsIconic(hwnd) or not u32.IsWindowVisible(hwnd):
             u32.ShowWindow(hwnd, 9)       # SW_RESTORE
@@ -1352,11 +1374,11 @@ def _send_player_key(action, app):
 
     try:
         focused = False
-        for _try in range(8):  # 刚启动的播放器窗口可能还没出来，重试等它就绪
+        for _try in range(14):  # 刚启动的播放器窗口可能还没出来，重试等主窗口就绪
             if _focus_player(app):
                 focused = True
                 break
-            time.sleep(0.7)
+            time.sleep(0.6)
         if not focused:
             _log("player_key_no_focus", action=action, app=app)
             return
@@ -1606,6 +1628,113 @@ def _adjust_system_volume(direction, step=0.1):
     return False, "failed", None
 
 
+def _audible_music_session(samples=3, gap=0.06, threshold=0.002):
+    """找此刻真正在出声的音乐播放器会话，返回 (播放器名, SimpleAudioVolume) 或 None。
+
+    只有音乐播放器白名单进程、State=ACTIVE 且峰值超过门限才算「正在播放音乐」；
+    暂停/只是打开播放器但没出声时返回 None，让音量指令回退到系统主音量。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import comtypes
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        except Exception:
+            pass
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+        proc_to_label = {p.lower(): label for label, procs in _PLAYER_PROCS.items() for p in procs}
+        best = None  # (peak, label, vol)
+        for i in range(max(1, int(samples))):
+            try:
+                sessions = AudioUtilities.GetAllSessions()
+            except Exception:
+                sessions = []
+            for sess in sessions:
+                try:
+                    proc = getattr(sess, "Process", None)
+                    if proc is None:
+                        continue
+                    pname = (proc.name() or "").lower()
+                    label = proc_to_label.get(pname)
+                    if not label:
+                        continue
+                    if int(getattr(sess, "State", 0)) != 1:   # 非 ACTIVE 不算在播放
+                        continue
+                    peak = float(sess._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
+                    if peak <= threshold:
+                        continue
+                    vol = getattr(sess, "SimpleAudioVolume", None)
+                    if vol is None:
+                        continue
+                    if best is None or peak > best[0]:
+                        best = (peak, label, vol)
+                except Exception:
+                    continue
+            if best is not None:
+                break
+            if i + 1 < samples:
+                time.sleep(gap)
+        if best is None:
+            return None
+        _log("audible_music_session", app=best[1], peak=round(best[0], 4))
+        return best[1], best[2]
+    except Exception as exc:
+        _log("audible_music_session_failed", error=repr(exc))
+        return None
+
+
+def _adjust_session_volume(vol, direction, step=0.1):
+    """调单个播放器音频会话的音量。返回 (ok, status, level)，语义同系统音量。"""
+    try:
+        step = max(0.01, min(0.5, float(step)))
+    except Exception:
+        step = 0.1
+    try:
+        cur = float(vol.GetMasterVolume())
+        muted = False
+        try:
+            muted = bool(vol.GetMute())
+        except Exception:
+            muted = False
+        if direction == "up" and cur >= 0.995:
+            return True, "max", 1.0
+        if direction == "down" and cur <= 0.005:
+            return True, "min", 0.0
+        target = max(0.0, min(1.0, round(cur + (step if direction == "up" else -step), 2)))
+        vol.SetMasterVolume(target, None)
+        if direction == "up" and muted:
+            try:
+                vol.SetMute(False, None)
+            except Exception:
+                pass
+        actual = float(vol.GetMasterVolume())
+        return True, "ok", actual
+    except Exception as exc:
+        _log("volume_session_failed", direction=direction, error=repr(exc))
+        return False, "failed", None
+
+
+def _adjust_volume(direction, step=0.1):
+    """按当前是否在放音乐分流：在放音乐→调该音乐播放器的应用音量；否则→调系统主音量。
+
+    返回 (ok, status, level, target)，target 为 'system' 或 'music:<播放器名>'。
+    """
+    try:
+        info = _audible_music_session()
+    except Exception:
+        info = None
+    if info:
+        label, vol = info
+        ok, status, level = _adjust_session_volume(vol, direction, step)
+        if ok:
+            _log("volume_player", direction=direction, app=label, status=status, level=level)
+            return True, status, level, "music:" + label
+        _log("volume_player_fallback", direction=direction, app=label)
+    ok, status, level = _adjust_system_volume(direction, step)
+    return ok, status, level, "system"
+
+
 def _play_music(plan, dry_run):
     """启动播放器（如需要），延迟触发播放。返回 (是否执行, 提示)。"""
     targets = plan.get("targets")
@@ -1720,8 +1849,8 @@ def execute(text, cfg=None, dry_run=False):
             key = "volume_up" if direction == "up" else "volume_down"
             _log("volume_dry", raw=text, direction=direction)
             return True, _msg(lang, key, level=50)
-        ok, status, level = _adjust_system_volume(direction, step)
-        _log("volume", raw=text, direction=direction, ok=ok, status=status, level=level)
+        ok, status, level, target = _adjust_volume(direction, step)
+        _log("volume", raw=text, direction=direction, ok=ok, status=status, level=level, target=target)
         if status == "max":
             return True, _msg(lang, "volume_max")
         if status == "min":

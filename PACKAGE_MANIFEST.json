@@ -273,7 +273,8 @@
     "wake_phonetics.py": "03dd9e8879bf298bcd20f421d94011b3e451143e4c38d69a3e793a4049f6fd79",
     "web_lookup.py": "f79f51059d7cce4c244b577d8a90087874188c3437f15cd6a65b8d243efd5aca",
     "song_lookup.py": "c711d3bf8d27056fcc64701581e7cf48ca3c649a2b3eaa5ca8e95c6c1b75676a",
-    "voice_actions.py": "1f42552d79bd6738522c6fc12b2c7024fcf660c3851f3bb249390f89d6da5127",
-    "_test_song_wake.py": "221c43de8e36dc6594f5103dcff15c5b568cf567b900dc6997bdcd1073e110b6"
+    "voice_actions.py": "87579b18ddab5c56a68169516bf4a1864e408ac049f30b006b046613d44db296",
+    "_test_song_wake.py": "221c43de8e36dc6594f5103dcff15c5b568cf567b900dc6997bdcd1073e110b6",
+    "_test_music_volume.py": "5b679ff08230dc36c9297421bb0eb26a9b68edf5c98eb10c8b73465562ef2aa4"
   }
 }

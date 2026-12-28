@@ -30,6 +30,16 @@ class VolumeCommandTests(unittest.TestCase):
             "音量太小了帮我调大": "up",
             "调大音量": "up",
             "调小声音": "down",
+            "大声一点": "up",
+            "小声一点": "down",
+            "大声点": "up",
+            "小声点": "down",
+            "大点声": "up",
+            "小点声": "down",
+            "请帮我小声一点": "down",
+            "音乐小声一点": "down",
+            "把音乐调小一点": "down",
+            "调大一点": "up",
         }
         for text, direction in cases.items():
             with self.subTest(text=text):
@@ -39,7 +49,8 @@ class VolumeCommandTests(unittest.TestCase):
                 self.assertEqual(plan["direction"], direction)
 
     def test_ordinary_speech_is_not_volume_command(self):
-        for text in ("声音好听吗", "今天音量太大了吗", "这个歌曲旋律大一点好听", "打开计算器", "放音乐。"):
+        for text in ("声音好听吗", "今天音量太大了吗", "这个歌曲旋律大一点好听",
+                     "打开计算器", "放音乐。", "他大声一点说话"):
             with self.subTest(text=text):
                 plan = va.interpret(text, {})
                 self.assertFalse(plan and plan.get("kind") == "volume")
@@ -47,6 +58,7 @@ class VolumeCommandTests(unittest.TestCase):
     def test_volume_respects_allow_volume(self):
         cfg = {"voice_actions": {"allow_volume": False}}
         self.assertIsNone(va.interpret("音量大声", cfg))
+        self.assertIsNone(va.interpret("小声一点", cfg))
 
     def test_adjust_volume_up_down_and_bounds(self):
         class FakeEV:
@@ -57,7 +69,8 @@ class VolumeCommandTests(unittest.TestCase):
             def GetMute(self): return self.muted
             def SetMute(self, v, _ctx): self.muted = bool(v)
         ev = FakeEV()
-        with mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, ev.muted)):
+        with mock.patch.object(va, "_audible_music_session", return_value=None), \
+             mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, ev.muted)):
             ok, msg = va.execute("音量大声", {})
             self.assertTrue(ok)
             self.assertEqual(msg, "音量已调大（28%）")
@@ -79,12 +92,66 @@ class VolumeCommandTests(unittest.TestCase):
             def GetMute(self): return self.muted
             def SetMute(self, v, _ctx): self.muted = bool(v)
         ev = FakeEV()
-        with mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, ev.muted)):
+        with mock.patch.object(va, "_audible_music_session", return_value=None), \
+             mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, ev.muted)):
             ok, status, level = va._adjust_system_volume("up", 0.1)
         self.assertTrue(ok)
         self.assertEqual(status, "ok")
         self.assertAlmostEqual(level, 0.3)
         self.assertFalse(ev.muted)
+
+    def test_bare_volume_routes_to_system_when_no_music(self):
+        class FakeEV:
+            def __init__(self, cur=0.2, muted=False):
+                self.cur, self.muted = cur, muted
+            def GetMasterVolumeLevelScalar(self): return self.cur
+            def SetMasterVolumeLevelScalar(self, v, _ctx): self.cur = float(v)
+            def GetMute(self): return self.muted
+            def SetMute(self, v, _ctx): self.muted = bool(v)
+        ev = FakeEV()
+        with mock.patch.object(va, "_audible_music_session", return_value=None), \
+             mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, ev.muted)):
+            ok, msg = va.execute("大声一点", {})
+            self.assertTrue(ok)
+            self.assertEqual(msg, "音量已调大（30%）")
+            self.assertAlmostEqual(ev.cur, 0.30)
+            ok, msg = va.execute("小声一点", {})
+            self.assertTrue(ok)
+            self.assertEqual(msg, "音量已调小（20%）")
+            self.assertAlmostEqual(ev.cur, 0.20)
+
+    def test_volume_routes_to_music_player_when_playing(self):
+        class FakeVol:
+            def __init__(self, cur=0.5, muted=False):
+                self.cur, self.muted = cur, muted
+            def GetMasterVolume(self): return self.cur
+            def SetMasterVolume(self, v, _ctx): self.cur = float(v)
+            def GetMute(self): return self.muted
+            def SetMute(self, v, _ctx): self.muted = bool(v)
+        class FakeEV:
+            cur = 0.2
+            def GetMasterVolumeLevelScalar(self): return self.cur
+            def SetMasterVolumeLevelScalar(self, v, _ctx): self.cur = float(v)
+            def GetMute(self): return False
+            def SetMute(self, v, _ctx): pass
+        fv, ev = FakeVol(0.5), FakeEV()
+        with mock.patch.object(va, "_audible_music_session",
+                               return_value=("网易云音乐", fv)), \
+             mock.patch.object(va, "_system_endpoint_volume", side_effect=lambda: (ev, ev.cur, False)):
+            ok, msg = va.execute("小声一点", {})
+            self.assertTrue(ok)
+            self.assertEqual(msg, "音量已调小（40%）")
+            self.assertAlmostEqual(fv.cur, 0.40)
+            self.assertAlmostEqual(ev.cur, 0.20)  # 系统主音量不动
+            ok, msg = va.execute("大声一点", {})
+            self.assertTrue(ok)
+            self.assertEqual(msg, "音量已调大（50%）")
+            self.assertAlmostEqual(fv.cur, 0.50)
+            self.assertAlmostEqual(ev.cur, 0.20)
+            fv.cur = 1.0
+            self.assertEqual(va._adjust_session_volume(fv, "up", 0.1), (True, "max", 1.0))
+            fv.cur = 0.0
+            self.assertEqual(va._adjust_session_volume(fv, "down", 0.1), (True, "min", 0.0))
 
     def test_messages_available_in_all_languages(self):
         for lang in ("zh", "en", "ja", "ko"):
