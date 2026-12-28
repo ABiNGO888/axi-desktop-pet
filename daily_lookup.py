@@ -56,6 +56,10 @@ def reply(text,history=(),settings=None,now=None,*,language="zh",locale="zh_CN")
         return '可以呀！你可以直接問我，或說幫我上網查資料。' if settings.get('enabled',True) else '網路查詢目前已關閉。'
     if language=='en' and re.fullmatch(r'(?:can|could) you (?:browse|search|access) (?:the )?(?:internet|web)[? .]*',text.strip(),re.I):
         return 'Yes! Ask me to search the web for something.' if settings.get('enabled',True) else 'Web search is currently disabled.' 
+    # 当前播放歌曲资料（谁唱的/谁写的/年代/哪个乐队/发行时间）：先于通用搜索和本地 LLM。
+    import song_lookup
+    song_reply=song_lookup.reply(text.strip() if language=='en' else s,settings,language=language,locale=locale)
+    if song_reply:return song_reply
     if language=='en':
         if re.fullmatch(r'(?:what(?:\s+is|\'s)\s+)?(?:the\s+)?(?:current\s+)?time(?:\s+is\s+it)?[? .]*',text.strip(),re.I):return f"It is {now:%H:%M}."
         if re.fullmatch(r'(?:what(?:\s+is|\'s)\s+)?(?:the\s+)?(?:date|day)(?:\s+today)?[? .]*',text.strip(),re.I):return f"Today is {now:%A, %B %d, %Y}."

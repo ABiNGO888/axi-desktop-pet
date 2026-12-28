@@ -393,14 +393,16 @@ def transcribe(audio,rate,language="zh",with_language=False,variant='auto'):
     text=re.sub(r'<\|[^|]*\|>','',raw).strip()
     return (text,tag) if with_language else text
 
-def capture(stop,wait=15,max_phrase=12,threshold=.006,ducked=False):
+def capture(stop,wait=15,max_phrase=12,threshold=.006,ducked=False,music_bed=False):
     """Energy endpoint, pre-roll, bounded memory; mic closed during inference/playback.
     门控：噪声底用中位数估计，门限 = max(配置下限, 噪声*3)，低音量说话仍灵敏；
-    连续 2 块超门限才起音，避免单个键盘/咳嗽声被当语音。
-    ducked=True（背景有被压低的音乐）：门限再按最近 1.5 秒 20 分位背景电平抬高，
-    保证伴奏鼓点不被当成开口，也不会一直录到 max_phrase 上限。"""
+    连续超门限才起音，避免单个键盘/咳嗽声被当语音。
+    ducked=True（旧版背景音乐曾被压低）：门限再按最近 1.5 秒 20 分位背景电平抬高。
+    music_bed=True（音乐没被压低、照常播放）：先用 0.6 秒估计音乐底噪，门限抬到
+    背景 20 分位的 2.5 倍并要求连续 3 块超门限，避免把歌声/鼓点当成用户开口。"""
     import sounddevice as sd
     from collections import deque
+    adapt = bool(ducked or music_bed)
     try:
         import mic_guard
     except Exception:
@@ -434,17 +436,21 @@ def capture(stop,wait=15,max_phrase=12,threshold=.006,ducked=False):
             rms=float(np.sqrt(np.mean(x*x)))
             if onset is None:
                 levels.append(rms)
+                if music_bed and len(levels)<12:
+                    # 先听 0.6 秒音乐底噪，期间不起音
+                    pre.append(x); loud_blocks=0
+                    continue
                 noise=float(np.median(quiet)) if len(quiet)>=8 else 0.
                 gate=max(floor,noise*3.0)
-                if ducked and len(levels)>=10:
+                if adapt and len(levels)>=10:
                     ordered=sorted(levels)
                     bg=ordered[max(0,len(ordered)//5-1)]   # 20 分位≈伴奏底噪，不被鼓点带高
-                    gate=max(gate,bg*1.6)
+                    gate=max(gate,bg*(2.5 if music_bed else 1.6))
                 loud=rms>=gate
                 pre.append(x)
                 if not loud:quiet.append(rms);loud_blocks=0
                 else:loud_blocks+=1
-                if loud_blocks>=2: onset=last=now;gate_fixed=gate;chunks.extend(pre)
+                if loud_blocks>=(3 if music_bed else 2): onset=last=now;gate_fixed=gate;chunks.extend(pre)
             else:
                 chunks.append(x)
                 if rms>=gate_fixed:last=now
@@ -518,7 +524,17 @@ def _duck_end():
     except Exception:
         pass
 
+def _background_music_playing():
+    """只读检测：当前是否有音乐播放器在出声（用于识别时避让音乐，不动音量）。"""
+    try:
+        import music_mode
+        return float(music_mode.beat_peak(True)) >= 0.004
+    except Exception:
+        return False
+
 def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_seconds=20,greeting='我在呀！',threshold=.006,lookup_settings=None,language_locale='zh_CN',action_callback=None,intent_callback=None,accept_short=None,duck_level=0.06):
+    # 注意：duck_level 仅为兼容旧调用保留；阿蜥回答/聆听时不再压低或暂停音乐，
+    # 背景音乐继续按原音量播放，与阿蜥的回答互不影响。
     def emit(k,v):events.put((k,v))
     history=[]
     lookup_settings=dict(lookup_settings or {})
@@ -527,13 +543,10 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
     policy=LanguageSession(language_locale)
     idle_misses,idle_bye=_idle_cfg()
     misses=0
-    followup=False   # 刚执行完一条指令：下一轮只留短聆听窗口（约 4 秒），没后续就结束、让音乐恢复
+    followup=False   # 刚执行完一条指令：下一轮只留短聆听窗口（约 4 秒），没后续就结束
     def say(text):
-        # 播放音乐时说话：临时压低伴奏再念，念完恢复。
-        ducked=_duck_begin(duck_level)
-        try:speak(text,stop,events)
-        finally:
-            if ducked:_duck_end()
+        # 回答时完全不碰音乐/其它程序音量，也不暂停音乐。
+        speak(text,stop,events)
     try:
         emit('status','正在准备本地 AI…')
         emit('status','正在加载本地语音合成模型…');synthesizer()
@@ -542,24 +555,22 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
         if stop.is_set():return
         emit('status','正在加载本地语音识别模型…');recognizer('auto');deadline=time.monotonic()+seconds
         while not stop.is_set() and time.monotonic()<deadline:
-            # 背景有音乐/视频在放：先把其它程序音量临时压低再录，录完立刻恢复原音量。
-            ducked=_duck_begin(duck_level)
             wait_s=min(idle_seconds,max(.1,deadline-time.monotonic()))
-            if ducked:wait_s=min(wait_s,4.0 if followup else 8.0)   # 压低期间限时等待，没说话就结束并恢复音量
+            if followup:wait_s=min(wait_s,4.0)
             followup=False
-            try:
-                emit('status','正在聆听…')
-                audio,rate=capture(stop,wait=wait_s,threshold=threshold,max_phrase=6.0 if ducked else 12,ducked=ducked)
-            finally:
-                if ducked:_duck_end()
+            emit('status','正在聆听…')
+            # 音乐照常播放不压低音量；把「有音乐底噪」告诉采集门控，自动抬高门限。
+            audio,rate=capture(stop,wait=wait_s,threshold=threshold,max_phrase=12,
+                               music_bed=_background_music_playing())
             if stop.is_set():break
             # 这一轮没人说话：静默待机，不追问。
             if audio is None:
                 emit('status','我先待機，需要時叫我。');break
             emit('status','正在识别…')
-            if ducked:
-                # 有伴奏时不跑自动语种探测：音乐混入时 SenseVoice auto 会把语种判成日/韩/英并写出
-                # 混杂乱码（如「下いそ あ 아し」），直接用当前会话语言解码最稳。
+            bg_music=_background_music_playing()
+            if bg_music:
+                # 有音乐在放但不压低音量：不跑自动语种探测，直接用当前会话语言解码，
+                # 避免 SenseVoice auto 被伴奏带成日/韩/英乱码。
                 text=transcribe(audio,rate,language=policy.active)
                 detected=policy.active
             else:

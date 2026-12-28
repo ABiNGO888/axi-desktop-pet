@@ -136,10 +136,22 @@ def remove_white_bg(src, dst, thresh):
     return dst
 
 
+def _force_startup_voice_wake(cfg):
+    """开机/启动阿蜥时默认开启自动语音唤醒；返回是否改动了配置。"""
+    wake = cfg.setdefault("local_wake", {})
+    if wake.get("enabled") is True:
+        return False
+    wake["enabled"] = True
+    return True
+
+
 class PetWindow(QWidget):
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
+        # 无论上次退出前是什么状态，启动时必须开启自动语音唤醒。
+        _force_startup_voice_wake(cfg)
+        self._hidden_to_tray = False
         self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.
         self._characters=CharacterRegistry();self._shift=ShiftChange()
         self.scale = cfg.get("scale", 1.0)
@@ -3518,6 +3530,7 @@ class PetWindow(QWidget):
 
     def _toggle_local_wake(self, checked):
         self.cfg.setdefault("local_wake",{})["enabled"]=bool(checked)
+        if checked:self._hidden_to_tray=False
         self._local_wake_failed=False;self._local_wake_retry_at=0.;self._queued_wake=False;self._wake_gate.reset()
         if not checked:
             if self._voice_session is not None:self._voice_session.cancel()
@@ -3527,23 +3540,24 @@ class PetWindow(QWidget):
         if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
     def _dismiss_to_background(self,spoken=''):
-        """语音退下指令：关闭语音监听、取消当前对话、隐藏窗口到系统托盘。"""
+        """语音退下指令：隐藏窗口到系统托盘；仅本次隐藏期间暂停监听，不改持久开关。"""
         try:
-            self.cfg.setdefault("local_wake",{})["enabled"]=False
+            # 不用把 local_wake.enabled 写成 False：否则用户从托盘「打开」或下次开机时
+            # 自动语音唤醒会保持关闭。隐藏期间由 _hidden_to_tray 暂停监听，唤回即恢复。
+            self._hidden_to_tray=True
             self._local_wake_failed=False;self._local_wake_retry_at=0.;self._queued_wake=False
             try:self._wake_gate.reset()
             except Exception:pass
             if self._voice_session is not None:self._voice_session.cancel()
             try:self._local_wake.pause()
             except Exception:pass
-            save_config(self.cfg)
             self._voice_status="";self._voice_caption_cancelled=True
             if self.tray is not None:
-                try:self.tray.setToolTip(VERSION_LABEL+" · 已退下（語音監聽已關閉，雙擊圖示喚回）")
+                try:self.tray.setToolTip(VERSION_LABEL+" · 已退下（語音監聽暫停，雙擊圖示喚回）")
                 except Exception:pass
                 try:self.tray.setContextMenu(self._tray_menu())
                 except Exception:pass
-                try:self.tray.showMessage(VERSION_LABEL,"已退下，語音監聽已關閉。雙擊托盤圖示可喚回。",QSystemTrayIcon.Information,4000)
+                try:self.tray.showMessage(VERSION_LABEL,"已退下，雙擊托盤圖示可喚回；語音喚醒會自動恢復。",QSystemTrayIcon.Information,4000)
                 except Exception:pass
             self.hide()
             try:
@@ -3670,6 +3684,7 @@ class PetWindow(QWidget):
 
     def _tick_local_wake(self):
         local=self._local_wake;now=time.monotonic()
+        if getattr(self,"_hidden_to_tray",False):return
         if self._voice_session is not None or getattr(self,"_ai_open",False):return
         if getattr(self,'_queued_eating',False):
             if self._start_eating_voice():return
@@ -4278,13 +4293,21 @@ class PetWindow(QWidget):
             self._restore_from_tray()
 
     def _restore_from_tray(self):
-        """从后台唤回：显示窗口并置于桌面。监听是否恢复由用户自行从菜单开启。"""
+        """从后台唤回：显示窗口并自动恢复语音唤醒。"""
         try:
+            self._hidden_to_tray=False
+            self.cfg.setdefault("local_wake",{})["enabled"]=True
+            self._local_wake_failed=False;self._local_wake_retry_at=0.;self._queued_wake=False
+            save_config(self.cfg)
             self.show()
             self.raise_()
             self.activateWindow()
             if self.tray is not None:
-                self.tray.setToolTip(VERSION_LABEL+" · 已唤回（語音監聽仍關閉，可從選單開啟）")
+                self.tray.setToolTip(VERSION_LABEL+" · 已喚回（自動語音喚醒已開啟）")
+                try:self.tray.setContextMenu(self._tray_menu())
+                except Exception:pass
+            try:self._tick_local_wake()
+            except Exception:pass
         except Exception:
             pass
 
@@ -4323,6 +4346,10 @@ def main():
     _install_exit_diag()
     _diag_log("START", VERSION_LABEL)
     cfg = load_config()
+    # 开机/启动自动语音唤醒必须默认开启（即使上次退出前被关掉或被退下）。
+    if _force_startup_voice_wake(cfg):
+        try:save_config(cfg)
+        except Exception:pass
     print(VERSION_LABEL+"\n运行目录："+BASE_DIR,flush=True)
     # 豆包工作的本机 HTTP MCP 端点：阿蜥开启期间自动监听 127.0.0.1，免去填脚本路径与参数。
     try:

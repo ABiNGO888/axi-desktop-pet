@@ -229,7 +229,7 @@
     "check_package.py": "11881ce62e9746a5cc1bdc1af0f3c0b5289f1f03ea1cde4ea3855f335bd11210",
     "colorfix.py": "cff1cd1943ae0a81d4e9347d54ea6cbfec9902bcc885a499947de102f086aee3",
     "config.json": "f484e5fbc84587e2655717abdfb352abe93225bc67c0eacf5c3a561457d5ab01",
-    "daily_lookup.py": "019228c297cb273d86f0736e0d96e369848edb39a760e8373d79020b073de984",
+    "daily_lookup.py": "95e4bf0283741473d3043f99c22ce552d120eaa0df34c6c6cc440010dce5b2ef",
     "delete_visual.py": "a96aba6cc7b3e9f64724486855e4c3743a19d9b918e9d2a4191cd03a78f3e134",
     "doctor.py": "aee65e908edd4ab5df598a96f217964db3a1b24eb7eb7879392217b66fcda375",
     "hand_animation.py": "cf6f99096d5a7cf05c110826ec0d4f7ff05df5a4d03430c34642acbba6938768",
@@ -237,11 +237,11 @@
     "install_axi.py": "aef4281004fb0dff428b1d55412d66dee58a332d0f4f593e23acf2b9475598e9",
     "language_policy.py": "c2f41463514658dc8cd7d15154098d099a00b3eb226089af28178aacbfb5d3f2",
     "launch.py": "9b5e220c6c7c26c2f8460502c79ee693886bf1208d13b00486091a6bb828c6a0",
-    "local_ai.py": "ba00dc1d232808e429c1f0de36f9bda6b8e55300c8577b267cdda9e7b3b5b57e",
+    "local_ai.py": "13946f9edb06f0f2185f34ed6678e56cd40a9aa4f4b55445d822aadcb6d043f6",
     "local_dialog.py": "bc1501ff7e5b76c7aa0783e64af25a3f208cbfcd16757aff9703221066e236a6",
     "local_setup.py": "6debf4be60812c3b9c9fc4d8a3bc81b3da744675124ce09fb75fd61e1be3b5bc",
     "local_wake.py": "b831f11dbb514b20674d7c6d156855641f120a74ff2e83624fe083dc0018c67e",
-    "main.py": "f9e693301055b7c578cc7a34ff2db620aa7bfd046e242de17f54f03eb442dab9",
+    "main.py": "4fdb23fc57539a5c99cc96c24ff91096f7765ebe57b4f627a4f51a8d4a9098f1",
     "mcp_http.py": "8ae722353a08b782b397835effc47924b2b190157e36a000cadbee3630e20da9",
     "models/README.txt": "ae0867a1710011f14c1da7ea5363cca931e79c7b5dff2a8d4f51060869bf1617",
     "monitor.py": "641e568552b809a1c1dbb472cee660106d41b536ec0f04925148da3ae49939a0",
@@ -271,6 +271,9 @@
     "wake_keywords/double.txt": "678a3fcc3aeb1c8b40b00e919bc46be5fe96f3d207ec4409799f22ddb099be24",
     "wake_keywords/single.txt": "11274492371e1dfc0fc4f3f6e7968586c64bdf09dcff75de8c13f2f9492742a7",
     "wake_phonetics.py": "03dd9e8879bf298bcd20f421d94011b3e451143e4c38d69a3e793a4049f6fd79",
-    "web_lookup.py": "f79f51059d7cce4c244b577d8a90087874188c3437f15cd6a65b8d243efd5aca"
+    "web_lookup.py": "f79f51059d7cce4c244b577d8a90087874188c3437f15cd6a65b8d243efd5aca",
+    "song_lookup.py": "c711d3bf8d27056fcc64701581e7cf48ca3c649a2b3eaa5ca8e95c6c1b75676a",
+    "voice_actions.py": "1f42552d79bd6738522c6fc12b2c7024fcf660c3851f3bb249390f89d6da5127",
+    "_test_song_wake.py": "221c43de8e36dc6594f5103dcff15c5b568cf567b900dc6997bdcd1073e110b6"
   }
 }

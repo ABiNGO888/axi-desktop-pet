@@ -88,7 +88,7 @@ STOP_WORDS = ("停止音乐", "停止播放", "把音乐停掉", "音乐停掉",
               "音乐停了", "把音乐停止", "音乐停止", "把歌停掉", "停掉歌", "把歌停了",
               "别播放了", "別播放了", "不要放了", "不要播放",
               "关掉声音", "关闭声音", "把声音关掉")
-PAUSE_WORDS = ("暂停", "暫停", "暂停音乐", "暫停音樂", "音乐暂停", "暂停播放", "暂停一下",
+PAUSE_WORDS = ("暂停", "暫停", "暂停音乐", "暫停音樂", "音乐暂停", "音樂暫停", "暂停播放", "暂停一下",
                "先暂停", "停一下", "停一下音乐", "停一下歌", "暂停歌", "别放了", "別放了", "先停一下")
 MUSIC_APPS = {
     "网易云": "网易云音乐", "易云": "网易云音乐", "网抑云": "网易云音乐",
@@ -178,7 +178,7 @@ _SOUND_PATTERNS = {
              "停止", "把歌停掉", "停掉歌", "关掉声音"),
     "next": ("下一首", "下一曲", "切歌", "换一首", "下一首歌", "下首歌", "换歌"),
     "prev": ("上一首", "上一曲", "前一首", "上一首歌", "上首歌"),
-    "pause": ("暂停音乐", "暂停播放", "暂停一下", "暂停"),
+    "pause": ("暂停音乐", "音乐暂停", "把音乐暂停", "音乐暂停一下", "暂停播放", "暂停一下", "先暂停", "暂停"),
     "play": ("放音乐", "播放音乐", "来首歌", "听音乐", "播放", "放歌"),
 }
 _SOUND_PRIO = {"close": 5, "stop": 4, "next": 3, "prev": 3, "pause": 2, "play": 1}
@@ -1413,13 +1413,43 @@ def _send_player_key(action, app):
         _log("player_key_failed", action=action, app=app, error=repr(exc))
 
 
+# 播放/暂停串行化 + 待执行「放音乐」令牌：
+# 1) 「放音乐」会延迟 0.4~4 秒再发播放键；期间如果用户马上说「暂停音乐/音乐暂停」，
+#    旧 Timer 晚到会把歌重新播起来。暂停/停止时递增令牌，Timer 到点发现令牌过期就放弃。
+# 2) 播放与暂停控制统一串行，避免两个后台线程抢焦点时顺序颠倒（最后反而停在播放态）。
+_PLAY_CONTROL_LOCK = threading.RLock()
+_PLAY_TOKEN_LOCK = threading.Lock()
+_PLAY_TOKEN = 0
+
+
+def _new_play_token():
+    global _PLAY_TOKEN
+    with _PLAY_TOKEN_LOCK:
+        _PLAY_TOKEN += 1
+        return _PLAY_TOKEN
+
+
+def _cancel_pending_play():
+    global _PLAY_TOKEN
+    with _PLAY_TOKEN_LOCK:
+        _PLAY_TOKEN += 1
+
+
+def _play_token_live(token):
+    if token is None:
+        return True
+    with _PLAY_TOKEN_LOCK:
+        return token == _PLAY_TOKEN
+
+
 def _send_media_key(action, app=None):
     """统一入口：播放控制走播放器窗口快捷键，停止走媒体键。异步执行。"""
     def _fire():
         if os.name != "nt":
             return
         if action in ("play", "play_pause", "pause", "next", "prev", "stop") and app:
-            _send_player_key(action, app)
+            with _PLAY_CONTROL_LOCK:
+                _send_player_key(action, app)
             return
         vk = _VK_MEDIA.get(action)
         if vk is None:
@@ -1606,7 +1636,8 @@ def _play_music(plan, dry_run):
         # 冷启动要等播放器起来（QQ音乐等冷启动更慢，起来后再由 _send_player_key 重试找窗口）；
         # 已在运行则短等即可。play 幂等：在播就不按。
         delay = 4.0 if launched else 0.4
-        timer = threading.Timer(delay, lambda: _play_routine(name))
+        token = _new_play_token()
+        timer = threading.Timer(delay, lambda: _play_routine(name, token))
         timer.daemon = True
         timer.start()
     if launched:
@@ -1614,25 +1645,35 @@ def _play_music(plan, dry_run):
     return True, _msg(lang, "m_playing")
 
 
-def _play_routine(target):
+def _play_routine(target, token=None):
     """执行「放音乐」：先把别的正在出声的播放器暂停（避免两个 App 同时放歌），
     再让目标播放器按下播放键。在后台线程里顺序执行，避免抢焦点/按键互相打架。"""
-    try:
-        for other in list(_PLAYER_PROCS):
-            if _norm(other) == _norm(target):
-                continue
-            try:
-                if _player_is_playing(other, samples=2, gap=0.06) is True:
-                    _log("music_pause_other", other=other, target=target)
-                    _send_player_key("pause", other)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    try:
-        _send_player_key("play", target)
-    except Exception as exc:
-        _log("music_play_failed", target=target, error=repr(exc))
+    with _PLAY_CONTROL_LOCK:
+        if not _play_token_live(token):
+            _log("music_play_cancelled", target=target, reason="superseded")
+            return
+        try:
+            for other in list(_PLAYER_PROCS):
+                if _norm(other) == _norm(target):
+                    continue
+                if not _play_token_live(token):
+                    _log("music_play_cancelled", target=target, reason="superseded")
+                    return
+                try:
+                    if _player_is_playing(other, samples=2, gap=0.06) is True:
+                        _log("music_pause_other", other=other, target=target)
+                        _send_player_key("pause", other)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        if not _play_token_live(token):
+            _log("music_play_cancelled", target=target, reason="superseded")
+            return
+        try:
+            _send_player_key("play", target)
+        except Exception as exc:
+            _log("music_play_failed", target=target, error=repr(exc))
 
 
 def execute(text, cfg=None, dry_run=False):
@@ -1665,6 +1706,9 @@ def execute(text, cfg=None, dry_run=False):
     if plan["kind"] == "media":
         action = plan["media"]
         app = plan.get("app")
+        # 暂停/停止时立刻作废尚未触发的「放音乐」延迟任务，避免暂停后又被旧 Timer 播起来。
+        if action in ("pause", "stop"):
+            _cancel_pending_play()
         if not dry_run:
             _send_media_key(action, app)
         _log("media", raw=text, action=action, app=app)
