@@ -332,6 +332,16 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertTrue(au._pid_alive(os.getpid()))
         self.assertFalse(au._pid_alive(99999999))
         self.assertTrue(au._wait_pid_gone(99999999, timeout=0.5))
+        # 舊看門狗 PID 不存在時可立即判定已退出；存在時仍存活
+        (self.base / ".axi_guard_state.json").write_text(json.dumps({"guard_pid": 99999999}), encoding="utf-8")
+        self.assertTrue(au._wait_guard_gone(self.base, timeout=0.5))
+        (self.base / ".axi_guard_state.json").write_text(json.dumps({"guard_pid": os.getpid()}), encoding="utf-8")
+        self.assertFalse(au._wait_guard_gone(self.base, timeout=0.35))
+        with mock.patch("auto_update.subprocess.Popen") as popen:
+            popen.return_value = object()
+            au.spawn_guard(self.base, executable=sys.executable)
+            gcmd = popen.call_args[0][0]
+            self.assertTrue(gcmd[1].endswith("_guard_launch.py") or gcmd[1].endswith("main.py"))
         with mock.patch("auto_update.subprocess.Popen") as popen:
             popen.return_value = object()
             au.spawn_apply(self.base, self.base / "updates/staged/v1", 1234, executable=sys.executable)

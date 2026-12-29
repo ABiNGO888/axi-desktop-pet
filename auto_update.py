@@ -737,6 +737,28 @@ def _pid_alive(pid):
         return False
 
 
+def _guard_pid(base):
+    try:
+        data = json.loads((Path(base) / ".axi_guard_state.json").read_text(encoding="utf-8"))
+        return int(data.get("guard_pid") or 0)
+    except Exception:
+        return 0
+
+
+def _wait_guard_gone(base, timeout=8.0):
+    """等舊看門狗退出，避免套用後新舊看門狗同時拉起造成重複啟動。"""
+    state = Path(base) / ".axi_guard_state.json"
+    if not state.is_file():
+        return True
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        pid = _guard_pid(base)
+        if not pid or not _pid_alive(pid):
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def _wait_pid_gone(pid, timeout=30.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -864,7 +886,12 @@ def apply_and_restart(base, staging_dir, wait_pid=0, restart=True, log=None):
                 _kill_pid(wait_pid)
                 if not _wait_pid_gone(wait_pid, timeout=5.0):
                     raise UpdateError("主程式仍在執行，取消套用")
-            time.sleep(0.5)
+            time.sleep(0.3)
+            # 舊看門狗要真的看到 .axi_stop 並退出，外層 _guard_launch 也會跟著收工；
+            # 這樣套用完移除 .axi_stop 後再 spawn_guard 才不會變成雙看門狗。
+            guard_gone = _wait_guard_gone(base, timeout=8.0)
+            write_log("舊看門狗已退出" if guard_gone else "等待舊看門狗逾時（繼續套用）")
+            time.sleep(0.8)
         if restart and not wrote_stop:
             try:
                 stop_flag.write_text(str(int(time.time())), encoding="utf-8")
