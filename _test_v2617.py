@@ -12,7 +12,7 @@ server name + URL).
 
 Run: python -m unittest _test_v2617 -v
 """
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, unittest, unittest.mock
 from pathlib import Path
 
 import agent_connect as ac
@@ -105,6 +105,29 @@ class DoubaoAgentTests(unittest.TestCase):
             self.assertNotIn(gone, text)
         self.assertNotIn('STDIO', text)
 
+    def test_doubao_takeover_prompt_installs_verifies_and_sets_rule(self):
+        token = 'a' * 32
+        url = 'http://127.0.0.1:47653/mcp'
+        text = ac.doubao_takeover_prompt(url=url, token=token)
+        for needle in ('接管我的桌面', '不要只给我操作步骤', '插件 · 技能', '新建自定义连接器',
+                       '服务器名称 axi', '传输类型 HTTP', '服务器 URL ' + url, '自定义 Headers 留空',
+                       'axi_notify', 'axi_deleted', 'axi_verify', '{"token": "' + token + '"}',
+                       '本地电脑', '@axi', 'source 填 豆包工作'):
+            self.assertIn(needle, text)
+        self.assertIn('不要调用 axi_notify', text)
+        self.assertIn('不要用终端脚本或文字模拟', text)
+
+    def test_doubao_takeover_send_only_when_foreground_verified(self):
+        with unittest.mock.patch.object(ac, 'doubao_app_path', return_value=''):
+            self.assertEqual(ac.send_clipboard_to_doubao(), 'no-app')
+        with unittest.mock.patch.object(ac, 'doubao_app_path', return_value='Doubao.exe'), \
+             unittest.mock.patch.object(ac, 'focus_doubao_window', return_value=False):
+            self.assertEqual(ac.send_clipboard_to_doubao(wait=0), 'unfocused')
+        with unittest.mock.patch.object(ac, 'doubao_app_path', return_value='Doubao.exe'), \
+             unittest.mock.patch.object(ac, 'focus_doubao_window', return_value=True), \
+             unittest.mock.patch.object(ac, '_is_doubao_foreground', return_value=False):
+            self.assertEqual(ac.send_clipboard_to_doubao(wait=0), 'unfocused')
+
 
 class WizardRedesignTests(unittest.TestCase):
     def setUp(self):
@@ -125,6 +148,13 @@ class WizardRedesignTests(unittest.TestCase):
         self.assertIn('綠燈', self.src)
         self.assertIn("c3['btn'].setText('重新產生驗證碼')", self.src)
         self.assertIn('重試', self.src)
+
+    def test_doubao_one_click_launches_takeover(self):
+        self.assertIn('一鍵接管桌面自動安裝', self.src)
+        self.assertIn('doubao_takeover_prompt(token=record[\'token\'])', self.src)
+        self.assertIn('send_clipboard_to_doubao(submit=True,wait=0.8)', self.src)
+        auto = (BASE / 'agent_autolink.py').read_text(encoding='utf-8')
+        self.assertGreaterEqual(auto.count('auto_takeover=True'), 2)
 
     def test_only_undocumented_agents_are_ui_configured(self):
         self.assertTrue(ac._manual('doubao'))

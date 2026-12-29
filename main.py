@@ -3083,9 +3083,9 @@ class PetWindow(QWidget):
     def _save_agent_setup(self):
         save_config(self.cfg)
 
-    def _agent_connect(self,first=False,prefer=None):
+    def _agent_connect(self,first=False,prefer=None,auto_takeover=False):
         from agent_connect import show
-        show(self,first,prefer)
+        show(self,first,prefer,auto_takeover)
 
     def _agent_autolink(self):
         from agent_autolink import show
@@ -3117,7 +3117,7 @@ class PetWindow(QWidget):
                   and doubao_app_path()
                   and not setup.get('doubao_http_prompted')
                   and not verification_state('doubao').startswith('已驗證')):
-                # 舊版升級上來的使用者：豆包已安裝但從未完成豆包驗證，主動打開新的 2 格 HTTP 接入助手一次。
+                # 舊版升級上來的使用者：豆包已安裝但從未完成豆包驗證，主動打開豆包接入助手並自動觸發接管安裝一次。
                 setup['doubao_http_prompted'] = True
                 prompt_doubao = True
             if fresh:
@@ -3127,7 +3127,7 @@ class PetWindow(QWidget):
                 setup['seen'] = True
             self._save_agent_setup()
             if prompt_doubao:
-                QTimer.singleShot(700, lambda: self._agent_connect(prefer='doubao'))
+                QTimer.singleShot(700, lambda: self._agent_connect(prefer='doubao', auto_takeover=True))
             if changed:
                 print('AXI autolink: repaired ' + ', '.join(changed))
         except Exception as exc:

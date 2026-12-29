@@ -236,18 +236,179 @@ def long_rule_text(key='doubao'):
     return '請把下面這段設為你之後所有任務的長期規則（記住即可，不用回覆全文）：\n'+guide.routine_prompt(mapped)
 
 
+def doubao_takeover_prompt(url=None, token=None):
+    """Self-contained prompt that asks Doubao to take over the desktop and install the AXI connector."""
+    url = url or doubao_url()
+    steps = [
+        '请现在接管我的桌面（如果系统弹出接管桌面或授权确认，我会点允许，请稍候继续），'
+        '直接操作豆包客户端，把「阿蜥桌宠」的本机 HTTP MCP 连接器自动安装并启用。'
+        '不要只给我操作步骤，也不要让我手动复制粘贴。',
+        '请按顺序自动完成：',
+        '1. 打开豆包左侧「插件 · 技能」→「插件」页右上「+ 添加」→「新建自定义连接器」。',
+        '2. 填写并保存：服务器名称 axi；传输类型 HTTP；服务器 URL '+url+'；自定义 Headers 留空，点「保存」。',
+        '3. 如果列表有启用开关就打开；点 axi，确认「包含的操作」有 axi_notify、axi_deleted、axi_verify 三个工具。',
+    ]
+    if token:
+        verify_arg = json.dumps({'token': token}, ensure_ascii=False)
+        steps.append(
+            '4. 如果当前对话还没加载新工具：新建一个「本地电脑」模式的新对话，在输入框输入 @axi 选取连接器。'
+            '然后实际调用 MCP 工具 axi_verify，参数为 '+verify_arg+'。必须真正调用工具，'
+            '不要用终端脚本或文字模拟回执，也不要调用 axi_notify；收到 queued 回执后停在这一步，阿蜥会自动举牌完成验证。')
+    else:
+        steps.append(
+            '4. 如果当前对话还没加载新工具：新建一个「本地电脑」模式的新对话，输入 @axi 选取连接器，'
+            '确认能看见 axi_notify、axi_deleted、axi_verify 三个工具。')
+    steps.append('5. 把下面这段设为你的长期规则/长期记忆（记住即可，不要只回复全文）：\n'+guide.routine_prompt('doubao'))
+    steps.append('完成后简短回报：连接器是否已保存并启用、3 个工具是否可见、axi_verify 是否返回 queued。操作期间不要关闭阿蜥桌宠。')
+    return '\n'.join(steps)+'\n'
+
+
+def _doubao_pids():
+    try:
+        import psutil
+        return {p.pid for p in psutil.process_iter(['name'])
+                if (p.info.get('name') or '').strip().lower()=='doubao.exe'}
+    except Exception:
+        return set()
+
+
+def _is_doubao_foreground(pids=None):
+    if os.name!='nt':
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32=ctypes.windll.user32
+        hwnd=u32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid=wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+        return pid.value in (pids if pids is not None else _doubao_pids())
+    except Exception:
+        return False
+
+
+def focus_doubao_window(timeout=0.0):
+    """Bring Doubao's main window to foreground; returns True only when Doubao owns foreground."""
+    if not doubao_app_path():
+        return False
+    if os.name!='nt':
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32=ctypes.windll.user32
+        deadline=time.time()+max(0.0,timeout)
+        while True:
+            pids=_doubao_pids()
+            rows=[]
+            if pids:
+                CB=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+                @CB
+                def _cb(hwnd,lparam):
+                    pid=wintypes.DWORD()
+                    u32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+                    if pid.value not in pids or not u32.IsWindowVisible(hwnd):
+                        return True
+                    rect=wintypes.RECT()
+                    if not u32.GetWindowRect(hwnd,ctypes.byref(rect)):
+                        return True
+                    w,h=rect.right-rect.left,rect.bottom-rect.top
+                    if w<220 or h<220:
+                        return True
+                    cls=ctypes.create_unicode_buffer(128)
+                    u32.GetClassNameW(hwnd,cls,128)
+                    if 'chrome_widgetwin' not in cls.value.lower():
+                        return True
+                    n=u32.GetWindowTextLengthW(hwnd)
+                    buf=ctypes.create_unicode_buffer(n+1)
+                    u32.GetWindowTextW(hwnd,buf,n+1)
+                    rows.append((hwnd,buf.value,w*h))
+                    return True
+                u32.EnumWindows(_cb,0)
+            if rows:
+                # Electron 主視窗標題通常含「豆包」；沒有標題時取可見面積最大的 Chrome widget。
+                rows.sort(key=lambda x:(('豆包' in x[1]),x[2]),reverse=True)
+                hwnd=rows[0][0]
+                try:
+                    u32.ShowWindow(hwnd,9 if u32.IsIconic(hwnd) else 5)
+                    u32.BringWindowToTop(hwnd)
+                    u32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+                time.sleep(0.18)
+                if not _is_doubao_foreground(pids):
+                    try:
+                        k32=ctypes.windll.kernel32
+                        fg=u32.GetForegroundWindow()
+                        fg_tid=u32.GetWindowThreadProcessId(fg,None) if fg else 0
+                        cur_tid=k32.GetCurrentThreadId()
+                        attached=bool(fg_tid and fg_tid!=cur_tid and u32.AttachThreadInput(cur_tid,fg_tid,True))
+                        try:
+                            u32.keybd_event(0x12,0,0,0)
+                            u32.keybd_event(0x12,0,2,0)
+                            u32.ShowWindow(hwnd,5)
+                            u32.BringWindowToTop(hwnd)
+                            u32.SetForegroundWindow(hwnd)
+                            u32.SetActiveWindow(hwnd)
+                        finally:
+                            if attached:
+                                u32.AttachThreadInput(cur_tid,fg_tid,False)
+                    except Exception:
+                        pass
+                    time.sleep(0.15)
+                if _is_doubao_foreground(pids):
+                    return True
+            if time.time()>=deadline:
+                return False
+            time.sleep(0.25)
+    except Exception:
+        return False
+
+
+def send_clipboard_to_doubao(submit=True, wait=4.0):
+    """Paste the current clipboard into the Doubao main window (Ctrl+V, optional Enter).
+
+    Returns: 'sent' | 'pasted' | 'unfocused' | 'no-app' | 'failed'. Never injects keys unless
+    Doubao is verified as the foreground process, so a failed focus cannot type into another app.
+    """
+    if not doubao_app_path():
+        return 'no-app'
+    if not focus_doubao_window(timeout=wait):
+        return 'unfocused'
+    try:
+        from pynput.keyboard import Controller, Key
+        kb=Controller()
+        time.sleep(0.2)
+        if not _is_doubao_foreground():
+            return 'unfocused'
+        with kb.pressed(Key.ctrl):
+            kb.press('v');kb.release('v')
+        time.sleep(0.35)
+        if not submit:
+            return 'pasted'
+        if not _is_doubao_foreground():
+            return 'pasted'
+        kb.press(Key.enter);kb.release(Key.enter)
+        return 'sent'
+    except Exception:
+        return 'failed'
+
+
 def _manual(key):
     """Agents configured inside their own UI; we never touch undocumented files."""
     return key in ('workbuddy','doubao','other')
 
 
-def show(parent,first=False,prefer=None):
+def show(parent,first=False,prefer=None,auto_takeover=False):
     """One-choice, self-verifying wizard.
 
     The user picks an Agent and presses one button. File-based clients are written
-    automatically; Doubao has no local config file, so the wizard prepares every field
-    and copies them one by one (no typing, no hunting for paths). Every light is driven
-    by a program-side check; the final proof is the Agent's real axi_verify receipt.
+    automatically; Doubao has no local config file, so the primary action opens/focuses
+    Doubao, pastes a desktop-takeover prompt and submits it (manual two-field copy stays
+    as fallback). Every light is driven by a program-side check; the final proof is the
+    Agent's real axi_verify receipt. auto_takeover starts the Doubao flow immediately.
     """
     import html
     from PySide6.QtCore import Qt,QTimer
@@ -298,9 +459,13 @@ def show(parent,first=False,prefer=None):
     c2=card(2,'把 axi 接進 Agent（程式產生配置）')
 
     db=QFrame();db.setFrameShape(QFrame.StyledPanel);dbv=QVBoxLayout(db);dbv.setContentsMargins(14,10,14,10)
-    db_head=QLabel('<b>豆包工作：只需貼 2 格（名稱＋地址），不用填 Python、參數或環境變數。</b><br>'
-                   '阿蜥已把值備好；按「複製」→ 到豆包對應欄位按 Ctrl+V。傳輸類型選 HTTP，Headers 留空。')
+    db_head=QLabel('<b>豆包工作：一鍵接管桌面，自動安裝完成。</b><br>'
+                   '按下面「一鍵接管桌面自動安裝」：阿蜥會打開豆包、貼上並送出接管指令，豆包接管桌面後會自動新增 axi 連接器、保存並呼叫 axi_verify。'
+                   '若系統擋住自動送出，提示詞已留在剪貼簿，切到豆包按 Ctrl+V 再按 Enter 即可；下方 1–4 項是手動備用。')
     db_head.setWordWrap(True);dbv.addWidget(db_head)
+    db_takeover=QPushButton('一鍵接管桌面自動安裝');db_takeover.setMinimumHeight(38)
+    db_takeover.setStyleSheet('font-weight:bold;')
+    dbv.addWidget(db_takeover)
     db_fields=doubao_fields('doubao')
     db_rows=[]
     for i,field in enumerate(db_fields,1):
@@ -314,7 +479,7 @@ def show(parent,first=False,prefer=None):
             db_rows.append((field,cp))
         dbv.addLayout(row)
     db_actions=QHBoxLayout()
-    db_open=QPushButton('打開豆包');db_open.setVisible(bool(doubao_app_path()))
+    db_open=QPushButton('只打開豆包（手動備用）');db_open.setVisible(bool(doubao_app_path()))
     db_seq=QPushButton('');db_seq.setMinimumWidth(260)
     db_actions.addWidget(db_open);db_actions.addWidget(db_seq,1);dbv.addLayout(db_actions)
     db_status=QLabel('');db_status.setWordWrap(True);db_status.setStyleSheet('color:#555');dbv.addWidget(db_status)
@@ -337,7 +502,9 @@ def show(parent,first=False,prefer=None):
     bottom.addStretch(1);bottom.addWidget(close);v.addLayout(bottom)
 
     st={'key':combo.currentData(),'l1':None,'l2':False,'l3':False,'l4':False,
-        'deadline':0,'token':'','manual':False,'waiting':False,'seq':0}
+        'deadline':0,'token':'','manual':False,'waiting':False,'seq':0,
+        'takeover':False,'takeover_tries':0,'auto_fired':False}
+    auto_once=bool(auto_takeover) and start_key=='doubao'
     timer=QTimer(q);timer.setInterval(700);timer.start()
     copy_fields=[f for f in db_fields if f['copy']]
 
@@ -377,18 +544,76 @@ def show(parent,first=False,prefer=None):
         if st['seq']==0 and doubao_app_path():open_doubao()
         copy_seq()
 
+    def takeover_step():
+        if not st.get('takeover') or st['key']!='doubao':return
+        res=send_clipboard_to_doubao(submit=True,wait=0.8)
+        st['takeover_tries']+=1
+        if res in ('sent','pasted'):
+            st['takeover']=False;st['l2']=True
+            if res=='sent':
+                db_status.setText('已把「接管桌面自動安裝」提示詞送進豆包。請在豆包彈出接管桌面時按一次「允許／接管」；'
+                                  '豆包會自動新增 axi 連接器、保存並呼叫 axi_verify，這裡收到回執後會自動亮綠燈並舉牌。')
+                paint(c2,AMBER,'等待豆包接管桌面自動安裝…（指令已送出；請在豆包按一次允許接管）')
+                db_takeover.setText('已送出接管指令 ✓（再按可重新送出）')
+            else:
+                db_status.setText('已貼進豆包但未能自動送出。請切到豆包視窗按 Enter 送出；提示詞仍在剪貼簿，這裡會繼續等待回執。')
+                paint(c2,AMBER,'已貼上提示詞，等待你在豆包按 Enter 送出…')
+                db_takeover.setText('重新複製並送出接管指令')
+            bump();return
+        if res=='no-app':
+            st['takeover']=False
+            db_status.setText('找不到豆包桌面程式，無法自動接管。請手動打開豆包，按 Ctrl+V 貼上剪貼簿中的提示詞再按 Enter；或使用下方手動備用欄位。')
+            paint(c2,AMBER,'找不到豆包程式；提示詞已複製，請手動貼到豆包送出。')
+            db_takeover.setText('再複製一次接管提示詞');bump();return
+        if st['takeover_tries']<20:
+            db_status.setText('正在等待豆包視窗就緒並自動貼上提示詞…（第 %d/20 次嘗試）'%st['takeover_tries'])
+            QTimer.singleShot(900,takeover_step);return
+        st['takeover']=False
+        db_status.setText('自動聚焦豆包視窗失敗，提示詞已複製在剪貼簿。請手動切到豆包（「本地電腦」模式的新對話）按 Ctrl+V 再按 Enter 送出；'
+                          '或使用下方手動備用欄位。')
+        paint(c2,AMBER,'提示詞已複製；請手動切到豆包貼上送出，這裡會自動等待回執。')
+        db_takeover.setText('重新複製並送出接管指令');bump()
+
+    def start_takeover():
+        if st['key']!='doubao':return
+        if notify.verification_state('doubao').startswith('已驗證'):
+            st['l2']=True
+            db_status.setText('豆包已通過真實回執驗證，連動已完成，不需重新安裝。')
+            paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按接管安裝。')
+            db_takeover.setText('豆包已連動完成 ✓');db_takeover.setEnabled(False);bump();return
+        if not st.get('l1'):
+            if not probe():return
+        record=notify.start_verification('doubao',name=NAMES['doubao'])
+        st.update(token=record['token'],waiting=True,deadline=time.time()+180,
+                  takeover=True,takeover_tries=0,l3=False,l4=False)
+        text=doubao_takeover_prompt(token=record['token'])
+        QApplication.clipboard().setText(text)
+        preview.setPlainText(doubao_form('doubao')+'\n\n--- 接管桌面自動安裝提示詞 ---\n'+text)
+        db_status.setText('已複製「接管桌面自動安裝」提示詞，正在打開豆包、貼上並送出…')
+        paint(c2,AMBER,'正在打開豆包並送出接管桌面自動安裝指令…')
+        paint(c3,GRAY,'等待豆包接管桌面完成安裝並呼叫 axi_verify…')
+        c3['btn'].setText('重新產生驗證碼');c3['btn'].setVisible(True)
+        if not open_doubao():
+            st['takeover']=False
+            db_status.setText('找不到豆包桌面程式；提示詞已複製在剪貼簿，請手動貼到豆包送出。')
+            paint(c2,AMBER,'找不到豆包程式；提示詞已複製，請手動貼到豆包送出。')
+            db_takeover.setText('再複製一次接管提示詞');bump();return
+        bump()
+        QTimer.singleShot(1100,takeover_step)
+
     def reset_db():
-        st['seq']=0
+        st['seq']=0;st['takeover']=False;st['takeover_tries']=0
+        db_takeover.setEnabled(True);db_takeover.setText('一鍵接管桌面自動安裝')
         for field,button in db_rows:
             button.setText('複製');button.setEnabled(True)
         db_seq.setEnabled(True)
         has_app=bool(doubao_app_path());db_open.setVisible(has_app)
         db_seq.setText(('打開豆包並複製第 1 項' if has_app else '複製第 1 項')+'：服务器名称 axi')
-        db_status.setText('先按上方按鈕打開豆包，左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」；'
-                          '傳輸類型選 HTTP，再照 1–4 項貼（只有名稱和 URL 需要貼，Headers 留空）。')
+        db_status.setText('按上方「一鍵接管桌面自動安裝」讓豆包自動操作；下方是手動備用：左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」，'
+                          '傳輸類型選 HTTP，再照 1–4 項貼名稱和 URL（Headers 留空）。')
 
     def reset(key):
-        st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False,seq=0)
+        st.update(key=key,l1=None,l2=False,l3=False,l4=False,deadline=0,token='',manual=_manual(key),waiting=False,seq=0,takeover=False,takeover_tries=0)
         for c in (c1,c2,c3,c4):paint(c,GRAY,'待開始');c['btn'].setVisible(False)
         preview.setPlainText('');rule_tip.setVisible(False);rule_btn.setVisible(key in ('doubao','other'))
         db.setVisible(key=='doubao')
@@ -418,9 +643,10 @@ def show(parent,first=False,prefer=None):
             state=notify.verification_state(key)
             if state.startswith('已驗證'):
                 st['l2']=True
-                paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按複製按鈕。')
+                db_takeover.setText('豆包已連動完成 ✓');db_takeover.setEnabled(False)
+                paint(c2,GREEN,'綠燈：豆包已真實回執，配置已生效，不必再按接管安裝。')
             elif not st.get('l2'):
-                paint(c2,AMBER,'配置已備好，還沒貼進豆包。按下方「複製」把名稱和本機 URL 貼進豆包（類型選 HTTP、Headers 留空），2 項貼完才會亮綠燈。')
+                paint(c2,AMBER,'尚未安裝：按上方「一鍵接管桌面自動安裝」讓豆包自動完成；下方 1–4 項是手動備用。')
             bump();return True
         if _manual(key):
             text=_wizard_config_text(key)
@@ -454,6 +680,7 @@ def show(parent,first=False,prefer=None):
         key=st['key']
         if notify.verification_state(key).startswith('已驗證'):
             tick();return
+        st['takeover']=False
         notify.reset_verification(key)
         record=notify.start_verification(key,name=NAMES[key])
         st['token']=record['token'];st['waiting']=True;st['deadline']=time.time()+180
@@ -474,13 +701,17 @@ def show(parent,first=False,prefer=None):
                 paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執。')
                 c3['btn'].setVisible(False)
             else:
-                paint(c3,GRAY,'先在豆包按「保存」（如有啟用開關就打開；傳輸類型 HTTP、Headers 留空，包含的操作有 3 個工具），再按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出；這裡會自動變綠。')
+                paint(c3,GRAY,'按上方「一鍵接管桌面自動安裝」：豆包會自動新增連接器、保存並呼叫 axi_verify；'
+                      '若用下方手動備用方式，保存後按右邊「複製驗證指令」，在「本地電腦」模式的新對話送出，這裡會自動變綠。')
                 c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         elif _manual(key):
             paint(c3,GRAY,'還沒開始。按這一步右邊的「複製驗證指令」，貼進對話送出就自動檢測。')
             c3['btn'].setText('複製驗證指令');c3['btn'].setVisible(True)
         else:
             begin_verify()
+        if key=='doubao' and auto_once and not st.get('auto_fired'):
+            st['auto_fired']=True
+            QTimer.singleShot(600,start_takeover)
 
     def tick():
         if not st['l1'] or not st['key']:return
@@ -496,6 +727,9 @@ def show(parent,first=False,prefer=None):
             c3['btn'].setVisible(False)
             paint(c4,GREEN,'綠燈：阿蜥已舉牌並畫完牌面。連動完成，之後所有任務通知都會走這條路。')
             if key=='doubao':
+                st['takeover']=False
+                db_status.setText('豆包已自動完成連接器安裝並通過真實回執，連動完成。')
+                db_takeover.setText('豆包已連動完成 ✓');db_takeover.setEnabled(False)
                 rule_tip.setText('<b>最後一步：</b>按右下「複製豆包長期規則」，貼進豆包對話送出一次，'
                                  '之後完成任務、失敗或需要確認時才會主動舉牌。若新對話沒自動帶入工具，在輸入框打 <b>@axi</b> 選取。')
                 rule_tip.setVisible(True)
@@ -506,10 +740,12 @@ def show(parent,first=False,prefer=None):
             paint(c3,GREEN,'綠燈：已收到 '+NAMES[key]+' 的真實回執（不是自報）。')
             paint(c4,AMBER,'阿蜥正在舉牌…');bump();return
         if st['waiting'] and time.time()>st['deadline']:
-            st['waiting']=False;st['l3']=False
+            st['waiting']=False;st['l3']=False;st['takeover']=False
             paint(c3,RED,'紅燈：180 秒內沒收到回執。<br>依序只做這三件事：① 確認剛才那條訊息真的送出了；'
                   '② 在 Agent 的 MCP 頁確認 axi 是「已啟用」且工具 3/3；③ 關掉舊對話，開全新對話再貼一次。'
                   '<br>按右邊「重新產生驗證碼」即可重來。')
+            if key=='doubao':
+                db_status.setText('等待逾時：請確認豆包已收到接管指令，或按「一鍵接管桌面自動安裝」重新送出。')
             c3['btn'].setText('重新產生驗證碼');c3['btn'].setVisible(True);bump()
 
     def on_go():start()
@@ -519,7 +755,8 @@ def show(parent,first=False,prefer=None):
         reset(combo.currentData());setup['agent']=st['key'];_wizard_save(parent)
 
     def open_db_clicked():
-        if open_doubao():db_status.setText('已幫你打開豆包。左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
+        if open_doubao():db_status.setText('已幫你打開豆包。手動備用：左側「插件 · 技能」→「插件」頁右上「+ 添加」→「新建自定義連接器」；'
+                                             '傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
         else:db_status.setText('找不到豆包程式，請手動切到豆包工作；傳輸類型選 HTTP，照上方 1–4 項貼名稱和 URL（Headers 留空）。')
 
     def copy_rule_clicked():
@@ -529,6 +766,7 @@ def show(parent,first=False,prefer=None):
 
     for field,button in db_rows:
         button.clicked.connect(lambda _c=False,f=field,b=button:copy_field(f,b))
+    db_takeover.clicked.connect(start_takeover)
     db_open.clicked.connect(open_db_clicked)
     db_seq.clicked.connect(seq_clicked)
     c1['btn'].clicked.connect(lambda:(probe() and configured()))

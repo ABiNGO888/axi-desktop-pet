@@ -8,7 +8,8 @@
    或缺失的 axi 項目會自動修好；這是「不用每次重設」的關鍵。
 3. 支援任意多個 Agent：WorkBuddy、WorkBuddy Code CLI(codebuddy)、Claude Code、
    Codex、Cursor、豆包工作及其他。檔案型 Agent 全自動寫入；豆包是 UI 型連接器，
-   走阿蜥內建的本機 HTTP MCP 位址，只需複製名稱與 URL 兩格，之後靠驗證記錄持久保留。
+   走阿蜥內建的本機 HTTP MCP 位址，按「一鍵接入豆包」會自動打開豆包、貼上並送出
+   接管桌面自動安裝指令（下方手動貼兩格為備用），之後靠驗證記錄持久保留。
 4. 不碰驗證狀態、不覆蓋其他 mcp 服務、寫入前備份。
 """
 import json
@@ -245,7 +246,7 @@ def show(parent, first=False):
 
     head = QLabel('<b>設定一次，以後開機不用再設。</b><br>'
                   'WorkBuddy、Claude Code、Codex 等可寫設定檔的 Agent 會由程式一鍵寫好；'
-                  '豆包工作按「一鍵接入豆包」，只需貼名稱和本機 URL 兩格（類型選 HTTP），啟用一次即可。'
+                  '豆包工作按「一鍵接入豆包」，阿蜥會自動打開豆包、送出接管桌面指令，讓豆包自動安裝連接器並驗證。'
                   '所有連線開機自動就位，版本升級免重設。')
     head.setWordWrap(True)
     root.addWidget(head)
@@ -278,7 +279,7 @@ def show(parent, first=False):
         root.addWidget(f)
         rows[key] = {'light': light, 'state': state, 'copy': copy, 'chk': chk, 'text': ''}
         if key == 'doubao':
-            copy.clicked.connect(lambda _c=False: (dlg.accept(), QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao'))))
+            copy.clicked.connect(lambda _c=False: (dlg.accept(), QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao', auto_takeover=True))))
         else:
             copy.clicked.connect(lambda _c=False, k=key: QApplication.clipboard().setText(rows[k]['text']))
 
@@ -299,7 +300,7 @@ def show(parent, first=False):
             extra = ''
             if r['status'] == 'manual':
                 if key == 'doubao':
-                    extra = '（沒有本機設定檔：按右邊「一鍵接入豆包」，貼名稱＋本機 URL 兩格、啟用一次即可）'
+                    extra = '（沒有本機設定檔：按右邊「一鍵接入豆包」，阿蜥會自動打開豆包接管桌面安裝並驗證）'
                     row['copy'].setText('一鍵接入豆包')
                 else:
                     extra = '（在 Agent 的 MCP／連接器管理頁新增 axi，貼上設定，啟用一次即可）'
@@ -324,7 +325,7 @@ def show(parent, first=False):
         doubao_ok = report.get('doubao', {}).get('status') == 'ok'
         tail = ('<br>豆包已通過真實回執驗證（本機 HTTP 連接器），其他 Agent 由程式自動維持。'
                 if doubao_ok else
-                '<br>豆包請按「一鍵接入豆包」，貼名稱＋本機 URL 兩格（HTTP）；其他 Agent 按「複製設定」貼一次。阿蜥保持開啟即可，之後驗證記錄會保留。')
+                '<br>豆包請按「一鍵接入豆包」，讓豆包接管桌面自動安裝；其他 Agent 按「複製設定」貼一次。阿蜥保持開啟即可，之後驗證記錄會保留。')
         note.setText(('已自動設定／修復：<b>' + '、'.join(changed) + '</b>。' if changed else '全部已是最新設定，未改動任何檔案。') + tail)
         return changed
 
@@ -345,7 +346,7 @@ def show(parent, first=False):
                 parent._save_agent_setup()
 
     def open_doubao_wizard():
-        dlg.accept(); QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao'))
+        dlg.accept(); QTimer.singleShot(0, lambda: __import__('agent_connect').show(parent, prefer='doubao', auto_takeover=True))
 
     btn_all.clicked.connect(lambda: run(True))
     btn_doubao.clicked.connect(open_doubao_wizard)
