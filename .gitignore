@@ -4,6 +4,7 @@ models/*/
 assets/processed/
 
 task_notifications/
+updates/
 PACKAGE_CHECK_RESULT.txt
 
 # 运行日志、轮转备份与状态文件

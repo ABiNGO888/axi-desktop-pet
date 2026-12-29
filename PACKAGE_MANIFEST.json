@@ -2,7 +2,7 @@
   "format": 1,
   "version": "2.6.17",
   "files": {
-    ".gitignore": "5b50517cdd164e1424bbf4f3e1dec5d2348089b0a8c058f23ab2a3dbd75c0f78",
+    ".gitignore": "9183072e973ab085028164a53537b8796baceefa9c870eb073029fa9bd166075",
     "AGENT_INSTALL.md": "3ce2db1efc62ec83a3bfda110023f2de45a61d7332f083b5589936c333fc967c",
     "CHECK_PACKAGE_MAC.command": "dbf37481700fc2a0ceddbab3ea9fa0aace70a2bc15c9f0313d40952d52dce5e2",
     "CHECK_PACKAGE_WINDOWS.bat": "07f368b54ed44aca5c2d605e187a1bf86901147b870af2a3c834cf42c479725f",
