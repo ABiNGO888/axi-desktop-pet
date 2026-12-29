@@ -990,7 +990,7 @@
   },
   "head_dx": -4.0,
   "agent_autolink": {
-    "last_run": 1798511160.4680133,
+    "last_run": 1798536022.685794,
     "last_report": {
       "workbuddy": {
         "status": "ok",
@@ -1054,5 +1054,13 @@
     "dislikes": [],
     "notes": []
   },
-  "character_ip": "loonbao"
+  "character_ip": "loonbao",
+  "updates": {
+    "enabled": true,
+    "repo": "ABiNGO888/axi-desktop-pet",
+    "check_interval_hours": 6,
+    "startup_delay_seconds": 20,
+    "ask_before_update": true,
+    "mirror_fallback": true
+  }
 }

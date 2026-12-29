@@ -1,8 +1,6 @@
-# 阿蜥桌寵 V2.6.17 · 只選 Agent 的紅綠燈連動 / 豆包工作接入 / 英文完整排版
+# 阿蜥桌寵 V2.6.17 · GitHub 自動跟隨更新（背景下載預載、更新前先問你）／龍寶表情導演
 
-> **V2.6.17 重點：** 連動精靈改成「只選 Agent → 按開始連動」，四盞燈全部由程式自己判定（本機自檢、配置、Agent 真實回執、舉牌），沒通過就亮紅燈並給對應修法，不再要求你回報「我看到綠燈了」。新增**豆包工作**接入（阿蜥內建本機 HTTP MCP 端點；按「一鍵接管桌面自動安裝」會自動打開豆包、貼上並送出接管指令，由豆包自動建連接器、呼叫 `axi_verify`；手動兩格保留為備用）。V2.6.16 的英文完整排版、刪除動畫限定觸發、置頂自癒全部保留。
-
-> **2026-12-29 更新（龍寶 Loonbao v9）：** 新增第二 IP 龍寶：原圖身體／完整尾巴／獨立臉頰弧線／原畫袖管與四指手、12 種眼神＋15 種嘴巴表情、頭剛體不變形、臀部固定只讓軀幹微傾、三指壓在滑鼠中央按鍵區且滑鼠跟隨真實游標、尾巴收短並隨機換邊擺動；可用右下角選單「角色 IP / 換班」與原阿蜥切換。下載請以 Release 頁最新日期包為準。
+> **2026-12-29 更新（阿蜥 v11 · GitHub 自動更新）：** 新增 `auto_update.py`：阿蜥背景檢查 GitHub 最新 Release，發現新版本就自動下載 ZIP、解壓到 `updates/staged/<tag>/` 預載完成；**套用前一定跳窗問你**「立即更新並重啟／稍後再說」，選稍後只保留預載、不會先套用。你按立即更新才會替換程式與素材（含龍寶表情／口型更新），**`config.json`、人物設定、記憶、模型（`models/`）、`.venv`、`.git`、通知收件匣與 log 永不覆蓋**；套用前先備份差異檔案、失敗自動回滾，完成後由看門狗重新啟動。設定位置：右鍵選單 →「設定」→「GitHub 自動更新」：可開關自動跟隨、調檢查間隔（1–168 小時）、查看狀態、立即檢查更新；更新前詢問一律強制開啟。預設每 6 小時檢查、啟動後 20 秒先查一次。回歸：`python -m unittest _test_auto_update -v`（13 項）。
 
 > **2026-12-29 更新（龍寶 Loonbao v10 表情導演）：** 新增 `loonbao_expression.py`，依「語音產生的文字」與工作情景自動適配表情：使用者 ASR 話語即時反應（中／英／日／韓）、阿蜥回覆逐句情緒、**說話時依 TTS 逐字文字選 a/b/c 口型並疊加音量包絡（停頓標點閉嘴）**；工作情景涵蓋聆聽（聲波）、思考（點點）、回答、打字、控鼠、音樂、任務牌（完成／驗證／失敗／待確認）、鬧鐘、語音操作成功／失敗（找不到輸入框→困惑問號、被拒→生氣蒸氣、失敗→難過眼淚）、待確認送出（問號持續 10 秒）、刪除、通知氣泡。特效只畫在頭部外側，不遮眼框、不覆蓋獨立臉頰弧線，頭部剛體不變形、臀部固定只做小幅軀幹擺動。驗收：`python acceptance_loonbao_expr.py --report 報告路徑`（33 項 PASS／0 FAIL，含 20 場景總表）；單元測試新增 `_test_loonbao_expression.py`（15 項），完整回歸 130 項全通過。
 
@@ -19,7 +17,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v10.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v11.zip`
 
 **Windows（三步）**
 
@@ -42,6 +40,17 @@ sherpa 模型預設從 `github.com/k2-fsa/sherpa-onnx/releases` 抓。若卡住�
 **English (quick start)**
 
 Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or run `python install_axi.py --light` (prints `RESULT: OK` when the pet is up). Manual path: download the ZIP, install Python 3.11 (64-bit) and Ollama, unzip → double-click `START_AXI_2617_WINDOWS.bat`. The launcher creates a private `.venv`, installs dependencies, pulls `qwen2.5:0.5b` and fetches the three sherpa speech models (~431MB) on first run, then works fully offline.
+
+## 阿蜥 v11：GitHub 自動跟隨更新（背景下載預載、更新前一律詢問）
+
+- **自動跟隨 GitHub 版本：** 啟動後 20 秒先檢查一次，之後每 6 小時檢查 `ABiNGO888/axi-desktop-pet` 的最新 Release；比對本機 `version.json` 的 `release_tag`。
+- **背景下載與預載：** 發現新版本就在背景把 Release ZIP 下載到 `updates/cache/`，驗證大小／SHA256／ZIP 完整性後解壓到 `updates/staged/<tag>/`；進度只顯示在桌面提示與托盤 tooltip，不會打擾你。
+- **更新前先問你：** 預載完成（或啟動時已有預載）會跳窗「發現新版本」：按「立即更新並重啟」才會套用；按「稍後再說」保留預載、不套用，下次啟動或下次檢查再問。若正在語音對話／AI 面板中會延後再問，不打斷對話。`ask_before_update` 強制為 `true`，無法關閉。
+- **套用流程：** 關閉主程式 → 寫 `.axi_stop` 讓看門狗先停下 → 只覆蓋有變更的程式與素材（先備份到 `updates/backup/`）→ 清掉已用的預載 ZIP／目錄 → 移除 `.axi_stop` → 重新啟動看門狗與最新版阿蜥。任何檔案覆蓋失敗會自動回滾並重開舊版。
+- **永不覆蓋：** `config.json`、`config.json.*`、`axi_persona.txt`、`alarms.json`、`characters/`、`wake_keywords/`、`models/`、`.venv/`、`.git/`、`task_notifications/`、`updates/`、所有 `*.log` 與執行狀態檔；人物設定、記憶、模型與各項設定都保留。
+- **設定選單：** 右鍵「設定」→「GitHub 自動更新」：開關「自動跟隨 GitHub 更新（預載，更新前詢問）」、開「更新設定（檢查間隔／狀態）…」（可調 1–168 小時）、「立即檢查更新（預載後詢問）」。
+- **檔案：** `auto_update.py`（檢查／下載預載／套用回滾／重啟）、`version.json`（本機版本標記）、`_test_auto_update.py`（13 項單元測試）、`acceptance_auto_update.py`（驗收報告）。
+- **指令列：** `python auto_update.py --check` 只看版本；`python auto_update.py --stage` 下載預載但不套用；`--apply <staged_dir> --base <資料夾>` 由程式在確認後自動呼叫。
 
 ## V2.6.17：只選 Agent 的傻瓜式連動（紅綠燈）＋ 豆包工作接入
 

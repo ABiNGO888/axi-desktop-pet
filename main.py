@@ -43,6 +43,7 @@ import task_notify
 import autostart
 import sign_text
 import alarm_clock
+import auto_update
 from datetime import datetime
 from idle_animation import IdleCycle, curious_wrist
 from speech_mouth import MouthMotion, deform as deform_speech_mouth
@@ -152,6 +153,7 @@ class PetWindow(QWidget):
         self.cfg = cfg
         # 无论上次退出前是什么状态，启动时必须开启自动语音唤醒。
         _force_startup_voice_wake(cfg)
+        if auto_update.ensure_settings(cfg): save_config(cfg)
         self._hidden_to_tray = False
         self._delete_action=DeleteAction();self._delete_pose=None;self._delete_poll_at=0.
         self._characters=CharacterRegistry();self._shift=ShiftChange()
@@ -399,6 +401,8 @@ class PetWindow(QWidget):
         # 開機靜默自癒：把所有已安裝 Agent 的連線修回穩定入口，冪等不打擾。
         # 不再彈「首次連動」精靈——設定一次後永久生效，換版本/重開機都不用重設。
         QTimer.singleShot(900, self._autolink_silent)
+        # GitHub 自動更新：背景下載預載，套用前一律詢問使用者。
+        self._init_auto_update()
 
     # ---------- 素材 ----------
     def _prepare_assets(self):
@@ -4347,6 +4351,12 @@ class PetWindow(QWidget):
         a.setChecked(bool(self.cfg.get('music_dance',{}).get('enabled',True)))
         action(settings,'測試聽音樂動畫（12 秒）',self._test_music_dance)
         action(settings,'最近網路搜尋來源',self._show_web_sources)
+        upd=settings.addMenu('GitHub 自動更新')
+        a=upd.addAction('自動跟隨 GitHub 更新（預載，更新前詢問）');a.setCheckable(True)
+        a.setChecked(bool(self.cfg.get('updates',{}).get('enabled',True)))
+        a.toggled.connect(self._toggle_auto_update)
+        action(upd,'更新設定（檢查間隔 / 狀態）…',self.open_update_settings)
+        action(upd,'立即檢查更新（預載後詢問）',lambda:self._update_check_now(True))
         menu.addSeparator();version=menu.addAction(VERSION_LABEL);version.setEnabled(False)
         action(menu,'退出',self._quit_graceful);return menu
 
@@ -4393,6 +4403,258 @@ class PetWindow(QWidget):
             self.hand_press={"left":0.,"right":0.}
             self.finger_press={"left":[0.]*4,"right":[0.]*4}
             self._hand_channels={s:ha.HandChannel(s) for s in ("left","right")}
+
+    # ---------- GitHub 自動更新（背景下載預載，更新前一律詢問） ----------
+    def _init_auto_update(self):
+        auto_update.ensure_settings(self.cfg)
+        self._update_events = queue.Queue()
+        self._update_busy = False
+        self._update_manual = False
+        self._update_prompted_tags = set()
+        self._update_dialog = None
+        self._update_pending_prompt = None
+        self._update_setting_open = False
+        self._update_applying = False
+        self._update_poll = QTimer(self)
+        self._update_poll.timeout.connect(self._update_poll_tick)
+        self._update_timer = QTimer(self)
+        self._update_timer.setSingleShot(True)
+        self._update_timer.timeout.connect(self._update_timer_fired)
+        self._update_retry = QTimer(self)
+        self._update_retry.setSingleShot(True)
+        self._update_retry.timeout.connect(self._update_deferred_prompt)
+        u = self.cfg.get('updates', {})
+        if u.get('enabled', True):
+            delay = max(3.0, float(u.get('startup_delay_seconds', 20) or 20))
+            self._update_timer.start(int(delay * 1000))
+
+    def _schedule_next_update_check(self):
+        u = self.cfg.get('updates', {})
+        if not u.get('enabled', True): return
+        hours = max(0.25, float(u.get('check_interval_hours', 6) or 6))
+        self._update_timer.start(int(hours * 3600 * 1000))
+
+    def _update_timer_fired(self):
+        self._schedule_next_update_check()
+        self._update_check_now(False)
+
+    def _toggle_auto_update(self, checked, quiet=False):
+        u = self.cfg.setdefault('updates', {})
+        u['enabled'] = bool(checked)
+        u['ask_before_update'] = True
+        save_config(self.cfg)
+        if checked:
+            if not quiet: self._notice_chat('已開啟 GitHub 自動更新：背景下載預載，更新前會先問你。', 4.)
+            self._update_timer.start(2500)
+        else:
+            self._update_timer.stop()
+            if not quiet: self._notice_chat('已關閉 GitHub 自動更新；仍可在設定選單手動檢查。', 4.)
+
+    def _update_quiet_tip(self, text, show_notice=False):
+        if self.tray is not None:
+            try: self.tray.setToolTip(VERSION_LABEL + ' · ' + str(text))
+            except Exception: pass
+        if show_notice:
+            self._notice = str(text); self._notice_until = time.monotonic() + 5.
+            self.update()
+
+    def _update_check_now(self, interactive=False):
+        u = self.cfg.get('updates', {})
+        if not interactive and not u.get('enabled', True): return
+        if self._update_applying: return
+        if self._update_busy:
+            if interactive: self._notice_chat('正在檢查／預載更新，請稍候。', 3.)
+            return
+        self._update_busy = True
+        self._update_manual = bool(interactive)
+        self._update_events = queue.Queue()
+        self._update_poll.start(150)
+        if interactive: self._update_quiet_tip('正在檢查 GitHub 最新版本…', True)
+        settings = dict(u); base = BASE_DIR; events = self._update_events
+        def work():
+            try:
+                events.put(('status', '正在檢查 GitHub 最新版本…'))
+                result = auto_update.check_for_update(base, settings)
+                rel = result['release']; local = result['local']
+                if not result['available']:
+                    auto_update.update_state(base, last_check=time.time(), remote_tag=rel['tag'],
+                                             last_status='up_to_date', last_error='')
+                    events.put(('result', {'kind': 'up_to_date', 'tag': rel['tag'], 'local': local}))
+                    return
+                auto_update.update_state(base, last_check=time.time(), remote_tag=rel['tag'], last_error='')
+                events.put(('result', {'kind': 'downloading', 'release': rel, 'local': local}))
+                def progress(ev):
+                    if ev.get('phase') == 'download':
+                        events.put(('progress', int(ev.get('percent') or 0), rel['tag']))
+                staged = auto_update.download_and_stage(base, rel, settings, progress=progress)
+                events.put(('result', {'kind': 'staged', 'release': rel, 'staged': staged, 'local': local}))
+            except Exception as exc:
+                msg = str(exc)[:180]
+                try:
+                    auto_update.update_state(base, last_check=time.time(), last_status='error', last_error=msg)
+                except Exception: pass
+                events.put(('result', {'kind': 'error', 'error': msg}))
+            finally:
+                events.put(('done',))
+        threading.Thread(target=work, daemon=True, name='axi-auto-update').start()
+
+    def _update_poll_tick(self):
+        prompts = []
+        manual = self._update_manual
+        while True:
+            try: ev = self._update_events.get_nowait()
+            except queue.Empty: break
+            kind = ev[0]
+            if kind == 'status':
+                self._update_quiet_tip(ev[1], manual)
+            elif kind == 'progress':
+                _, pct, tag = ev
+                self._update_quiet_tip('正在預載新版本 %s… %d%%' % (tag, pct), manual)
+            elif kind == 'result':
+                info = ev[1]
+                rkind = info.get('kind')
+                if rkind == 'up_to_date':
+                    if manual: self._notice_chat('已是最新版本：%s' % info.get('tag', ''), 4.)
+                    else: self._update_quiet_tip('已是最新版本 %s' % info.get('tag', ''), False)
+                elif rkind == 'downloading':
+                    tag = info['release'].get('tag', '')
+                    self._update_quiet_tip('發現新版本 %s，正在背景下載預載…' % tag, manual)
+                elif rkind == 'staged':
+                    rel = info['release']; staged = info['staged']; tag = rel.get('tag', '')
+                    if manual or tag not in self._update_prompted_tags:
+                        prompts.append((rel, staged, manual))
+                    else:
+                        self._update_quiet_tip('新版本 %s 已預載，稍後再詢問' % tag, False)
+                elif rkind == 'error':
+                    if manual: self._notice_chat('檢查更新失敗：%s' % info.get('error', ''), 5.)
+                    else: self._update_quiet_tip('更新檢查失敗，稍後自動重試', False)
+            elif kind == 'done':
+                self._update_busy = False
+        if not self._update_busy:
+            try: self._update_poll.stop()
+            except Exception: pass
+        for rel, staged, force in prompts:
+            self._show_update_prompt(rel, staged, force=force)
+
+    def _show_update_prompt(self, release, staged, force=False):
+        if self._update_applying: return
+        tag = str(release.get('tag') or staged.get('tag') or '')
+        if not force and tag in self._update_prompted_tags: return
+        if self._update_dialog is not None: return
+        # 語音對話 / AI 面板進行中先不打斷，稍後再問。
+        if self._voice_session is not None or getattr(self, '_ai_open', False):
+            self._update_pending_prompt = (release, staged, force)
+            if not self._update_retry.isActive(): self._update_retry.start(15000)
+            return
+        self._update_prompted_tags.add(tag)
+        try:
+            auto_update.update_state(BASE_DIR, last_prompt_tag=tag, last_prompt_at=time.time())
+        except Exception: pass
+        from PySide6.QtWidgets import QMessageBox
+        title, text = auto_update.format_prompt(release, staged)
+        box = QMessageBox(self)
+        box.setWindowTitle('阿蜥自動更新')
+        box.setIcon(QMessageBox.Information)
+        box.setText(title)
+        box.setInformativeText(text)
+        btn_now = box.addButton('立即更新並重啟', QMessageBox.AcceptRole)
+        btn_later = box.addButton('稍後再說', QMessageBox.RejectRole)
+        box.setDefaultButton(btn_later)
+        box.setEscapeButton(btn_later)
+        try: box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        except Exception: pass
+        self._update_dialog = box
+        try:
+            box.exec()
+            clicked = box.clickedButton()
+        finally:
+            self._update_dialog = None
+        if clicked is btn_now:
+            self._apply_update_now(staged)
+        elif clicked is btn_later:
+            self._notice_chat('已保留預載更新 %s，下次啟動或下次檢查時再問你。' % tag, 4.)
+
+    def _update_deferred_prompt(self):
+        pending = self._update_pending_prompt
+        if not pending or self._update_applying: return
+        if self._voice_session is not None or getattr(self, '_ai_open', False):
+            self._update_retry.start(15000); return
+        self._update_pending_prompt = None
+        self._show_update_prompt(*pending)
+
+    def _apply_update_now(self, staged):
+        if self._update_applying: return
+        staged_dir = staged.get('staged_dir', '')
+        if not staged_dir or not os.path.isdir(staged_dir):
+            self._notice_chat('預載更新目錄不存在，請重新檢查更新。', 5.); return
+        try:
+            auto_update.spawn_apply(BASE_DIR, staged_dir, os.getpid())
+        except Exception as exc:
+            self._notice_chat('啟動更新失敗：%s' % str(exc)[:100], 5.); return
+        self._update_applying = True
+        self._update_pending_prompt = None
+        self._notice_chat('正在套用更新並重啟阿蜥…', 2.)
+        QTimer.singleShot(450, lambda: QApplication.instance().quit())
+
+    def _show_update_status(self):
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(self)
+        box.setWindowTitle('阿蜥更新狀態')
+        box.setIcon(QMessageBox.Information)
+        box.setText('GitHub 自動更新')
+        box.setInformativeText(auto_update.describe_status(BASE_DIR, self.cfg.get('updates', {})))
+        btn_check = box.addButton('立即檢查更新', QMessageBox.AcceptRole)
+        btn_close = box.addButton('關閉', QMessageBox.RejectRole)
+        box.setDefaultButton(btn_close)
+        box.exec()
+        if box.clickedButton() is btn_check: self._update_check_now(True)
+
+    def open_update_settings(self):
+        if self._update_setting_open: return
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QCheckBox, QSpinBox, QPushButton, QHBoxLayout
+        self._update_setting_open = True
+        dlg = QDialog(self)
+        dlg.setWindowTitle('阿蜥 · GitHub 自動更新設定')
+        dlg.resize(520, 430)
+        lay = QVBoxLayout(dlg)
+        intro = QLabel('跟隨 GitHub 最新 Release：背景先下載並預載好更新，套用前一定會先問你。\n'
+                       '你按「立即更新並重啟」才會替換程式；人物設定、記憶、模型與各項設定都會保留。')
+        intro.setWordWrap(True); lay.addWidget(intro)
+        u = self.cfg.setdefault('updates', {})
+        chk = QCheckBox('自動跟隨 GitHub 更新（背景下載預載，更新前先問我）')
+        chk.setChecked(bool(u.get('enabled', True))); lay.addWidget(chk)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('自動檢查間隔：'))
+        spin = QSpinBox(); spin.setRange(1, 168); spin.setSuffix(' 小時')
+        try: spin.setValue(max(1, min(168, int(round(float(u.get('check_interval_hours', 6) or 6))))))
+        except Exception: spin.setValue(6)
+        row.addWidget(spin); row.addStretch(1); lay.addLayout(row)
+        repo = QLabel('GitHub 倉庫：%s（公開）' % (u.get('repo') or auto_update.REPO_DEFAULT))
+        repo.setWordWrap(True); repo.setTextInteractionFlags(Qt.TextSelectableByMouse); lay.addWidget(repo)
+        status = QLabel(); status.setWordWrap(True); status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(status, 1)
+        note = QLabel('更新前詢問：一律開啟（無法關閉）。選「稍後再說」不會套用，只保留已預載的檔案。')
+        note.setWordWrap(True); lay.addWidget(note)
+        btns = QHBoxLayout()
+        b_check = QPushButton('立即檢查更新'); b_close = QPushButton('關閉')
+        btns.addWidget(b_check); btns.addStretch(1); btns.addWidget(b_close); lay.addLayout(btns)
+        def refresh():
+            status.setText(auto_update.describe_status(BASE_DIR, self.cfg.get('updates', {})))
+        def on_toggle(checked):
+            self._toggle_auto_update(checked, quiet=True); refresh()
+        def on_interval(value):
+            self.cfg.setdefault('updates', {})['check_interval_hours'] = float(value)
+            self.cfg['updates']['ask_before_update'] = True
+            save_config(self.cfg); refresh()
+        def check_now():
+            dlg.accept(); self._update_check_now(True)
+        chk.toggled.connect(on_toggle)
+        spin.valueChanged.connect(on_interval)
+        b_check.clicked.connect(check_now)
+        b_close.clicked.connect(dlg.reject)
+        dlg.finished.connect(lambda _=0: setattr(self, '_update_setting_open', False))
+        refresh()
+        dlg.exec()
 
     # ---------- 托盘 ----------
     def _build_tray(self):
