@@ -309,6 +309,16 @@ class PetWindow(QWidget):
         self._subtitle_text = ""
         self._subtitle_who = ""
         self._subtitle_until = 0.
+        # 龍寶表情導演：語音文字 / 工作情景的即時提示（monotonic 時間戳）
+        self._loon_action = None
+        self._loon_action_until = 0.
+        self._loon_reply_text = ""
+        self._loon_reply_at = 0.
+        self._loon_spoken_text = ""
+        self._loon_spoken_at = 0.
+        self._loon_heard_text = ""
+        self._loon_heard_at = 0.
+        self._loon_expr_dir = {}
         self._sentence_playback=ReplyCaption()
         self._playback=PlaybackState()
         self._body_img = None
@@ -3878,6 +3888,11 @@ class PetWindow(QWidget):
         self._voice_caption_cancelled=False
         self._last_local_error=""
         self._last_heard=""
+        self._loon_action=None;self._loon_action_until=0.
+        self._loon_reply_text="";self._loon_reply_at=0.
+        self._loon_spoken_text="";self._loon_spoken_at=0.
+        self._loon_heard_text="";self._loon_heard_at=0.
+        self._loon_expr_dir={}
         self._voice_language="";self._pending_language=None
         self._voice_status="正在准备本地 AI…"
         if self.tray is not None:self.tray.setToolTip(VERSION_LABEL+" · 正在准备本地语音对话…")
@@ -3939,8 +3954,13 @@ class PetWindow(QWidget):
             elif kind=="language":
                 self._voice_language,self._pending_language=value
             elif kind=="voice_action":
-                ok,message,spoken=value
+                ok,message,spoken=value[0],value[1],value[2]
+                action_kind=str(value[3]) if len(value)>3 else ""
+                now_action=time.monotonic()
                 self._sentence_playback.reset();self._playback.reset()
+                self._loon_action={"ok":bool(ok),"kind":action_kind,
+                                   "message":str(message or ""),"spoken":str(spoken or "")}
+                self._loon_action_until=now_action+(10.0 if action_kind in ("type_confirm_needed","type_confirm") else 2.6)
                 if message:self._notice_chat(message,4.)
                 self._voice_status=message or self._voice_status
                 self.last_active_time=time.time()
@@ -3959,6 +3979,8 @@ class PetWindow(QWidget):
             elif kind=="speech_start":
                 if not session.stop.is_set() and not self._voice_caption_cancelled:
                     self._wake_greeting_text="";self._sentence_playback.reset();self._playback.start(value)
+                    self._loon_spoken_text=str(getattr(value,"text","") or "")
+                    self._loon_spoken_at=time.monotonic()
                     self._voice_status="正在回答…"
             elif kind=="speech_end":
                 self._playback.finish(time.monotonic(),bool(value) or self._voice_caption_cancelled)
@@ -3997,12 +4019,20 @@ class PetWindow(QWidget):
             if hasattr(self,"_playback"):self._playback.reset()
         elif kind=="transcript":
             who,mode,txt=value
-            if who=="阿蜥":self._sentence_playback.feed(who,mode,txt,now)
-            elif who=="你":self._react_mood(txt)
+            if who in ("阿蜥","我"):
+                self._loon_reply_text=str(txt or "");self._loon_reply_at=now
+                if who=="阿蜥":self._sentence_playback.feed(who,mode,txt,now)
+            elif who=="你":
+                self._loon_heard_text=str(txt or "");self._loon_heard_at=now
+                self._react_mood(txt)
         elif kind=="line":
             who,txt=value
-            if who=="阿蜥":self._sentence_playback.feed(who,"done",txt,now)
-            elif who=="你":self._react_mood(txt)
+            if who in ("阿蜥","我"):
+                self._loon_reply_text=str(txt or "");self._loon_reply_at=now
+                if who=="阿蜥":self._sentence_playback.feed(who,"done",txt,now)
+            elif who=="你":
+                self._loon_heard_text=str(txt or "");self._loon_heard_at=now
+                self._react_mood(txt)
         elif kind=="subtitle":self._sentence_playback.feed("阿蜥","partial",value,now)
 
     def _sync_chat_caption(self):

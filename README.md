@@ -4,6 +4,8 @@
 
 > **2026-12-29 更新（龍寶 Loonbao v9）：** 新增第二 IP 龍寶：原圖身體／完整尾巴／獨立臉頰弧線／原畫袖管與四指手、12 種眼神＋15 種嘴巴表情、頭剛體不變形、臀部固定只讓軀幹微傾、三指壓在滑鼠中央按鍵區且滑鼠跟隨真實游標、尾巴收短並隨機換邊擺動；可用右下角選單「角色 IP / 換班」與原阿蜥切換。下載請以 Release 頁最新日期包為準。
 
+> **2026-12-29 更新（龍寶 Loonbao v10 表情導演）：** 新增 `loonbao_expression.py`，依「語音產生的文字」與工作情景自動適配表情：使用者 ASR 話語即時反應（中／英／日／韓）、阿蜥回覆逐句情緒、**說話時依 TTS 逐字文字選 a/b/c 口型並疊加音量包絡（停頓標點閉嘴）**；工作情景涵蓋聆聽（聲波）、思考（點點）、回答、打字、控鼠、音樂、任務牌（完成／驗證／失敗／待確認）、鬧鐘、語音操作成功／失敗（找不到輸入框→困惑問號、被拒→生氣蒸氣、失敗→難過眼淚）、待確認送出（問號持續 10 秒）、刪除、通知氣泡。特效只畫在頭部外側，不遮眼框、不覆蓋獨立臉頰弧線，頭部剛體不變形、臀部固定只做小幅軀幹擺動。驗收：`python acceptance_loonbao_expr.py --report 報告路徑`（33 項 PASS／0 FAIL，含 20 場景總表）；單元測試新增 `_test_loonbao_expression.py`（15 項），完整回歸 130 項全通過。
+
 > **語音接管打字（2026-12-29 優化版）：** 喚醒後可說「在記事本輸入：你好世界，然後回車」「在微信輸入：我馬上到，然後發送」「幫我把…打到記事本」「在微信跟小王說：…」；支援口述標點／換行，超過 5000 字明確拒收。流程：前景優先且目標不唯一就停手（可用標題／聯絡人限定）→ UIA 找可編輯控件並聚焦（瀏覽器只認已聚焦的頁面輸入框，不碰網址列）→ 貼上後讀回比對成功才送出。聊天 app 依白名單採 Enter／Ctrl+Enter／按鈕發送，首次每個 app 先確認「要送出請說送出，取消請說取消」，之後記住信任；編輯器一律新分頁／新檔，聊天／瀏覽器／通用 app 沒開不會自動開。管理員視窗、密碼欄、只讀框、失去焦點、讀不到控件都會明確拒絕或停止；富剪貼簿自動改用 Unicode 直打，且確認貼上成功才還原剪貼簿；日誌只記 app／字數／狀態，設定可勾「語音打字：對話框隱藏輸入內容」。Windows 後端完整；macOS／Linux 已有能力抽象與後端但未實測。驗收請跑 `python acceptance_typing.py --report 報告路徑`（單元測試＋安全 WinForms 端到端＋真機人工清單）；可在 `config.json` 的 `voice_actions.allow_typing` 關閉。
 
 > **本包為重建版（內容等同 V2.6.16，另含可見性修正）：** 原始 `AXI_V2.6.16_英文完整排版_刪除動畫修正_Windows_Mac.zip` 下載後中央目錄損毀（`End of Central Directory record could not be found`），只能從位元流救回 204 個項目中的 203 個，缺少 `main.py`、`launch.py`、`agent_mcp.py`、`delete_visual.py`、`PACKAGE_MANIFEST.json` 等關鍵檔案。本包以 V2.6.14 完整包為基底，疊上可正常救回的 2.6.16 原始檔案（`sign_text.py`、`task_notify.py`、`agent_guide.py`、`config.json`、`README.md`、`PACKAGE_AUDIT.md` 等），補齊 6 個被截斷的素材檔，並依 2.6.16 規格重寫缺失的程式與啟動器。功能與上方 V2.6.16 變更清單一致，另外修好「桌寵被其他置頂視窗蓋住、看起來像消失」的問題（見下一節）。
@@ -17,7 +19,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v9.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v10.zip`
 
 **Windows（三步）**
 

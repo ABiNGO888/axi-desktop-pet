@@ -594,7 +594,7 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
                     kind=early_action[2] if len(early_action)>2 else ''
                     shown=early_action[3] if len(early_action)>3 and early_action[3] else text
                     emit('reply_clear',None);emit('line',('你',shown))
-                    emit('voice_action',(bool(ok),str(message or ''),shown))
+                    emit('voice_action',(bool(ok),str(message or ''),shown,str(kind or '')))
                     if message:
                         if kind=='music':
                             break   # 「放音乐」：音乐随后就会响，本轮直接收尾去待机，别再录到音乐当指令
@@ -638,7 +638,7 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
                 if action_result:
                     ok,message=action_result[0],action_result[1]
                     kind=action_result[2] if len(action_result)>2 else ''
-                    emit('voice_action',(bool(ok),str(message or ''),text))
+                    emit('voice_action',(bool(ok),str(message or ''),text,str(kind or '')))
                     if message:
                         if kind=='music':
                             break

@@ -28,6 +28,7 @@ from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QImage,
 
 import animation_rig as rig
 import delete_visual
+import loonbao_expression as lbe
 
 _ROOT = Path(__file__).resolve().parent
 _IP_DIR = _ROOT / 'assets' / 'ips' / 'loonbao'
@@ -958,34 +959,13 @@ def _expression_state(pet, st: dict, now: float, dozing: bool, sleep_deep: float
                       lid: float = 0.0) -> dict:
     """Expression layers authored on the original 龙宝坐姿 face grid.
 
-    Awake eyes are always fully open (eyes_open) and only snap shut for a
-    quick blink; half-lids appear exclusively during the doze-off timeline.
+    Selection is delegated to :mod:`loonbao_expression` (text moods + work
+    scenes + text-driven visemes). Awake eyes stay fully open except for a
+    quick blink; half-lids appear only during the doze-off timeline.
     """
-    eyes = 'eyes_open'
-    mouth = 'mouth_neutral'
-    stars = None
-    if dizzy:
-        idx = int(now * 12.5) % 16
-        eyes = f'dizzy_eyes_f{idx:02d}'
-        mouth = 'mouth_dizzy'
-        stars = f'stars_f{int(now * 12.5) % 16:02d}'
-    elif dozing:
-        if sleep_deep > 0.05:
-            eyes = 'eyes_sleep'
-            mouth = 'mouth_sleep_drool'
-        else:
-            eyes = 'eyes_sleepy'
-            mouth = 'mouth_sleepy'
-    else:
-        override = getattr(pet, 'loonbao_expr', None)
-        if override in _EXPR_PRESETS:
-            eyes, mouth = _EXPR_PRESETS[override]
-        elif speaking > 0.03:
-            idx = int(now * 1000.0 / 130.0) % len(_MOUTH_TALK)
-            mouth = _MOUTH_TALK[idx]
-        if eyes == 'eyes_open' and lid > 0.62:
-            eyes = 'eyes_sleep'  # quick complete blink, never a lazy half-lid
-    return {'eyes': eyes, 'mouth': mouth, 'stars': stars}
+    return lbe.resolve_expression(
+        pet, now, dozing=dozing, sleep_deep=sleep_deep, speaking=speaking,
+        music=music, dizzy=dizzy, lid=lid)
 
 
 def _scene_params(pet, st: dict, now: float):
@@ -1050,6 +1030,13 @@ def _scene_params(pet, st: dict, now: float):
     P['dizzy'] = dizzy
     P['dizzy_w'] = dizzy_w
     P['expr'] = _expression_state(pet, st, now, dozing, sleep_deep, speaking, music, dizzy, lid)
+    ex = P['expr']
+    ex_amp = float(ex.get('sway_amp') or 0.0)
+    if ex_amp > 0.001 and not dozing:
+        # Tiny torso-only emphasis around the planted hips (head stays rigid).
+        sway_deg += math.sin(now * float(ex.get('sway_rate') or 2.0)) * ex_amp
+        P['sway_deg'] = sway_deg
+    P['now'] = now
     P['xform'] = _body_xform(st, P)
     return P
 
@@ -1114,6 +1101,189 @@ def _draw_drool(p: QPainter, st: dict, deep: float):
     p.restore()
 
 
+def _fx_star_path(cx: float, cy: float, r: float, inner: float = 0.34) -> QPainterPath:
+    path = QPainterPath()
+    for i in range(8):
+        ang = -math.pi * 0.5 + i * math.pi * 0.25
+        rr = r if (i % 2 == 0) else r * inner
+        x, y = cx + math.cos(ang) * rr, cy + math.sin(ang) * rr
+        if i == 0:
+            path.moveTo(x, y)
+        else:
+            path.lineTo(x, y)
+    path.closeSubpath()
+    return path
+
+
+def _fx_heart_path(cx: float, cy: float, r: float) -> QPainterPath:
+    path = QPainterPath()
+    path.moveTo(cx, cy + r * 0.92)
+    path.cubicTo(cx - r * 1.35, cy + r * 0.10, cx - r * 0.92, cy - r * 0.95,
+                 cx, cy - r * 0.32)
+    path.cubicTo(cx + r * 0.92, cy - r * 0.95, cx + r * 1.35, cy + r * 0.10,
+                 cx, cy + r * 0.92)
+    path.closeSubpath()
+    return path
+
+
+def _fx_tear_path(cx: float, cy: float, r: float) -> QPainterPath:
+    path = QPainterPath()
+    path.moveTo(cx, cy - r * 1.15)
+    path.cubicTo(cx + r * 0.95, cy - r * 0.05, cx + r * 0.82, cy + r * 0.78,
+                 cx, cy + r * 0.95)
+    path.cubicTo(cx - r * 0.82, cy + r * 0.78, cx - r * 0.95, cy - r * 0.05,
+                 cx, cy - r * 1.15)
+    path.closeSubpath()
+    return path
+
+
+def _draw_expression_fx(p: QPainter, st: dict, ex: dict, now: float):
+    """Procedural expression effects drawn in source-canvas coordinates.
+
+    Called while the painter already carries the rigid waist/head transform,
+    so effects track the head without deforming it. Locked eyes and cheek
+    layers stay underneath; effects sit beside / above the head, never on the
+    eyes or the cheek arc.
+    """
+    fx = ex.get('fx')
+    power = max(0.0, min(1.0, float(ex.get('fx_power') or 0.0)))
+    if not fx or power <= 0.02:
+        return
+    p.save()
+    p.translate(st['dx'], st['dy'])
+    p.scale(st['scale'], st['scale'])
+    p.setRenderHint(QPainter.Antialiasing, True)
+
+    def a(v: float) -> int:
+        return int(max(0, min(255, round(255.0 * power * v))))
+
+    if fx == 'sparkle':
+        spots = ((538, 402, 0.0, 56), (1040, 380, 1.3, 62), (1070, 704, 2.4, 46),
+                 (470, 724, 3.3, 42), (892, 292, 4.1, 38), (462, 560, 5.2, 34))
+        p.setPen(Qt.NoPen)
+        for x, y, ph, r in spots:
+            tw = 0.5 + 0.5 * math.sin(now * 5.0 + ph)
+            if tw < 0.12:
+                continue
+            rr = r * (0.62 + 0.38 * tw)
+            p.setPen(QPen(QColor(212, 144, 42, a(0.88 * tw)), 5.0, Qt.SolidLine,
+                          Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(QColor(255, 222, 112, a(0.96 * tw)))
+            p.drawPath(_fx_star_path(x, y, rr))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 253, 240, a(tw)))
+            p.drawEllipse(QPointF(x, y), rr * 0.20, rr * 0.20)
+    elif fx == 'heart':
+        ph = (now * 0.55) % 1.0
+        cy = 452 - ph * 54 + math.sin(now * 3.0) * 6
+        cx = 1016 + math.sin(now * 2.1) * 8
+        r = 54 * (1.0 + 0.08 * math.sin(now * 4.4))
+        p.setPen(QPen(QColor(196, 58, 92, a(0.9 * (1.0 - 0.35 * ph))), 5.0))
+        p.setBrush(QColor(255, 118, 150, a(0.94 * (1.0 - 0.35 * ph))))
+        p.drawPath(_fx_heart_path(cx, cy, r))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 238, 244, a(0.8 * (1.0 - ph))))
+        p.drawEllipse(QPointF(cx - r * 0.34, cy - r * 0.28), r * 0.19, r * 0.13)
+    elif fx == 'steam':
+        p.setBrush(Qt.NoBrush)
+        for side, (bx, by) in enumerate(((1014, 354), (638, 334))):
+            for k in range(2):
+                ph = (now * 0.95 + side * 0.37 + k * 0.5) % 1.0
+                rise = ph * 56.0
+                x = bx + (k * 2 - 1) * 22 + math.sin(now * 2.4 + side + k) * 9
+                y = by - rise
+                path = QPainterPath()
+                path.moveTo(x, y)
+                path.cubicTo(x - 18, y - 20, x + 18, y - 38, x - 2, y - 58)
+                alpha = 0.88 * (1.0 - ph) + 0.12
+                p.setPen(QPen(QColor(255, 255, 250, a(0.55 * alpha)), 22.0,
+                              Qt.SolidLine, Qt.RoundCap))
+                p.drawPath(path)
+                p.setPen(QPen(QColor(232, 86, 66, a(alpha)), 14.0,
+                              Qt.SolidLine, Qt.RoundCap))
+                p.drawPath(path)
+    elif fx == 'tear':
+        ph = (now * 0.8) % 1.0
+        cx = 1030 + ph * 6
+        cy = 646 + ph * 76
+        fade = 1.0 - ph * 0.3
+        p.setPen(QPen(QColor(64, 132, 184, a(0.9 * fade)), 4.0))
+        p.setBrush(QColor(142, 216, 248, a(0.95 * fade)))
+        p.drawPath(_fx_tear_path(cx, cy, 25.0 + 4.0 * ph))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(250, 255, 255, a(0.85 * fade)))
+        p.drawEllipse(QPointF(cx - 8.0, cy + 2.0), 5.2, 6.8)
+    elif fx in ('question', 'exclaim'):
+        # Chunky hand-drawn symbol (procedural strokes, independent of fonts).
+        bob = math.sin(now * 3.4) * 9.0 - 4.0
+        pop = 1.0 + 0.08 * math.sin(now * 5.0)
+        base_col = QColor(255, 204, 72) if fx == 'question' else QColor(240, 96, 80)
+        outline = QColor(74, 48, 32, a(0.92))
+        fill_col = QColor(base_col.red(), base_col.green(), base_col.blue(), a(0.99))
+        p.save()
+        p.translate(1046.0, 466.0 + bob)
+        p.rotate(8.0 + math.sin(now * 2.8) * 4.0)
+        p.scale(pop * 1.25, pop * 1.25)
+        if fx == 'exclaim':
+            stroke = QPainterPath()
+            stroke.moveTo(0.0, -92.0)
+            stroke.lineTo(0.0, -2.0)
+        else:
+            stroke = QPainterPath()
+            stroke.moveTo(-30.0, -52.0)
+            stroke.cubicTo(-36.0, -98.0, 36.0, -108.0, 34.0, -58.0)
+            stroke.cubicTo(33.0, -26.0, 4.0, -20.0, 0.0, 6.0)
+        p.setBrush(Qt.NoBrush)
+        for pen_col, wd in ((outline, 44.0), (fill_col, 27.0)):
+            pen = QPen(pen_col, wd, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            p.setPen(pen)
+            p.strokePath(stroke, pen)
+        # Dot under the hook / stem.
+        p.setPen(QPen(outline, 10.0))
+        p.setBrush(fill_col)
+        p.drawEllipse(QPointF(0.0, 64.0), 20.0, 20.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, a(0.6)))
+        p.drawEllipse(QPointF(-5.0, 58.0), 5.0, 4.0)
+        p.restore()
+    elif fx == 'sweat':
+        ph = (now * 0.55) % 1.0
+        cx = 1024
+        cy = 462 + ph * 42
+        fade = 1.0 - 0.35 * ph
+        p.setPen(QPen(QColor(64, 132, 184, a(0.9 * fade)), 4.0))
+        p.setBrush(QColor(142, 216, 248, a(0.94 * fade)))
+        p.drawPath(_fx_tear_path(cx, cy, 25.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(250, 255, 255, a(0.8 * fade)))
+        p.drawEllipse(QPointF(cx - 7.5, cy + 2.0), 4.8, 6.2)
+    elif fx == 'thinking':
+        p.setPen(Qt.NoPen)
+        for i in range(3):
+            ph = 0.5 + 0.5 * math.sin(now * 5.2 - i * 0.95)
+            cy = 432 - ph * 18.0
+            p.setBrush(QColor(74, 130, 188, a(0.60 + 0.40 * ph)))
+            p.drawEllipse(QPointF(1002 + i * 35, cy), 15.0, 15.0)
+            p.setPen(QPen(QColor(255, 255, 255, a(0.55 * ph)), 3.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(1002 + i * 35, cy), 15.0, 15.0)
+            p.setPen(Qt.NoPen)
+    elif fx == 'listen':
+        p.setBrush(Qt.NoBrush)
+        for i, rad in enumerate((40.0, 68.0, 96.0)):
+            ph = 0.5 + 0.5 * math.sin(now * 3.4 - i * 0.9)
+            if ph < 0.12:
+                continue
+            rect = QRectF(1042.0 - rad, 590.0 - rad, rad * 2, rad * 2)
+            p.setPen(QPen(QColor(255, 255, 252, a(0.6 * ph)), 22.0,
+                          Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(rect, -36 * 16, 72 * 16)
+            p.setPen(QPen(QColor(70, 182, 214, a(0.65 + 0.35 * ph)), 14.0,
+                          Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(rect, -36 * 16, 72 * 16)
+    p.restore()
+
+
 def _render_back(pet, p: QPainter, st: dict, P: dict):
     _draw_task_board(pet, p, st, P['w'], P['h'])
     ang = _lean_angle(st, P)
@@ -1130,8 +1300,20 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     _apply_waist_rigid(p, st, ang)
     eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
     if eyepm is not None:
-        p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
-    # 眼下弧形黑线属于脸颊（锁定特征），独立于眼睛/表情，永远绘制在眼睛之上。
+        eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
+        eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
+        eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
+        if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
+            ecx, ecy = st['eye_mid']
+            p.save()
+            p.translate(ecx + eye_dx, ecy + eye_dy)
+            p.scale(eye_scale, eye_scale)
+            p.translate(-ecx, -ecy)
+            p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+            p.restore()
+        else:
+            p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+    # 眼下弧形黑线屬於臉頰（鎖定特徵），獨立於眼睛/表情，永遠繪製在眼睛之上。
     p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
     mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')
     if mouthpm is not None:
@@ -1139,6 +1321,7 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     starpm = _expr_pm(st, ex['stars']) if ex.get('stars') else None
     if starpm is not None:
         p.drawPixmap(QPointF(st['dx'], st['dy']), starpm)
+    _draw_expression_fx(p, st, ex, float(P.get('now') or 0.0))
     p.restore()
 
 
