@@ -319,6 +319,7 @@ def main():
                 sd = Path(staged["staged_dir"])
                 for name in ("main.py", "auto_update.py", "version.json"):
                     assert (sd / name).is_file(), name
+                assert "_wait_guard_gone" in (sd / "auto_update.py").read_text(encoding="utf-8"), "舊版 updater"
                 ver = json.loads((sd / "version.json").read_text(encoding="utf-8"))
                 assert ver.get("release_tag") == real_tag, (ver.get("release_tag"), real_tag)
                 assert (sd / "assets/ips/loonbao/expr").is_dir()
