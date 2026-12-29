@@ -63,6 +63,17 @@ MESSAGES = {
                       "ko": "{name}을(를) 찾지 못했어요."},
     "launch_failed": {"zh": "打开「{name}」失败：{err}", "en": "Failed to open {name}: {err}",
                       "ja": "{name}を開けませんでした：{err}", "ko": "{name}을(를) 열지 못했어요: {err}"},
+    "typed": {"zh": "已在「{name}」输入好了", "en": "Typed into {name}"},
+    "typed_sent": {"zh": "已在「{name}」输入，并按回车送出了", "en": "Typed and pressed Enter in {name}"},
+    "typed_not_sent": {"zh": "已在「{name}」输入好了，但窗口失去焦点，没按回车",
+                       "en": "Typed into {name}, but it lost focus before Enter"},
+    "type_no_window": {"zh": "没找到「{name}」可以输入的主窗口", "en": "No typable main window found for {name}"},
+    "type_focus_failed": {"zh": "无法把「{name}」切到前台，所以没有打字",
+                          "en": "Could not bring {name} to the foreground, so nothing was typed"},
+    "type_focus_lost": {"zh": "「{name}」失去焦点，已停止打字以免打到别的窗口",
+                        "en": "{name} lost focus; stopped typing to avoid typing into another window"},
+    "type_unavailable": {"zh": "自动打字目前只支持 Windows 桌面窗口", "en": "Desktop typing is only available on Windows"},
+    "type_failed": {"zh": "在「{name}」自动打字失败", "en": "Could not type into {name}"},
 }
 
 # 程序/网站名的英文（与其它语种）显示名；不在表里的原样返回。

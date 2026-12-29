@@ -58,7 +58,7 @@ TRAD_TO_SIMP = {
     "聲": "声", "樂": "乐", "點": "点", "擊": "击", "關": "关",
     "閉": "闭", "後": "后", "裡": "里", "幾": "几", "樣": "样",
     "碼": "码", "種": "种", "調": "调", "將": "将", "減": "减",
-    "統": "统", "個": "个",
+    "統": "统", "個": "个", "筆": "笔", "飛": "飞", "鍵": "键", "寫": "写",
 }
 WORD_FIX = {"程式": "程序", "軟體": "软件", "檔案": "文件", "相關": "相关"}
 _TRAD_RE = re.compile("|".join(sorted(TRAD_TO_SIMP, key=len, reverse=True))) if TRAD_TO_SIMP else None
@@ -69,6 +69,31 @@ DENY_WORDS = (
     "format", "taskkill", "kill",
 )
 VERBS = ("帮我打开", "幫我打開", "打开", "打開", "开启", "開啟", "启动", "啟動", "运行", "運行")
+
+# 語音接管打字：「在記事本裡輸入：你好，然後按回車」。
+# 只認「指定軟件 + 輸入動詞 + 內容 + 可選送出」句式；內容原樣送入目標視窗，不經過 shell。
+_TYPING_VERBS = r"(?:输入|輸入|打字|打上|打入|键入|鍵入|填写|填寫|填入|写上|寫上|写下|寫下)"
+_TYPING_TAIL_RE = re.compile(
+    r"(?P<pre>[\s，,。.!！~～、;；]*)"
+    r"(?:(?P<then>然后|然後|再|接着|接著|最后|最後|并且|並且|并|並)\s*)?"
+    r"(?:(?:按|按下|按一下|敲|敲一下)\s*)?"
+    r"(?P<token>(?:回(?:车|車)键?|enter键?|enter|return)(?:\s*(?:发送|發送|送出|提交|send))?"
+    r"|(?:发送|發送|送出|提交|send)(?:\s*(?:回(?:车|車)键?|enter键?|enter|return))?)"
+    r"[\s，,。.!！~～]*$", re.I)
+_TYPING_BOX_WORDS = r"(?:的)?(?:聊天框|聊天窗口|聊天視窗|输入框|輸入框|对话框|對話框|搜索框|搜尋框|编辑框|編輯框|文本框|文字框)"
+_TYPING_RE = re.compile(
+    r"(?:(?:在|到|用|使用)\s*(?P<app_a>[^\n，,。；;：:、！!？?]{1,24}?)\s*" + _TYPING_BOX_WORDS + r"?\s*"
+    r"(?:里面|裡面|里边|裡邊|里|裡|中|内|內|上)?"
+    r"|(?:打开|打開|启动|啟動|开启|開啟)\s*(?P<app_b>[^\n，,。；;：:、！!？?]{1,24}?)\s*"
+    r"(?:软件|軟件|程序|应用|應用)?\s*(?:之后|之後|后|後|然后|然後)?)"
+    r"\s*[，,、]?\s*(?:帮我|幫我|给我|給我)?\s*(?P<verb>" + _TYPING_VERBS + r")", re.I)
+_TYPING_BAD_START = ("什么", "什麼", "啥", "哪个", "哪個", "哪里", "哪裡", "哪儿", "哪兒",
+                     "怎么", "怎麼", "为什么", "為什麼", "是否", "有没有", "有沒有",
+                     "吗", "嗎", "呢", "吧")
+_TYPING_BAD_PREFIX = ("不", "别", "別", "没", "沒", "勿", "禁止", "如何", "怎么", "怎麼",
+                      "为什么", "為什麼", "什么", "什麼", "是不是", "有没有", "有沒有", "教我",
+                      "刚刚", "剛剛", "刚才", "剛才", "平时", "平時", "平常", "经常", "經常",
+                      "以前", "曾经", "曾經", "总是", "總是", "每天", "每次", "别人", "別人")
 
 # 音乐播放：这类命令不是"打开某个 exe"，而是启动播放器并触发播放/切歌。
 # 只做白名单内的播放器，绝不接受"播放 XX 文件/网址"这种任意参数。
@@ -414,6 +439,95 @@ def _dname(name, lang):
     return i18n.display_name(name, lang)
 
 
+def _split_typing_tail(text):
+    """剝掉句尾的「然後回車 / 然後送出」；返回 (主句, 是否送出)。"""
+    s = str(text or "").strip()
+    submit = False
+    for _ in range(2):
+        m = _TYPING_TAIL_RE.search(s)
+        if not m:
+            break
+        token = (m.group("token") or "").lower()
+        is_enter = any(w in token for w in ("回车", "回車", "enter", "return"))
+        pre = m.group("pre") or ""
+        connector = bool(m.group("then")) or bool(re.search(r"[，,；;。.!！]", pre))
+        if not is_enter and not connector:
+            break
+        head = s[:m.start()].rstrip()
+        if not head:
+            break
+        s, submit = head, True
+    return s, submit
+
+
+def _clean_typed_content(rest, explicit_sep=False, submit=False):
+    """清理「輸入」後面的分隔符、引號與 ASR 自動加的句末標點；不翻譯、不改字。"""
+    s = str(rest or "").strip()
+    s = re.sub(r"^[\s：:，,、；;]+", "", s)
+    s = re.sub(r"^(?:一下|一句|一段话|一段|一句话|几个字)[\s，,：:]+", "", s)
+    pairs = {"“": "”", '"': '"', "「": "」", "『": "』", "‘": "’", "'": "'"}
+    if s and s[0] in pairs:
+        close = pairs[s[0]]
+        s = s[1:]
+        if s.endswith(close):
+            s = s[:-1]
+        elif len(s) >= 2 and s[-2] == close:
+            s = s[:-2] + s[-1]
+    elif s and s[-1] in set(pairs.values()):
+        s = s[:-1]
+    s = s.strip()
+    if s and not explicit_sep and not submit:
+        # SenseVoice 會幫整句加句號；沒用冒號/引號框內容時，這通常是 ASR 標點而不是要打的字。
+        s = re.sub(r"[。.!！?？]+$", "", s).strip()
+    return s
+
+
+def _typing_plan(text, cfg=None):
+    """解析「在<軟件>輸入：<內容>，然後回車/送出」；不是這種句式返回 None。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    section = (cfg or {}).get("voice_actions", {}) or {}
+    if not section.get("allow_typing", True):
+        return None
+    s, submit = _split_typing_tail(raw)
+    m = _TYPING_RE.search(s)
+    if not m:
+        return None
+    prefix = s[:m.start()].strip(" \t，,。!！~～、")
+    if prefix and any(w in prefix for w in _TYPING_BAD_PREFIX):
+        return None
+    after = s[m.end():]
+    if m.group("verb") in ("输入", "輸入") and after[:1] in ("法", "框", "栏", "欄"):
+        return None
+    explicit_sep = bool(re.match(r"^[\s：:，,、；;]", after))
+    content = _clean_typed_content(after, explicit_sep=explicit_sep, submit=submit)
+    if not content or len(content) > 2000:
+        return None
+    if not explicit_sep and not submit:
+        if content.startswith(_TYPING_BAD_START):
+            return None
+        if content.startswith("了") and not content.startswith(("了解", "了结", "了卻", "了却")):
+            return None
+        if content.endswith(("吗", "嗎")):
+            return None
+    name_raw = (m.group("app_a") or m.group("app_b") or "").strip()
+    key = _fix_typos(_norm(name_raw))
+    key = re.sub(_TYPING_BOX_WORDS + r"$", "", key).strip()
+    if not key:
+        return None
+    targets = _config_targets(key, cfg)
+    if targets is None:
+        targets = _builtin_targets(key)
+    if targets is None:
+        which = shutil.which(key) or shutil.which(key + ".exe")
+        if which:
+            targets = [which]
+    display = re.sub(_TYPING_BOX_WORDS + r"$", "", name_raw).strip() or name_raw
+    return {"kind": "type", "name": display, "key": key, "targets": targets,
+            "text": content, "submit": bool(submit), "lang": "zh"}
+
+
 def interpret(text, cfg=None):
     """把一句话翻译成动作；返回 None 表示不是语音操作命令。
 
@@ -423,6 +537,10 @@ def interpret(text, cfg=None):
     raw = str(text or "").strip()
     if not raw:
         return None
+    # 接管打字先解析：即使要打的內容含「删除/关机」等字，也只是送進目標視窗的文字，不是本機命令。
+    type_plan = _typing_plan(raw, cfg)
+    if type_plan is not None:
+        return type_plan
     lang, canon = "zh", raw
     if i18n is not None:
         lang, canon = i18n.canonicalize(raw)
@@ -1081,6 +1199,444 @@ def _focus_player(name):
     except Exception as exc:
         _log("focus_player_failed", name=name, error=repr(exc))
         return False
+
+
+# ---------------- 語音接管打字：聚焦目標軟件 → 送入文字 → 可選按回車 ----------------
+# 只用白名單/配置解析出的程式窗口；聚焦與前景 PID 都驗證過才送鍵，避免把字打進別的視窗。
+_TYPING_PROC_ALIASES = {
+    "计算器": ("calculatorapp.exe", "calc.exe"),
+    "记事本": ("notepad.exe", "windowsnotepad.exe"),
+    "画图": ("mspaint.exe", "paintapp.exe"),
+    "任务管理器": ("taskmgr.exe",),
+    "资源管理器": ("explorer.exe",),
+    "设置": ("systemsettings.exe",),
+    "微信": ("weixin.exe", "wechat.exe"),
+    "飞书": ("feishu.exe", "lark.exe"),
+    "豆包": ("doubao.exe",),
+    "chrome": ("chrome.exe",),
+    "edge": ("msedge.exe",),
+    "vscode": ("code.exe",),
+    "code": ("code.exe",),
+}
+_WINDOW_AUX_WORDS = ("gdi+", "dwm", "ime", "msctf", "tooltip", "toast", "program manager",
+                     "歌词", "歌詞", "desktop lyric", "systray", "tray", "dummy", "hidden message")
+_WINDOW_BAD_CLASSES = {
+    "shell_traywnd", "progman", "workerw", "ime", "msctfime ui", "tooltips_class32",
+    "#32770", "sysshadow", "foregroundstaging",
+}
+_CLIP_TEXT_FORMATS = {1, 7, 13, 16}  # CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, CF_LOCALE
+
+
+def _typing_exe_names(targets, name=""):
+    names = set()
+    for t in targets or []:
+        raw = os.path.expandvars(str(t)).strip('"')
+        if raw.lower().startswith("ms-settings:"):
+            continue
+        exe = os.path.basename(raw.replace("\\", "/")).lower()
+        if exe.endswith(".exe"):
+            names.add(exe)
+    # 合併常見別名（微信 4.x 進程是 weixin.exe、Win11 記事本可能是 windowsnotepad.exe 等）。
+    key = _norm(name)
+    for k, vals in _TYPING_PROC_ALIASES.items():
+        if k and len(k) >= 2 and k in key:
+            names.update(vals)
+    if not names:
+        for k, vals in _TYPING_PROC_ALIASES.items():
+            if k and (k in key or key in k):
+                names.update(vals)
+                break
+    return tuple(sorted(names))
+
+
+def _find_app_main_window(pids):
+    """Find the best visible main window belonging to pids; returns (hwnd,title,area,iconic) or None."""
+    if os.name != "nt" or not pids:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        CB = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u32.IsWindowVisible.argtypes = [wintypes.HWND]
+        u32.IsWindowVisible.restype = wintypes.BOOL
+        u32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        u32.GetWindow.restype = wintypes.HWND
+        u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u32.GetWindowRect.restype = wintypes.BOOL
+        u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        u32.GetWindowTextLengthW.restype = ctypes.c_int
+        u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u32.IsIconic.argtypes = [wintypes.HWND]
+        u32.IsIconic.restype = wintypes.BOOL
+        u32.EnumWindows.argtypes = [CB, wintypes.LPARAM]
+        hits = []
+
+        @CB
+        def _cb(hwnd, _lparam):
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in pids or not u32.IsWindowVisible(hwnd):
+                return True
+            if u32.GetWindow(hwnd, 4):  # GW_OWNER: skip owned popups/dialogs
+                return True
+            rect = wintypes.RECT()
+            if not u32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+            w, h = rect.right - rect.left, rect.bottom - rect.top
+            if w < 160 or h < 100:
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value.strip()
+            if not title or any(b in title.lower() for b in _WINDOW_AUX_WORDS):
+                return True
+            cls = ctypes.create_unicode_buffer(128)
+            u32.GetClassNameW(hwnd, cls, 128)
+            if cls.value.lower() in _WINDOW_BAD_CLASSES:
+                return True
+            hits.append((hwnd, title, w * h, bool(u32.IsIconic(hwnd))))
+            return True
+
+        u32.EnumWindows(_cb, 0)
+        if not hits:
+            return None
+        hits.sort(key=lambda x: (1 if x[3] else 0, -x[2]))
+        return hits[0]
+    except Exception as exc:
+        _log("type_find_window_failed", error=repr(exc))
+        return None
+
+
+def _is_foreground_pid(pids):
+    if os.name != "nt" or not pids:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        fg = u32.GetForegroundWindow()
+        if not fg:
+            return False
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+        return pid.value in pids
+    except Exception:
+        return False
+
+
+def _activate_app_window(hwnd, pids):
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.BringWindowToTop.argtypes = [wintypes.HWND]
+        u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u32.SetActiveWindow.argtypes = [wintypes.HWND]
+        u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            u32.ShowWindow(hwnd, 5)  # SW_SHOW
+        u32.BringWindowToTop(hwnd)
+        u32.SetForegroundWindow(hwnd)
+        time.sleep(0.18)
+        if not _is_foreground_pid(pids):
+            fg = u32.GetForegroundWindow()
+            fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+            cur_tid = k32.GetCurrentThreadId()
+            attached = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
+            try:
+                u32.keybd_event(0x12, 0, 0, 0)       # Alt down
+                u32.keybd_event(0x12, 0, 0x0002, 0)  # Alt up
+                u32.ShowWindow(hwnd, 5)
+                u32.BringWindowToTop(hwnd)
+                u32.SetForegroundWindow(hwnd)
+                u32.SetActiveWindow(hwnd)
+            finally:
+                if attached:
+                    u32.AttachThreadInput(cur_tid, fg_tid, False)
+            time.sleep(0.15)
+        ok = _is_foreground_pid(pids)
+        _log("type_focus_window", hwnd=int(hwnd or 0), ok=ok)
+        return ok
+    except Exception as exc:
+        _log("type_focus_failed", error=repr(exc))
+        return False
+
+
+def _focus_app_for_typing(exe_names, targets, wait=8.0):
+    """Focus an already-open app window, or launch the app if it has no window yet."""
+    if os.name != "nt":
+        return False, set(), ""
+    deadline = time.time() + max(0.5, float(wait))
+    launched = False
+    found_window = False
+    pids, title = set(), ""
+    while True:
+        pids = _proc_pids(exe_names) if exe_names else set()
+        if pids:
+            win = _find_app_main_window(pids)
+            if win:
+                found_window = True
+                hwnd, title, _area, _iconic = win
+                if _activate_app_window(hwnd, pids):
+                    return True, pids, title
+        if not launched and not found_window:
+            if not targets:
+                return False, pids, title
+            try:
+                _launch(targets)
+                launched = True
+            except Exception as exc:
+                _log("type_launch_failed", targets=targets, error=repr(exc))
+                return False, pids, title
+        if time.time() >= deadline:
+            break
+        time.sleep(0.25)
+    _log("type_no_focus", pids=sorted(pids), launched=launched, title=title)
+    return False, pids, title
+
+
+def _win_clipboard_snapshot():
+    """Return (saved_text, only_text_formats). Refuse to overwrite rich clipboard (images/files)."""
+    if os.name != "nt":
+        return None, False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        u32.OpenClipboard.argtypes = [wintypes.HWND]
+        u32.OpenClipboard.restype = wintypes.BOOL
+        u32.CloseClipboard.restype = wintypes.BOOL
+        u32.EnumClipboardFormats.argtypes = [wintypes.UINT]
+        u32.EnumClipboardFormats.restype = wintypes.UINT
+        u32.GetClipboardData.argtypes = [wintypes.UINT]
+        u32.GetClipboardData.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        for _ in range(3):
+            if u32.OpenClipboard(None):
+                break
+            time.sleep(0.08)
+        else:
+            return None, False
+        try:
+            formats = []
+            fmt = 0
+            while True:
+                fmt = u32.EnumClipboardFormats(fmt)
+                if not fmt:
+                    break
+                formats.append(fmt)
+            if any(f not in _CLIP_TEXT_FORMATS for f in formats):
+                return None, False
+            text = ""
+            if 13 in formats:
+                h = u32.GetClipboardData(13)
+                if not h:
+                    return None, False
+                ptr = k32.GlobalLock(h)
+                if not ptr:
+                    return None, False
+                try:
+                    text = ctypes.wstring_at(ptr)
+                finally:
+                    k32.GlobalUnlock(h)
+            elif 1 in formats:
+                h = u32.GetClipboardData(1)
+                ptr = k32.GlobalLock(h) if h else None
+                if ptr:
+                    try:
+                        text = ctypes.string_at(ptr).decode("mbcs", "replace")
+                    finally:
+                        k32.GlobalUnlock(h)
+                else:
+                    return None, False
+            return text, True
+        finally:
+            u32.CloseClipboard()
+    except Exception as exc:
+        _log("clipboard_snapshot_failed", error=repr(exc))
+        return None, False
+
+
+def _win_set_clipboard_text(text):
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.restype = wintypes.BOOL
+        k32.GlobalFree.argtypes = [ctypes.c_void_p]
+        k32.GlobalFree.restype = ctypes.c_void_p
+        u32.OpenClipboard.argtypes = [wintypes.HWND]
+        u32.OpenClipboard.restype = wintypes.BOOL
+        u32.EmptyClipboard.restype = wintypes.BOOL
+        u32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+        u32.SetClipboardData.restype = ctypes.c_void_p
+        u32.CloseClipboard.restype = wintypes.BOOL
+        data = (str(text) + "\0").encode("utf-16-le")
+        h = k32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+        if not h:
+            return False
+        ptr = k32.GlobalLock(h)
+        if not ptr:
+            k32.GlobalFree(h)
+            return False
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(h)
+        for _ in range(3):
+            if u32.OpenClipboard(None):
+                break
+            time.sleep(0.08)
+        else:
+            k32.GlobalFree(h)
+            return False
+        owned = True
+        try:
+            if not u32.EmptyClipboard():
+                return False
+            if not u32.SetClipboardData(13, h):
+                return False
+            owned = False  # clipboard owns h now
+            return True
+        finally:
+            if owned:
+                k32.GlobalFree(h)
+            u32.CloseClipboard()
+    except Exception as exc:
+        _log("clipboard_set_failed", error=repr(exc))
+        return False
+
+
+def _paste_text_to_focused(pids, text):
+    """Paste via clipboard when user's clipboard holds text only; restore it right after. Returns bool."""
+    saved, snapshot_ok = _win_clipboard_snapshot()
+    if not snapshot_ok:
+        return False
+    if not _win_set_clipboard_text(text):
+        return False
+    try:
+        if not _is_foreground_pid(pids):
+            return False
+        from pynput.keyboard import Controller, Key
+        kb = Controller()
+        time.sleep(0.08)
+        with kb.pressed(Key.ctrl):
+            kb.press("v")
+            kb.release("v")
+        time.sleep(0.45)
+        return True
+    except Exception as exc:
+        _log("type_paste_failed", error=repr(exc))
+        return False
+    finally:
+        _win_set_clipboard_text(saved or "")
+
+
+def _type_unicode_to_focused(text):
+    """Fallback when clipboard has non-text data: send Unicode characters directly."""
+    try:
+        from pynput.keyboard import Controller, Key
+        kb = Controller()
+        lines = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        for i, line in enumerate(lines):
+            if line:
+                kb.type(line)
+            if i < len(lines) - 1:
+                kb.press(Key.enter)
+                kb.release(Key.enter)
+        return True
+    except Exception as exc:
+        _log("type_unicode_failed", error=repr(exc))
+        return False
+
+
+def _enter_text(pids, text):
+    if not _is_foreground_pid(pids):
+        return False, "focus_lost"
+    if _paste_text_to_focused(pids, text):
+        return True, "clipboard"
+    if not _is_foreground_pid(pids):
+        return False, "focus_lost"
+    if _type_unicode_to_focused(text):
+        return True, "unicode"
+    return False, "type_failed"
+
+
+def _type_into_app(plan):
+    """Execute a kind=type plan. Returns (ok, status, detail)."""
+    if os.name != "nt":
+        return False, "unavailable", ""
+    targets = plan.get("targets") or []
+    name = plan.get("name") or ""
+    if not targets:
+        return False, "app_not_found", ""
+    exe_names = _typing_exe_names(targets, plan.get("key") or name)
+    if not exe_names:
+        return False, "no_window", ""
+    had_pids = _proc_pids(exe_names)
+    ok, pids, title = _focus_app_for_typing(exe_names, targets)
+    if not ok:
+        return False, ("focus_failed" if pids else "no_window"), title
+    if not had_pids and any("notepad" in e for e in exe_names):
+        # Win11 記事本啟動時會還原上次未關的舊分頁；這次是我們啟動的，先 Ctrl+N 開新分頁再打，
+        # 避免把使用者的舊文件改掉。
+        try:
+            from pynput.keyboard import Controller, Key
+            kb = Controller()
+            with kb.pressed(Key.ctrl):
+                kb.press("n")
+                kb.release("n")
+            time.sleep(0.5)
+        except Exception as exc:
+            _log("notepad_new_tab_failed", error=repr(exc))
+        if not _is_foreground_pid(pids):
+            return False, "focus_lost", "new_tab"
+        _log("notepad_new_tab", pids=sorted(pids))
+    text = plan.get("text") or ""
+    typed, method = _enter_text(pids, text)
+    _log("typed_text", name=name, chars=len(text), submit=bool(plan.get("submit")),
+         method=method, ok=typed)
+    if not typed:
+        return False, ("focus_lost" if method == "focus_lost" else "type_failed"), method
+    if not plan.get("submit"):
+        return True, "typed", method
+    time.sleep(0.2)
+    if not _is_foreground_pid(pids):
+        return True, "typed_not_sent", method
+    try:
+        from pynput.keyboard import Controller, Key
+        kb = Controller()
+        kb.press(Key.enter)
+        kb.release(Key.enter)
+    except Exception as exc:
+        _log("press_enter_failed", error=repr(exc))
+        return True, "typed_not_sent", method
+    time.sleep(0.15)
+    return True, "typed_sent", method
 
 
 def _player_is_playing(app, samples=8, gap=0.13, threshold=0.008):
@@ -1810,13 +2366,35 @@ def execute(text, cfg=None, dry_run=False):
     global LAST_KIND
     plan = interpret(text, cfg)
     LAST_KIND = plan.get("kind") if plan else None
-    _log("interpret", raw=text, plan=plan, dry_run=dry_run)
+    if plan and plan.get("kind") == "type":
+        # 不把要打進去的內容寫進操作日誌，只記目標與字數。
+        _log("interpret_type", name=plan.get("name"), chars=len(plan.get("text") or ""),
+             submit=plan.get("submit"), dry_run=dry_run)
+    else:
+        _log("interpret", raw=text, plan=plan, dry_run=dry_run)
     if plan is None:
         return False, ""
     lang = plan.get("lang", "zh")
     if plan["kind"] == "deny":
         _log("denied", raw=text, lang=lang)
         return False, plan["message"]
+    if plan["kind"] == "type":
+        name = plan.get("name") or ""
+        if not plan.get("targets"):
+            _log("type_not_found", name=name)
+            return False, _msg(lang, "app_not_found", name=_dname(name, lang))
+        if dry_run:
+            _log("type_dry", name=name, chars=len(plan.get("text") or ""), submit=plan.get("submit"))
+            return True, _msg(lang, "typed_sent" if plan.get("submit") else "typed", name=_dname(name, lang))
+        ok, status, detail = _type_into_app(plan)
+        _log("type", name=name, chars=len(plan.get("text") or ""), submit=plan.get("submit"),
+             ok=ok, status=status)
+        key = {
+            "typed": "typed", "typed_sent": "typed_sent", "typed_not_sent": "typed_not_sent",
+            "no_window": "type_no_window", "focus_failed": "type_focus_failed",
+            "focus_lost": "type_focus_lost", "unavailable": "type_unavailable",
+        }.get(status, "type_failed")
+        return ok, _msg(lang, key, name=_dname(name, lang))
     if plan["kind"] == "close":
         procs = plan["procs"]
         name = plan["name"]

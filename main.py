@@ -3630,10 +3630,15 @@ class PetWindow(QWidget):
             except Exception:pass
             return None
         import voice_actions
+        log_text=text
         try:
-            voice_actions._log("callback",raw=text)
+            tp=voice_actions._typing_plan(text,self.cfg)
+            if tp:log_text="<typing %s chars=%d submit=%s>"%(tp.get("name"),len(tp.get("text") or ""),tp.get("submit"))
+        except Exception:pass
+        try:
+            voice_actions._log("callback",raw=log_text)
             result=voice_actions.execute(text,self.cfg)
-            voice_actions._log("callback_result",raw=text,result=result)
+            voice_actions._log("callback_result",raw=log_text,result=result)
             # 第三项只给对话层看（kind=='music' 时本轮直接结束，避免去抓正在响的音乐）
             return (result[0],result[1],getattr(voice_actions,"LAST_KIND",None)) if result[1] else None
         except Exception as exc:
@@ -3654,6 +3659,8 @@ class PetWindow(QWidget):
             "• 打开计算器 / 打开记事本 / 打开任务管理器 / 打开设置\n"
             "• 打开百度 / 打开B站 / 打开GitHub / 打开网页\n"
             "• 打开微信 / 打开 Chrome（可在 voice_actions.apps 增加程序）\n"
+            "• 接管打字：在记事本输入：你好世界，然后回车\n"
+            "  （会自动切到目标软件主窗口，把识别到的话原样打进去；说「然后回车/发送」才会送出）\n"
             "• 播放音乐 / 播放网易云 / 播放QQ音乐 / 来首歌（没开会自动打开并开始播放）\n"
             "• 下一首 / 上一首 / 暂停音乐 / 停止播放\n"
             "• 音量大声 / 音量小声 / 音量调大 / 音量调小（直接调电脑系统音量）\n"
