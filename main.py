@@ -56,6 +56,7 @@ from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
+from loonbao_ip import render_loonbao
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
@@ -276,7 +277,7 @@ class PetWindow(QWidget):
         self.mouse_prop_size = (0, 0)
         self.keyboard_prop_rect = None
         self._wake_gate = WakeGate(cfg.get("head_chat", {}).get("wake_seconds",3.0))
-        self._local_wake = LocalWake(os.path.join(BASE_DIR,"models",MODEL_NAME),cfg.get("local_wake",{}).get("threshold",.16),seconds=cfg.get("local_wake",{}).get("pair_seconds",6.),energy_floor=cfg.get("local_wake",{}).get("energy_floor",.0025),eating=cfg.get("eating",{}))
+        self._local_wake = LocalWake(os.path.join(BASE_DIR,"models",MODEL_NAME),cfg.get("local_wake",{}).get("threshold",.16),seconds=cfg.get("local_wake",{}).get("pair_seconds",6.),energy_floor=cfg.get("local_wake",{}).get("energy_floor",.0025),eating=cfg.get("eating",{}),character=cfg.get("character_ip","axi"))
         self._local_wake_failed=False
         self._local_wake_retry_at=0.
         self._queued_wake=False
@@ -631,19 +632,35 @@ class PetWindow(QWidget):
             for axis in ("x","y"): self.hand_pos[side][axis]+=(target[axis]-self.hand_pos[side][axis])*k
             if not active: angles[side]=angle
             self.hand_press[side]=max(fp) if active else 0.
+            # Publish this hand's real key target (logical window pixels) for
+            # other IP renderers that reuse Axi's typing channels (e.g. 龍寶).
+            targets=self.__dict__.setdefault("_type_targets",{})
+            targets[side]={"active":bool(active),
+                           "target":(float(kp["x"]*w),float(kp["y"]*h)) if (active and kp) else None,
+                           "code":code if active else None}
 
     def _update_mouse_prop(self, frame, now):
         """鼠标道具：跟着真实鼠标的方向，在键盘旁这块小区域里上下左右走动。"""
         mc = self.props_cfg.get("mouse", {})
         dx, dy = mc.get("x", 0.14), mc.get("y", 0.92)
-        # 舌头还没伸到鼠标身上之前，鼠标钉在默认位不许动
-        if getattr(self, "tongue_t", 0.0) < 0.97:
+        cur_ip = getattr(getattr(self, "_shift", None), "current", "axi")
+        if cur_ip == "loonbao":
+            # 龍寶：真实鼠标移动/点击进入摸鼠状态时，桌面滑鼠道具随真实光标移动，
+            # 手始终按在移动后的滑鼠上；未摸鼠/正在打字时回固定共享位。
+            mouse_follow = (bool(getattr(self, "_mouse_active", False))
+                            and not getattr(self, "_typing_active", False))
+            if not mouse_follow:
+                self.mouse_prop_pos = {"x": dx, "y": dy}
+                return
+        elif getattr(self, "tongue_t", 0.0) < 0.97:
+            # 阿蜥：舌头伸到滑鼠之前，鼠标钉在固定共享位。
             self.mouse_prop_pos = {"x": dx, "y": dy}
             return
         if not mc.get("follow_cursor", False):
             self.mouse_prop_pos = {"x": dx, "y": dy}
             return
-        area = mc.get("area", {})
+        # 龍寶手臂較短：用較貼身但仍完整跟隨光標的區域，避免為追遠處滑鼠把手臂拉太長
+        area = (mc.get("loonbao_area") or mc.get("area", {})) if cur_ip == "loonbao" else mc.get("area", {})
         dl, dr = area.get("left", 0.02), area.get("right", 0.34)
         dt, db = area.get("top", 0.8), area.get("bottom", 0.99)
         gx, gy = QCursor.pos().x(), QCursor.pos().y()
@@ -671,7 +688,7 @@ class PetWindow(QWidget):
         if self.mouse_prop_pos is None:
             self.mouse_prop_pos = {"x": tx, "y": ty}
         else:
-            k = mc.get("follow_ease", 0.22)
+            k = mc.get("loonbao_follow_ease", mc.get("follow_ease", 0.22)) if cur_ip == "loonbao" else mc.get("follow_ease", 0.22)
             self.mouse_prop_pos["x"] += (tx - self.mouse_prop_pos["x"]) * k
             self.mouse_prop_pos["y"] += (ty - self.mouse_prop_pos["y"]) * k
 
@@ -901,7 +918,7 @@ class PetWindow(QWidget):
         # Watching the OS Recycle Bin made unrelated system deletions trigger it
         # constantly, so that automatic polling is intentionally disabled.
         eligible=(self.sign_state=="hidden" and not self._chat_focus() and not self._queued_wake and self.drag_pos is None and self._shift.start is None)
-        self._delete_pose=self._delete_action.step(mono,eligible and self._shift.current=="axi")
+        self._delete_pose=self._delete_action.step(mono,eligible and self._shift.current in ("axi","loonbao"))
         self._shift.step(mono,eligible and self._delete_pose is None)
         # Tiny torso compression, seat is kept fixed by the skinning field.
         self.body_bob += (1.2*max(self.hand_press.values())-self.body_bob)*rig.ease(12.,dt)
@@ -1501,65 +1518,95 @@ class PetWindow(QWidget):
         return QPixmap.fromImage(img.copy())
 
     # ---------- 绘制 ----------
+    def _paint_shift_layer(self,p,key,dx,stage):
+        """Render one staged layer (back/front) of a character into a transparent
+        buffer and slide it horizontally; keyboard/mouse are never in these buffers."""
+        if abs(dx)>=self.width():return
+        pm=QPixmap(self.size());pm.fill(Qt.transparent);q=QPainter(pm)
+        q.setRenderHint(QPainter.Antialiasing);q.setRenderHint(QPainter.SmoothPixmapTransform)
+        renderer=self._characters.entries.get(key,(None,None))[1]
+        if renderer is None:self._paint_axi_scene(q,stage=stage)
+        else:renderer(self,q,stage=stage)
+        q.end();p.drawPixmap(QPointF(float(dx),0.0),pm)
+
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing);p.setRenderHint(QPainter.SmoothPixmapTransform)
         renderer=self._characters.entries[self._shift.current][1]
         if self._shift.start is not None:
-            # Render each character into a transparent buffer; existing rig resets its transform.
-            pm=QPixmap(self.size());pm.fill(Qt.transparent);q=QPainter(pm)
-            q.setRenderHint(QPainter.Antialiasing);q.setRenderHint(QPainter.SmoothPixmapTransform)
-            if renderer is None:self._paint_axi_scene(q)
-            else:renderer(self,q)
-            q.end();p.drawPixmap(int(self._shift.offset(time.monotonic(),self.width())),0,pm)
+            # 换班：阿蜥由右侧滑出、龍寶由左侧滑入（反向亦然）。键盘/鼠标固定在
+            # 窗口原位只画一次；每个角色按「后层→固定键鼠→前层」三段合成。
+            now=time.monotonic()
+            old_key=self._shift.origin or self._shift.current
+            new_key=self._shift.target or self._shift.current
+            dx_old,dx_new=self._shift.offsets(now,self.width())
+            self._paint_shift_layer(p,old_key,dx_old,'back')
+            self._paint_shift_layer(p,new_key,dx_new,'back')
+            self._draw_props(p,compensate_scale=False,force_all=True)
+            self._paint_shift_layer(p,old_key,dx_old,'front')
+            self._paint_shift_layer(p,new_key,dx_new,'front')
         elif renderer is None:self._paint_axi_scene(p)
         else:renderer(self,p)
         self._draw_tiles(p);p.end()
 
-    def _paint_axi_scene(self,p):
+    def _enter_person_scale(self,p):
+        ps=getattr(self,"person_scale",1.0)
+        if abs(ps-1.0)>1e-3:
+            p.translate(self._content_width()*0.5,self.height())
+            p.scale(ps,ps)
+            p.translate(-self._content_width()*0.5,-self.height())
+
+    def _paint_axi_scene(self,p,stage="all"):
+        """stage: all | back (before fixed props) | front (after fixed props)."""
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
 
-        lean = getattr(self, "body_lean", 0.0)
-        p.save()
-        # 人物整体缩放（键盘/鼠标不缩放，在各自绘制里反向放大回来）
-        ps = getattr(self, "person_scale", 1.0)
-        if abs(ps - 1.0) > 1e-3:
-            p.translate(self._content_width() * 0.5, self.height())
-            p.scale(ps, ps)
-            p.translate(-self._content_width() * 0.5, -self.height())
-        self._draw_tail(p)
-        self._draw_claw_sign(p)
+        if stage in ("all","back"):
+            p.save()
+            # 人物整体缩放（键盘/鼠标不缩放，在底层窗口空间单独绘制）
+            self._enter_person_scale(p)
+            self._draw_tail(p)
+            self._draw_claw_sign(p)
 
-        # 身体（头以下）+ 独立头部（可转头）
-        body = self.body_pm
-        if body is not None:
-            x = (self._content_width() - body.width()) // 2
-            if self.headless_pm is not None:
-                self._draw_deformed_body(p,self.headless_pm)
-            else:
-                p.drawPixmap(x,0,body)
-        self._draw_arms(p, draw_hand=False)
-        p.save()
-        p.setTransform(self._lean_transform(),True)
-        self._draw_neck(p)
-        self._draw_head(p)
-        p.restore()
+            # 身体（头以下）+ 独立头部（可转头）
+            body = self.body_pm
+            if body is not None:
+                x = (self._content_width() - body.width()) // 2
+                if self.headless_pm is not None:
+                    self._draw_deformed_body(p,self.headless_pm)
+                else:
+                    p.drawPixmap(x,0,body)
+            self._draw_arms(p, draw_hand=False)
+            p.save()
+            p.setTransform(self._lean_transform(),True)
+            self._draw_neck(p)
+            self._draw_head(p)
+            p.restore()
 
-        self._draw_eyes(p)
-        self._draw_claw_sign(p,front=True)
-        self._draw_props(p)
-        self._draw_arms(p, draw_arm=False)    # 手补在键盘之上
-        self._draw_hands(p)
-        self._draw_tongue(p)
-        self._draw_idle_tongue(p)
-        self._draw_mouth(p)
-        self._draw_lip(p)
-        self._draw_zzz(p)
-        self._draw_music_note(p)
-        self._draw_mood_symbol(p)
-        p.restore()
-        delete_visual.draw(p,self._delete_pose,self._content_width(),self.height())
+            self._draw_eyes(p)
+            self._draw_claw_sign(p,front=True)
+            p.restore()
+
+        if stage=="all":
+            # 键盘/鼠标固定在窗口坐标，不随人物缩放/换班滑动。
+            self._draw_props(p,compensate_scale=False)
+
+        if stage in ("all","front"):
+            p.save()
+            self._enter_person_scale(p)
+            self._draw_arms(p, draw_arm=False)    # 手补在键盘之上
+            self._draw_hands(p)
+            self._draw_tongue(p)
+            self._draw_idle_tongue(p)
+            self._draw_mouth(p)
+            self._draw_lip(p)
+            self._draw_zzz(p)
+            self._draw_music_note(p)
+            self._draw_mood_symbol(p)
+            p.restore()
+
+        if stage=="all":
+            delete_visual.draw(p,self._delete_pose,self._content_width(),self.height())
 
     def _scale_pt_win(self, x, y):
         """窗口坐标 -> 人物缩放后的窗口坐标（底部中心为锚点）。"""
@@ -1982,11 +2029,11 @@ class PetWindow(QWidget):
             if self.current in states:
                 yield name, pc
 
-    def _draw_props(self, p):
+    def _draw_props(self, p, compensate_scale=True, force_all=False):
         w, h = self._content_width(), self.height()
-        visible = {name for name, _ in self._visible_props()}
+        visible = set(self.props_cfg.keys()) if force_all else {name for name, _ in self._visible_props()}
         ps = getattr(self, "person_scale", 1.0)
-        inv = 1.0 / ps if abs(ps - 1.0) > 1e-3 else 1.0
+        inv = 1.0 / ps if (compensate_scale and abs(ps - 1.0) > 1e-3) else 1.0
         p.save()
         if inv != 1.0:      # 键盘/鼠标保持原始大小：围绕同一锚点反向抵消人物缩放
             p.translate(w * 0.5, h)
@@ -3026,6 +3073,12 @@ class PetWindow(QWidget):
         """Register a trusted IP renderer implementing the shared scene contract."""
         self._characters.register(key,name,renderer)
         if self.tray:self.tray.setContextMenu(self._tray_menu())
+
+    def _request_character(self,key):
+        """Switch IP (when idle) and remember the chosen character for next launch."""
+        if self._shift.request(key,self._characters):
+            self.cfg['character_ip']=key
+            save_config(self.cfg)
 
     def _save_agent_setup(self):
         save_config(self.cfg)
@@ -4190,7 +4243,7 @@ class PetWindow(QWidget):
         menu.addSeparator()
         toggle('開機自動啟動',bool(self.cfg.get('autostart',{}).get('enabled',True)),self.set_autostart)
         toggle('隨機待機舉牌（小遊戲）',bool(self.cfg.get('sign',{}).get('auto_idle',False)),self.set_idle_sign)
-        toggle('自動語音喚醒（阿西阿西）',bool(self.cfg.get('local_wake',{}).get('enabled',True)),self._toggle_local_wake)
+        toggle('自動語音喚醒（龙宝龙宝）' if self.cfg.get('character_ip')=='loonbao' else '自動語音喚醒（阿西阿西）',bool(self.cfg.get('local_wake',{}).get('enabled',True)),self._toggle_local_wake)
         toggle('語音控制本機（開網頁/程式）',bool(self.cfg.get('voice_actions',{}).get('enabled',True)),self._toggle_voice_actions)
         action(menu,'立即語音對話',self._direct_voice)
         menu.addSeparator()
@@ -4212,7 +4265,7 @@ class PetWindow(QWidget):
         alarm.addSeparator();alarm.addAction('說「阿西阿西…下午三點提醒我收衣服」').setEnabled(False)
         ip=menu.addMenu('角色 IP / 換班')
         for key,(name,_) in self._characters.entries.items():
-            a=action(ip,name,partial(self._shift.request,key,self._characters));a.setCheckable(True);a.setChecked(key==self._shift.current)
+            a=action(ip,name,partial(self._request_character,key));a.setCheckable(True);a.setChecked(key==self._shift.current)
         if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
         settings=menu.addMenu('設定')
         action(settings,'人物設定（性格 / 說話方式）',self.open_persona_settings)
@@ -4369,6 +4422,11 @@ def main():
     app.setApplicationVersion("2.6.17")
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
+    win.register_character('loonbao','龍寶',render_loonbao)
+    saved_ip=cfg.get('character_ip')
+    if saved_ip in win._characters.entries and saved_ip!=win._shift.current:
+        win._shift.current=saved_ip
+        if win.tray:win.tray.setContextMenu(win._tray_menu())
     win.setWindowTitle(VERSION_LABEL)
     win.show()
     app.aboutToQuit.connect(win._shutdown_head_voice)

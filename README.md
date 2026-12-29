@@ -2,6 +2,8 @@
 
 > **V2.6.17 重點：** 連動精靈改成「只選 Agent → 按開始連動」，四盞燈全部由程式自己判定（本機自檢、配置、Agent 真實回執、舉牌），沒通過就亮紅燈並給對應修法，不再要求你回報「我看到綠燈了」。新增**豆包工作**接入（阿蜥內建本機 HTTP MCP 端點，自訂連接器只需填名稱＋URL 兩格）。V2.6.16 的英文完整排版、刪除動畫限定觸發、置頂自癒全部保留。
 
+> **2026-12-29 更新（龍寶 Loonbao v9）：** 新增第二 IP 龍寶：原圖身體／完整尾巴／獨立臉頰弧線／原畫袖管與四指手、12 種眼神＋15 種嘴巴表情、頭剛體不變形、臀部固定只讓軀幹微傾、三指壓在滑鼠中央按鍵區且滑鼠跟隨真實游標、尾巴收短並隨機換邊擺動；可用右下角選單「角色 IP / 換班」與原阿蜥切換。下載請以 Release 頁最新日期包為準。
+
 > **本包為重建版（內容等同 V2.6.16，另含可見性修正）：** 原始 `AXI_V2.6.16_英文完整排版_刪除動畫修正_Windows_Mac.zip` 下載後中央目錄損毀（`End of Central Directory record could not be found`），只能從位元流救回 204 個項目中的 203 個，缺少 `main.py`、`launch.py`、`agent_mcp.py`、`delete_visual.py`、`PACKAGE_MANIFEST.json` 等關鍵檔案。本包以 V2.6.14 完整包為基底，疊上可正常救回的 2.6.16 原始檔案（`sign_text.py`、`task_notify.py`、`agent_guide.py`、`config.json`、`README.md`、`PACKAGE_AUDIT.md` 等），補齊 6 個被截斷的素材檔，並依 2.6.16 規格重寫缺失的程式與啟動器。功能與上方 V2.6.16 變更清單一致，另外修好「桌寵被其他置頂視窗蓋住、看起來像消失」的問題（見下一節）。
 
 
@@ -13,7 +15,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_Windows_Mac.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v9.zip`
 
 **Windows（三步）**
 
@@ -111,7 +113,7 @@ Hand this folder to any AI agent and tell it to follow `AGENT_INSTALL.md`, or ru
 - Claude Code、WorkBuddy Code CLI、Cursor 使用各自公开的用户级 MCP 配置格式；Codex 新增调用官方 CLI，旧的标准 axi TOML 段可安全更新。先备份已有文件，仅合并 axi；不覆盖同名非阿蜥服务，不自动改写非标准/含注释的 JSONC。Claude/CodeBuddy/Codex 追加或更新带标记的长期规则；Cursor 需自己保存项目规则。CodeBuddy 优先使用已存在的配置文件，支持 `CODEBUDDY_CONFIG_DIR`。已有配置的其他条目、原指令保留。必要时从相邻 `.axi-backup-*` 文件人工恢复。配置写入需要用户确认；请先退出或重载对应 Agent，避免客户端同时写入。相关文档：https://www.codebuddy.ai/docs/cli/mcp 、https://code.claude.com/docs/en/mcp 、https://developers.openai.com/learn/docs-mcp 、https://cursor.com/guides/coding-agent-mcp 。
 - **WorkBuddy 桌面版**不猜测内部配置或绕过客户端授权。一键按钮复制完整本机协助指令；用户将其贴给 WorkBuddy，完成客户端连接器和项目规则确认。CLI TaskCompleted Hook 保留进阶教學（自愿启用，未自动写入 Hook，防止重复通知）。本地 MCP 自检只验证本机接口；写入成功不代表真实任务通知成功。必须重载 Agent 并完成实际任务，看到阿蜥举牌和真实任务名称才算验收。诊断可检查最新收件及牌面。移动目录后重新执行配置修复。
 - **文件刪除動畫（僅限真正刪除文件）**：只有使用者授權的文件/文件刪除操作已成功後，Agent 才可呼叫 MCP `axi_deleted`，並明確傳入 `target_type="file"`、`success=true`；V2.6.15 再要求 `user_authorized=true`。阿蜥才播放約 1.35 秒的認真表情、右手拿紙團、弧線投進黑色網狀垃圾桶、垃圾桶淡出。按 Backspace、Delete 刪除文字、取消打字、編輯文字、刪除聊天內容、移除清單項目、刪除失敗或取消操作，全部不觸發；鍵盤字符氣泡仍照常顯示。事件只記錄成功的文件刪除類型及時間，不記錄檔名、路徑或內容；`axi_deleted` 只播放動畫，不執行刪除。阿蜥不監聽任意應用程式的 OS 級文件系統/垃圾桶事件，因此手動在 Explorer/Finder 刪除文件，除非由支援的 Agent/整合明確回報成功，否則不會觸發。一般使用者介面不提供手動播放入口，避免非文件刪除操作也出現垃圾桶動畫。
-- **IP 扩展**：右键「角色 IP / 換班」。`pet_actions.CharacterRegistry` 与 `ShiftChange` 提供可信渲染器注册及 1.1 秒左出右入换班时间轴；`PetWindow.register_character(key,name,renderer)` 是开发接口，当前只注册原阿蜥，不执行下载包内任意脚本。新增 IP 需由开发者提供经审核的透明美术、动作渲染器和口型/举牌等适配，详见 `IP_EXTENSION.md`。实际新增角色后才可选择切换；不提供假 IP。角色不应重建监听器、清除任务或重置 AI 会话。
+- **IP 扩展**：右键「角色 IP / 換班」。`pet_actions.CharacterRegistry` 与 `ShiftChange` 提供可信渲染器注册及 1.1 秒左出右入换班时间轴；`PetWindow.register_character(key,name,renderer)` 是开发接口，不执行下载包内任意脚本。当前已注册原阿蜥与第二 IP「龍寶」(`loonbao`)：素材在 `assets/ips/loonbao/`（原图身体/完整尾巴/独立脸颊线/原画袖管+四指手/多表情眼嘴分层；滑鼠随真实光标在可达区跟随），渲染器 `loonbao_ip.py` 绘制待机呼吸、手臂轻摆、打字/音乐/睡觉/举牌，并支持删除纸团动画；切换结果写入 `config.json` 的 `character_ip`，下次启动沿用上次选择。新增 IP 需由开发者提供经审核的透明美术、动作渲染器和口型/举牌等适配，详见 `IP_EXTENSION.md`。角色不应重建监听器、清除任务或重置 AI 会话。
 - 本包只做纯逻辑与本机接口测试，Windows/Mac 图形界面、真实 Agent 配置/授权、纸团视觉接触和后续 IP 美术尚需实机验收。原始美术不改动。
 
 ## V2.6.11：任务名称、通知收件诊断与 WorkBuddy 自动通知配置

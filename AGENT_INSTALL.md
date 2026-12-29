@@ -1,6 +1,6 @@
 # 給 AI Agent 的安裝指令（照做即可，無需詢問使用者）
 
-> You are installing **阿蜥 AXI**, a Windows/macOS desktop pet (PySide6 + local Ollama + optional MCP agent link).
+> You are installing **阿蜥 AXI（含第二角色「龍寶 Loonbao v9」）**, a Windows/macOS desktop pet (PySide6 + local Ollama + optional MCP agent link).
 > Execute the steps in order. Check every command's exit code and the printed `RESULT:` line.
 > Do not skip verification. Do not modify anything outside this folder.
 
@@ -21,7 +21,9 @@
 
 ## 1. 取得程式（二選一）
 
-**A. Git clone（推薦，之後可 `git pull` 升級）**
+**A. Git clone（推薦，之後可 `git pull` 持續升級）**
+
+> `main` 分支永遠是最新開發版；下面 B 的日期包只是當天存檔的版本快照。作者之後仍會持續 push 更新，舊電腦用 `git pull` 即可升級到最新版，新電腦直接 clone 就會拿到最新內容。
 
 ```bash
 git clone https://github.com/ABiNGO888/axi-desktop-pet.git
@@ -31,7 +33,9 @@ cd axi-desktop-pet
 **B. 下載 Release ZIP（無法用 git 時）**
 
 - 頁面：<https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
-- 直連：`AXI_V2.6.17_Windows_Mac.zip`
+- 本次日期包（2026-12-29）：`AXI_V2.6.17_2026-12-29_Loonbao_v9.zip`
+- 直連：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v9.zip`
+- 若之後作者發布了更新的日期包，檔名會跟著日期變；請以 Release 頁面列出的最新 ZIP 為準。
 - 中國大陸網路若中斷，改用鏡像前綴：`https://gh-proxy.com/` + 原始 GitHub 連結。
 
 解壓到**一般資料夾**（例：`D:\AXI`、`~/AXI`）。**不要**放 `C:\Program Files` 或需要管理員權限的目錄。

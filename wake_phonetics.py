@@ -53,8 +53,23 @@ def _loose_double_inside(s):
         if _loose_name(w[:2]) and _loose_name(w[2:4]):return True
     return False
 
-def fallback_count(text,keyword_hits):
+def longbao_count(text):
+    """Count '龙宝' (or pinyin long+bao) occurrences in a short wake phrase."""
+    s=compact(text).replace('longbao','龙宝').replace('long bao','龙宝')
+    n=0; i=0
+    while i+1 < len(s):
+        a,b=s[i],s[i+1]
+        if a in '龙龍隆咙笼珑' and b in '宝寶保饱堡葆': n+=1; i+=2; continue
+        pa,pb=_pinyins(a),_pinyins(b)
+        if any(p=='long' for p in pa) and any(p=='bao' for p in pb): n+=1; i+=2; continue
+        i+=1
+    return min(n,2)
+
+
+def fallback_count(text,keyword_hits,name='axi'):
     raw=str(text or '').strip()
+    if name=='loongbao' or name=='loonbao':
+        return longbao_count(raw)
     # English wake: "Axi" / "Axi Axi" / "Hey Axi" / "OK Axi, open calculator"
     m=re.match(r'^\s*(?:(?:hey|ok|okay|hi)\s+)?(?:axi|阿西|阿蜥)(?:[\s,.!，。！]+(?:axi|阿西|阿蜥))?',raw,re.I)
     if m and re.search(r'axi',m.group(0),re.I):

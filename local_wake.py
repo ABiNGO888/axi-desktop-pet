@@ -41,7 +41,27 @@ def model_files(root):
             return tokens,*paths
     raise FileNotFoundError('缺少离线唤醒模型，请重新运行启动脚本')
 
+def _loonbao_phrase_variants(symbols):
+    if not {'l','b'} <= symbols:
+        return None
+    second1=[t for t in ('óng','ǒng','ōng','ong','o') if t in symbols]
+    second2=[t for t in ('ǎo','áo','āo','ao','ào') if t in symbols]
+    if not second1 or not second2:
+        return None
+    names=[' '.join(('l',a,'b',b)) for a in second1 for b in second2]
+    single=[f'{n} :{BOOST} @龙宝' for n in names]
+    double=[f'{n} {n} :{BOOST} @龙宝龙宝' for n in names]
+    # mixed pairs where the two 龙宝 say different tones
+    for i,a in enumerate(names):
+        for b in names[i+1:]:
+            double.append(f'{a} {b} :{BOOST} @龙宝龙宝')
+    return {'single.txt':single,'double.txt':double}
+
+
 def keyword_variants(symbols):
+    lb=_loonbao_phrase_variants(symbols)
+    if lb is not None:
+        return lb
     names=[SINGLE]
     for a,i in itertools.product(('ā','á','ǎ','à','a'),('ī','í','ǐ','ì','i')):
         name=f'{a} x {i}'
@@ -53,8 +73,11 @@ def keyword_variants(symbols):
     return {'single.txt':[f'{n} :{BOOST} @阿西' for n in names], 'double.txt':[f'{n} :{BOOST} @阿西阿西' for n in pairs]}
 
 class LocalWake:
-    def __init__(self,root,threshold=.16,seconds=3.,energy_floor=.0025,eating=None):
+    def __init__(self,root,threshold=.16,seconds=3.,energy_floor=.0025,eating=None,character='axi'):
         self.root=Path(root);self.threshold=max(.10,min(.85,float(threshold)))
+        self.character='loonbao' if str(character).lower() in ('loonbao','loongbao') else 'axi'
+        self.tag_single='龙宝' if self.character=='loonbao' else '阿西'
+        self.tag_double=self.tag_single*2
         self.seconds=max(1.,min(10.,float(seconds)));self.energy_floor=max(.0005,min(.02,float(energy_floor)))
         self.events=queue.Queue(maxsize=32);self.stop=threading.Event();self.thread=None
         self.status="未启动";self.level=0.;self.peak=0.;self.last_hit="无";self.device_name="未知";self._spotters=None;self.diagnostic="尚未识别";self.fallback_status="未加载";self.last_source="无"
@@ -164,9 +187,9 @@ class LocalWake:
                     def publish(count,at,source):
                         kind=sequence.hit(count,at)
                         debug_log(f'hit count={count} source={source} -> {kind} (window={sequence.seconds:.1f}s)')
-                        self.last_hit='阿西阿西' if kind=='double' else '阿西'
+                        self.last_hit=self.tag_double if kind=='double' else self.tag_single
                         self.last_source=source;self.diagnostic=source+' → '+kind
-                        self.status='识别到两次阿西，准备对话' if kind=='double' else '识别到一次阿西'
+                        self.status=('识别到两次'+self.tag_single+'，准备对话' if self.character=='loonbao' else '识别到两次阿西，准备对话') if kind=='double' else ('识别到一次'+self.tag_single if self.character=='loonbao' else '识别到一次阿西')
                         self._emit(kind,at)
                         return kind=='double'
                     while not self.stop.is_set():
@@ -236,9 +259,9 @@ class LocalWake:
                                         chew.suspend(self.eating_cfg.get('cooldown',25.))
                                 except Exception:
                                     pass
-                        if '阿西阿西' in hits:
+                        if self.tag_double in hits:
                             publish(2,at,'双词 KWS');break
-                        if '阿西' in hits and (last_single is None or at-last_single>=.24):
+                        if self.tag_single in hits and (last_single is None or at-last_single>=.24):
                             last_single=at;phrase_hits+=1
                             if publish(1,at,'单词 KWS'):break
                         # Close short phrases sooner, and inspect bounded long phrases
@@ -262,7 +285,7 @@ class LocalWake:
                                     if 0<peak<.12:samples=samples*min(8.,.12/peak)
                                     text=fallback(samples,rate)
                                     asr_checked=True
-                                    count=fallback_count(text,phrase_hits)
+                                    count=fallback_count(text,phrase_hits,self.character)
                                     debug_log(f'ASR text={text!r} phrase_hits={phrase_hits} count={count} voiced={voiced} blocks={len(phrase)}')
                                     self.fallback_status='可用；最近转写匹配 '+str(count)+' 次（已去重）'
                                     self.diagnostic='同音 ASR：'+('匹配' if count else '未新增命中')

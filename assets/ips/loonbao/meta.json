@@ -1,0 +1,440 @@
+{
+  "id": "loonbao",
+  "name": "龍寶",
+  "canvas": [
+    1536,
+    1536
+  ],
+  "content_bbox": [
+    433,
+    235,
+    1220,
+    1392
+  ],
+  "source": {
+    "body": "龙宝无手.png（保留原始轮廓/腮红/阴影，仅局部补肤去旧眼嘴墨线）",
+    "arms": "龙宝坐姿.png 原画手臂（三指在前+拇指微藏，原像素拆分）",
+    "face": "龙宝坐姿.png 原像素：睁眼层直接取原图双眼，眼下弧线独立为 cheek.png（脸颊），其余表情沿用原图眼型/配色重绘",
+    "tail": "龙宝坐姿.png 原像素尾巴（含两个白色背刺、深色描边），背景泛洪+身体遮挡剔除"
+  },
+  "layers": {
+    "body": "body.png",
+    "tail": "tail.png",
+    "arm_left": "arm_left.png",
+    "arm_right": "arm_right.png",
+    "eye_base_left": "eye_base_left.png",
+    "eye_base_right": "eye_base_right.png",
+    "iris_left": "iris_left.png",
+    "iris_right": "iris_right.png",
+    "eyelid_left": "eyelid_left.png",
+    "eyelid_right": "eyelid_right.png",
+    "arm_left_mouse": "arm_left_mouse.png",
+    "arm_left_type": "arm_left_type.png",
+    "arm_right_mouse": "arm_right_mouse.png",
+    "arm_right_type": "arm_right_type.png",
+    "cheek": "cheek.png",
+    "arm_left_sleeve": "arm_left_sleeve.png",
+    "arm_left_hand": "arm_left_hand.png",
+    "arm_right_sleeve": "arm_right_sleeve.png",
+    "arm_right_hand": "arm_right_hand.png"
+  },
+  "anchors": {
+    "center_x": 826.5,
+    "ground_y": 1392,
+    "arm_left_pivot": [
+      591,
+      946
+    ],
+    "arm_right_pivot": [
+      948,
+      946
+    ],
+    "tail_pivot": [
+      1042,
+      1215
+    ]
+  },
+  "tail": {
+    "pivot": [
+      1042,
+      1215
+    ],
+    "sway_deg": 11.0,
+    "micro_deg": 0.6,
+    "random_min_s": 2.4,
+    "random_max_s": 4.8,
+    "root_color": [
+      218,
+      150,
+      62
+    ],
+    "mirror_src_x": 762.0,
+    "recess_src_px": 42.0
+  },
+  "eyes": {
+    "left": {
+      "roi": [
+        512,
+        470,
+        692,
+        712
+      ],
+      "opening_bbox": [
+        521,
+        494,
+        673,
+        700
+      ],
+      "opening_polygon": [
+        [
+          611.0,
+          494.0
+        ],
+        [
+          596.0,
+          494.0
+        ],
+        [
+          579.0,
+          501.0
+        ],
+        [
+          569.0,
+          508.0
+        ],
+        [
+          553.0,
+          525.0
+        ],
+        [
+          542.0,
+          542.0
+        ],
+        [
+          534.0,
+          559.0
+        ],
+        [
+          526.0,
+          583.0
+        ],
+        [
+          522.0,
+          602.0
+        ],
+        [
+          521.0,
+          644.0
+        ],
+        [
+          525.0,
+          658.0
+        ],
+        [
+          577.0,
+          699.0
+        ],
+        [
+          604.0,
+          696.0
+        ],
+        [
+          640.0,
+          688.0
+        ],
+        [
+          651.0,
+          683.0
+        ],
+        [
+          655.0,
+          679.0
+        ],
+        [
+          665.0,
+          659.0
+        ],
+        [
+          671.0,
+          633.0
+        ],
+        [
+          672.0,
+          586.0
+        ],
+        [
+          669.0,
+          565.0
+        ],
+        [
+          664.0,
+          546.0
+        ],
+        [
+          652.0,
+          522.0
+        ],
+        [
+          637.0,
+          505.0
+        ],
+        [
+          625.0,
+          498.0
+        ]
+      ],
+      "iris_bbox": [
+        533,
+        494,
+        673,
+        700
+      ],
+      "iris_center": [
+        603.0,
+        597.0
+      ],
+      "lash_y_frac": 0.74,
+      "lash_sag_frac": 0.055,
+      "lash_width_src": 10.0,
+      "lash_color": [
+        34,
+        28,
+        22
+      ]
+    },
+    "right": {
+      "roi": [
+        812,
+        468,
+        1002,
+        712
+      ],
+      "opening_bbox": [
+        839,
+        492,
+        995,
+        700
+      ],
+      "opening_polygon": [
+        [
+          902.0,
+          492.0
+        ],
+        [
+          891.0,
+          495.0
+        ],
+        [
+          874.0,
+          504.0
+        ],
+        [
+          862.0,
+          516.0
+        ],
+        [
+          851.0,
+          534.0
+        ],
+        [
+          843.0,
+          557.0
+        ],
+        [
+          839.0,
+          581.0
+        ],
+        [
+          840.0,
+          636.0
+        ],
+        [
+          849.0,
+          668.0
+        ],
+        [
+          855.0,
+          678.0
+        ],
+        [
+          860.0,
+          683.0
+        ],
+        [
+          873.0,
+          688.0
+        ],
+        [
+          932.0,
+          699.0
+        ],
+        [
+          938.0,
+          699.0
+        ],
+        [
+          988.0,
+          659.0
+        ],
+        [
+          991.0,
+          653.0
+        ],
+        [
+          994.0,
+          636.0
+        ],
+        [
+          994.0,
+          618.0
+        ],
+        [
+          991.0,
+          596.0
+        ],
+        [
+          981.0,
+          561.0
+        ],
+        [
+          968.0,
+          535.0
+        ],
+        [
+          958.0,
+          521.0
+        ],
+        [
+          942.0,
+          505.0
+        ],
+        [
+          928.0,
+          496.0
+        ],
+        [
+          916.0,
+          492.0
+        ]
+      ],
+      "iris_bbox": [
+        839,
+        492,
+        981,
+        700
+      ],
+      "iris_center": [
+        910.0,
+        596.0
+      ],
+      "lash_y_frac": 0.74,
+      "lash_sag_frac": 0.055,
+      "lash_width_src": 10.0,
+      "lash_color": [
+        34,
+        28,
+        22
+      ]
+    },
+    "gaze_shift_src": [
+      16.0,
+      9.0
+    ],
+    "lid_top_color": [
+      255,
+      211,
+      92
+    ],
+    "lid_bottom_color": [
+      250,
+      193,
+      72
+    ]
+  },
+  "arms": {
+    "left": {
+      "bbox": [
+        511,
+        935,
+        664,
+        1235
+      ],
+      "shoulder": [
+        591,
+        946
+      ],
+      "rest_tip": [
+        578,
+        1231
+      ],
+      "wrist_row": 213,
+      "hand_len_src": 86,
+      "variants": {
+        "mouse": {
+          "file": "arm_left_mouse.png",
+          "extend_src": 110
+        },
+        "type": {
+          "file": "arm_left_type.png",
+          "extend_src": 250
+        }
+      },
+      "hand": {
+        "anchor": [
+          581.5,
+          1150
+        ],
+        "tip": [
+          578,
+          1231
+        ],
+        "sleeve_end_y": 1160
+      }
+    },
+    "right": {
+      "bbox": [
+        874,
+        935,
+        1041,
+        1234
+      ],
+      "shoulder": [
+        948,
+        946
+      ],
+      "rest_tip": [
+        965,
+        1230
+      ],
+      "wrist_row": 213,
+      "hand_len_src": 85,
+      "variants": {
+        "mouse": {
+          "file": "arm_right_mouse.png",
+          "extend_src": 110
+        },
+        "type": {
+          "file": "arm_right_type.png",
+          "extend_src": 250
+        }
+      },
+      "hand": {
+        "anchor": [
+          958.0,
+          1150
+        ],
+        "tip": [
+          965,
+          1230
+        ],
+        "sleeve_end_y": 1160
+      }
+    }
+  },
+  "style": {
+    "arm_mode": "original illustration arms; rest=original, mouse/type=original sleeve lengthened with original hand pasted intact; rigid shoulder pivot; head rigid, hips fixed, torso deforms",
+    "face": "original open eyes + separate original cheek arc; cheek drawn above eyes, below mouth",
+    "tail": "exact original tail layer behind body, random sway ±8° with side switch every 2.4-4.8s around root pivot"
+  },
+  "version": 9
+}

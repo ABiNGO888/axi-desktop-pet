@@ -55,7 +55,7 @@ class Fix(unittest.TestCase):
         if not manifest_path.is_file():self.skipTest('Release manifest unavailable')
         files=json.loads(manifest_path.read_text(encoding='utf-8'))['files']
         assets={n:h for n,h in files.items() if n.startswith(('assets/','reference/'))}
-        self.assertEqual(len(assets),151)
+        self.assertEqual(len(assets),255)  # 151 原基线 + 101 Loonbao v9 素材 + 3 参考图
         for name,expected in assets.items():
             self.assertEqual(hashlib.sha256(Path(name).read_bytes()).hexdigest(),expected,name)
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -48,18 +48,42 @@ class CharacterRegistry:
         self.entries[key]=(str(name),renderer)
 
 class ShiftChange:
+    """1.1s IP handover. Exit/entry side is per character lane:
+    Axi is on the right (exits right, enters from right); Loonbao is on the left
+    (exits left, enters from left). During the transition the keyboard and mouse
+    props are drawn once, fixed in place, by the window.
+    KEYFRAME TODO (user-approved design, not drawn yet): Axi exits right while
+    Loonbao enters from the left; at handover the two meet in the centre and
+    HIGH-FIVE before taking over the desk. Replace these slide offsets with the
+    keyframe animation later, keeping props stationary.
+    """
     duration=1.1
-    def __init__(self,initial='axi'):self.current=initial;self.target=None;self.start=None
+    SIDES={'axi':1.0,'loonbao':-1.0}
+    def __init__(self,initial='axi'):
+        self.current=initial;self.target=None;self.start=None;self.origin=None
     def request(self,key,registry):
         if key not in registry.entries or key==self.current or self.start is not None:return False
-        self.target=key;return True
+        self.origin=self.current;self.target=key;return True
     def step(self,now,eligible):
         if self.target is not None and self.start is None and eligible:self.start=now
         if self.start is None:return
         t=now-self.start
         if t>=self.duration/2:self.current=self.target
-        if t>=self.duration:self.start=None;self.target=None
+        if t>=self.duration:self.start=None;self.target=None;self.origin=None
+    def offsets(self,now,width):
+        """(old_offset, new_offset): old slides out toward its lane side over the
+        first half; new slides in from its own lane side over the second half."""
+        if self.start is None:return 0.,0.
+        old=self.origin or self.current;new=self.target or self.current
+        u=clamp((now-self.start)/self.duration)
+        old_side=self.SIDES.get(old,1.0);new_side=self.SIDES.get(new,-1.0)
+        dx_old=width*old_side*smooth(u*2) if u<.5 else width*old_side
+        dx_new=width*new_side*(1-smooth((u-.5)*2)) if u>=.5 else width*new_side
+        return dx_old,dx_new
     def offset(self,now,width):
+        """Backward-compatible single-scene offset (not used for staged shifts)."""
         if self.start is None:return 0.
         u=clamp((now-self.start)/self.duration)
-        return -width*smooth(u*2) if u<.5 else width*(1-smooth((u-.5)*2))
+        old=self.origin or self.current;new=self.target or self.current
+        if u<.5:return width*self.SIDES.get(old,1.0)*smooth(u*2)
+        return width*self.SIDES.get(new,-1.0)*(1-smooth((u-.5)*2))
