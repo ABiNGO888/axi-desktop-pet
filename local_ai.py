@@ -544,6 +544,7 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
     idle_misses,idle_bye=_idle_cfg()
     misses=0
     followup=False   # 刚执行完一条指令：下一轮只留短聆听窗口（约 4 秒），没后续就结束
+    followup_wait=4.0  # 待确认送出时放宽到 15 秒，让用户来得及说「送出/取消」
     def say(text):
         # 回答时完全不碰音乐/其它程序音量，也不暂停音乐。
         speak(text,stop,events)
@@ -556,8 +557,9 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
         emit('status','正在加载本地语音识别模型…');recognizer('auto');deadline=time.monotonic()+seconds
         while not stop.is_set() and time.monotonic()<deadline:
             wait_s=min(idle_seconds,max(.1,deadline-time.monotonic()))
-            if followup:wait_s=min(wait_s,4.0)
+            if followup:wait_s=min(wait_s,followup_wait)
             followup=False
+            followup_wait=4.0
             emit('status','正在聆听…')
             # 音乐照常播放不压低音量；把「有音乐底噪」告诉采集门控，自动抬高门限。
             audio,rate=capture(stop,wait=wait_s,threshold=threshold,max_phrase=12,
@@ -590,12 +592,15 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
                 if early_action:
                     ok,message=early_action[0],early_action[1]
                     kind=early_action[2] if len(early_action)>2 else ''
-                    emit('reply_clear',None);emit('line',('你',text))
-                    emit('voice_action',(bool(ok),str(message or ''),text))
+                    shown=early_action[3] if len(early_action)>3 and early_action[3] else text
+                    emit('reply_clear',None);emit('line',('你',shown))
+                    emit('voice_action',(bool(ok),str(message or ''),shown))
                     if message:
                         if kind=='music':
                             break   # 「放音乐」：音乐随后就会响，本轮直接收尾去待机，别再录到音乐当指令
                         followup=True
+                        if kind in ('type_confirm_needed','type_confirm'):
+                            followup_wait=15.0
                         continue
             # 響鈴/取消確認等場景允許「對」「不」這類單字短答（正常對話仍舊過濾）。
             short_ok=False
@@ -638,6 +643,8 @@ def live_run(key,persona,voice,seconds,stop,events,*,model=MODELS[0],idle_second
                         if kind=='music':
                             break
                         followup=True
+                        if kind in ('type_confirm_needed','type_confirm'):
+                            followup_wait=15.0
                         continue
             emit('status','正在處理問題…')
             previous=policy.active

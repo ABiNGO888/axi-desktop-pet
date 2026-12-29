@@ -3625,26 +3625,45 @@ class PetWindow(QWidget):
 
     def _voice_action(self,text):
         """语音识别文本 → 白名单本机操作；未命中返回 None，交回 AI 正常回答。"""
+        import voice_actions
         if not self.cfg.get("voice_actions",{}).get("enabled",True):
-            try:voice_actions._log("callback_disabled",raw=text)
+            try:
+                safe=voice_actions._typing_log_text(text,self.cfg)
+                voice_actions._log("callback_disabled",chars=len(str(text or "")),summary=safe)
             except Exception:pass
             return None
-        import voice_actions
-        log_text=text
-        try:
-            tp=voice_actions._typing_plan(text,self.cfg)
-            if tp:log_text="<typing %s chars=%d submit=%s>"%(tp.get("name"),len(tp.get("text") or ""),tp.get("submit"))
-        except Exception:pass
+        log_text=voice_actions._typing_log_text(text,self.cfg)
         try:
             voice_actions._log("callback",raw=log_text)
             result=voice_actions.execute(text,self.cfg)
-            voice_actions._log("callback_result",raw=log_text,result=result)
-            # 第三项只给对话层看（kind=='music' 时本轮直接结束，避免去抓正在响的音乐）
-            return (result[0],result[1],getattr(voice_actions,"LAST_KIND",None)) if result[1] else None
+            kind=getattr(voice_actions,"LAST_KIND",None)
+            voice_actions._log("callback_result",raw=log_text,ok=bool(result[0]),
+                               kind=kind,message_chars=len(str(result[1] or "")))
+            if not result[1]:
+                return None
+            # UI 可選隱藏敏感輸入內容（預設只顯示氣泡、不落明文日誌）。
+            display_text=text
+            try:
+                hide=bool(self.cfg.get("voice_actions",{}).get("typing",{}).get("hide_content_in_ui",False))
+                if hide:
+                    tp=voice_actions._typing_plan(text,self.cfg)
+                    if tp:
+                        display_text="〔已隱藏輸入內容，%d 字〕"%len(tp.get("text") or "")
+            except Exception:pass
+            # 第三项只给对话层看（kind=='music' 时本轮直接结束）；第四项为 UI 显示用文字。
+            return (result[0],result[1],kind,display_text)
         except Exception as exc:
-            try:voice_actions._log("callback_error",raw=text,error=repr(exc))
+            try:voice_actions._log("callback_error",chars=len(str(text or "")),error=repr(exc))
             except Exception:pass
             return None
+
+    def _toggle_hide_typing_ui(self,checked):
+        typing=self.cfg.setdefault("voice_actions",{}).setdefault("typing",{})
+        if not isinstance(typing,dict):typing={};self.cfg["voice_actions"]["typing"]=typing
+        typing["hide_content_in_ui"]=bool(checked)
+        save_config(self.cfg)
+        self._notice_chat("語音打字：對話框隱藏輸入內容已開啟" if checked else "語音打字：對話框顯示輸入內容",3.)
+        if self.tray is not None:self.tray.setContextMenu(self._tray_menu())
 
     def _toggle_voice_actions(self,checked):
         self.cfg.setdefault("voice_actions",{})["enabled"]=bool(checked)
@@ -3660,7 +3679,10 @@ class PetWindow(QWidget):
             "• 打开百度 / 打开B站 / 打开GitHub / 打开网页\n"
             "• 打开微信 / 打开 Chrome（可在 voice_actions.apps 增加程序）\n"
             "• 接管打字：在记事本输入：你好世界，然后回车\n"
-            "  （会自动切到目标软件主窗口，把识别到的话原样打进去；说「然后回车/发送」才会送出）\n"
+            "  / 帮我将「你好世界」打到记事本 / 在微信跟小王说：我马上到，然后发送\n"
+            "  （先确认前景窗口与文字输入焦点，读回内容验证成功才输入/送出；记事本一律新开分页）\n"
+            "  （聊天软件说「发送/送出」会先留在输入框，再对阿蜥说「送出」确认；说「取消」放弃；\n"
+            "    首次每个软件确认一次；输入中按 Esc 或说「取消」可中止；不会自动发送浏览器/非聊天软件）\n"
             "• 播放音乐 / 播放网易云 / 播放QQ音乐 / 来首歌（没开会自动打开并开始播放）\n"
             "• 下一首 / 上一首 / 暂停音乐 / 停止播放\n"
             "• 音量大声 / 音量小声 / 音量调大 / 音量调小（直接调电脑系统音量）\n"
@@ -4288,6 +4310,9 @@ class PetWindow(QWidget):
         a=action(settings,'聽到吃东西就主動問「吃什麼」',self._toggle_eating_detect);a.setCheckable(True)
         a.setChecked(bool(self.cfg.get('eating',{}).get('enabled',True)))
         action(settings,'語音操作指令說明',self._show_voice_actions_help)
+        a=settings.addAction('語音打字：對話框隱藏輸入內容');a.setCheckable(True)
+        a.setChecked(bool(self.cfg.get('voice_actions',{}).get('typing',{}).get('hide_content_in_ui',False)))
+        a.toggled.connect(self._toggle_hide_typing_ui)
         a=action(settings,'聽音樂時搖擺 / 閉眼 / 音符',self._toggle_music_dance);a.setCheckable(True)
         a.setChecked(bool(self.cfg.get('music_dance',{}).get('enabled',True)))
         action(settings,'測試聽音樂動畫（12 秒）',self._test_music_dance)
