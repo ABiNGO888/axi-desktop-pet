@@ -58,7 +58,9 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_curved_rig.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_rig_fix2.zip`
+
+> 2026-12-30 龍寶手部骨骼二次修正：打字與滑鼠統一走共享核心 `animation_rig.BoneArmTemplate` 圓曲度剛體原畫三指小爪（滑鼠不再用橫截面混形直骨）；袖口 10 行預乘 alpha 羽化＋袖口深埋掌內消除手腕黑線／台階；最小向外弓高消除垂直直棍；輕點 PrintScreen 保持 ≥0.55s 落鍵且滑鼠微動不中途換手、不雙手搶同鍵。
 
 **Windows（三步）**
 

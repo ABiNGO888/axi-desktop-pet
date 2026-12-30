@@ -512,12 +512,14 @@ BONE_ARM_STYLE = {
     'elbow_pull_max_y_src': 10.0,
     'palm_max_tilt_deg': 11.0,     # fingers always point downward within +/-11 deg of vertical
     'palm_tilt_gain': 0.045,       # gentle aim of fingers from shoulder to key (deg per src px)
-    'wrist_dir_blend': 0.85,       # wrist end tangent aligns with palm/finger axis (zero cuff step)
-    'cuff_overlap_src': 20.0,      # sleeve extends past wrist pivot inside opaque paw cuff (hidden)
+    'wrist_dir_blend': 0.90,       # wrist end tangent aligns with palm/finger axis (zero cuff step)
+    'cuff_overlap_src': 6.0,      # sleeve extends past wrist pivot inside opaque paw cuff (hidden)
     'press_dip_src': 8.0,          # rigid wrist tap dip at full key press (src px, no deformation)
     'root_fade_src': 0.0,          # root fade handled by IP torso-yellow mask (hide_limb_root_in_mask)
     'handle_ratio': 0.33,          # bezier handle fraction for C1 smooth elbow/wrist curves
     'sample_step_src': 3.0,        # arc-length spacing of sleeve cross sections (src px)
+    'min_elbow_bow_src': 48.0,     # minimum OUTWARD bow of elbow off S->W chord (never a dead straight stick)
+    'max_elbow_bow_src': 135.0,    # maximum OUTWARD bow cap (wide but rounded curve, no kink)
 }
 
 
@@ -666,6 +668,20 @@ def solve_bone_chain(shoulder, target, side, wrist_to_tip, style=None,
         ex = float(np.clip(d_ew[0] * float(st['elbow_pull_x']), -mx, mx))
         ey = float(np.clip(d_ew[1] * float(st['elbow_pull_y']), -my, my))
         E = E_base + np.array([ex, ey], dtype=np.float64)
+        # Guarantee a natural OUTWARD C-curve even when target lies along S->E_base
+        # or inward of shoulder (e.g. Backspace/Space). Only adjusts perpendicular
+        # distance of E from chord S->W, never shifts endpoints S or W.
+        vx_c, vy_c = float(W[0] - S[0]), float(W[1] - S[1])
+        ch_len = math.hypot(vx_c, vy_c)
+        if ch_len > 1.0:
+            nx, ny = -vy_c / ch_len, vx_c / ch_len
+            if nx * out_sign < 0.0:
+                nx, ny = -nx, -ny
+            bow = (E[0] - S[0]) * nx + (E[1] - S[1]) * ny
+            min_b = float(st.get('min_elbow_bow_src', 48.0))
+            max_b = float(st.get('max_elbow_bow_src', 135.0))
+            bow_new = min(max(bow, min_b), max_b)
+            E = E + np.array([nx, ny], dtype=np.float64) * (bow_new - bow)
 
     # Sleeve extends past wrist along PALM/FINGER axis into the opaque paw cuff so
     # the sleeve's side ink lines run parallel and directly beneath the paw's own
@@ -686,14 +702,31 @@ def solve_bone_chain(shoulder, target, side, wrist_to_tip, style=None,
 HUG_ARM_STYLE = {
     'hand_scale': 0.80,            # matches mouse hand scale: original paw never enlarged
     'sleeve_scale': 0.88,          # same sleeve thickness as typing (length stretches, never thickens)
-    'handle_ratio': 0.34,
-    'wrist_dir_blend': 0.85,
-    'cuff_overlap_src': 20.0,
+    'handle_ratio': 0.42,
+    'wrist_dir_blend': 0.90,
+    'cuff_overlap_src': 6.0,
     'root_fade_src': 0.0,          # root merged into torso yellow via hide_limb_root_in_mask
     'sample_step_src': 3.0,
     'hug_finger_deg': 156.0,       # fingers point UP and ~24 deg INWARD toward head (left +156, right -156)
     'hug_elbow_out_scale': 1.88,   # elbow pushed outward so forearm wraps around outside of cheek
     'hug_elbow_up_frac': 0.28,     # elbow sits slightly below jaw height (S_y - up_frac*|dy_head|)
+}
+
+
+# Curved mouse-control arm preset (shared core; rigid original paw at fixed 0.80,
+# slim sleeve 0.88 that stretches in length only, gentle C1 curve without sharp joints).
+MOUSE_ARM_STYLE = {
+    'hand_scale': 0.80,
+    'min_elbow_bow_src': 56.0,
+    'max_elbow_bow_src': 140.0,
+    'sleeve_scale': 0.88,
+    'handle_ratio': 0.30,
+    'wrist_dir_blend': 0.90,
+    'cuff_overlap_src': 6.0,
+    'root_fade_src': 0.0,
+    'sample_step_src': 3.0,
+    'press_dip_src': 0.0,
+    'palm_max_tilt_deg': 18.0,
 }
 
 
@@ -903,10 +936,12 @@ class BoneArmTemplate:
         self.strip = np.ascontiguousarray(
             _bilinear_premult(self.pm, xs_src, ys_src), dtype=np.float32)
 
-        # Paw crop: pure ORIGINAL pixels (never recolor outline rows so black wrist lines stay continuous).
-        # Top 16 rows above wrist are pure opaque yellow interior (alpha=255), giving a clean
-        # overlap band where the underlying sleeve disappears completely under original paw art.
-        self.hy0 = self.wr - 16
+        # Paw crop: pure ORIGINAL pixels. Top 14 rows above wrist overlap the sleeve;
+        # fade premultiplied alpha smoothly over those top rows (all 4 channels so RGB
+        # stays premultiplied) so the rectangular slice edge NEVER draws horizontal
+        # cut-line black stubs. Sleeve ends inside the fully opaque paw zone (local row
+        # >= 14), hiding its own end cap under original art.
+        self.hy0 = self.wr - 14
         paw_h = self.h - self.hy0
         paw = self.pm[self.hy0:self.h, :, :].copy()
         # Contact fingertip: lowest front fingertip (global bottom max)
@@ -923,10 +958,15 @@ class BoneArmTemplate:
         central = central[(central >= 0) & (central < self.w)]
         best_x = int(central[np.argmax(col_bot[central])])
         best_y = float(col_bot[best_x])
-        self.paw_tip = (float(best_x) + 0.5, best_y - 1.5)
+        # Bottom-most fingertip pixel centre in original crop coords (exact contact anchor).
+        self.paw_tip = (float(best_x), float(best_y))
         self.paw_pivot = (self.wc, float(self.wr - self.hy0))
 
         self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)
+        fade_n = min(10, max(2, paw_h - 24))
+        tr = (np.arange(fade_n, dtype=np.float32) + 0.5) / float(fade_n)
+        ramp = (tr * tr * (3.0 - 2.0 * tr)).astype(np.float32)[:, None, None]
+        self.paw_pm[:fade_n] *= ramp
         self.paw_h, self.paw_w = paw_h, self.w
         self.wrist_to_tip_src = np.array(
             [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
@@ -983,13 +1023,14 @@ class BoneArmTemplate:
         L = pts - nrm * hw_arr[:, None]
         R = pts + nrm * hw_arr[:, None]
 
-        # Paw quad extent in source coords (for ROI bounds)
+        # Paw quad extent in source coords (for ROI bounds): exact scaled rigid transform
+        hs = float(self.hand_scale)
         Rm = rot_from_down(b['sprite_deg'])
         pv = np.asarray(self.paw_pivot, dtype=np.float64)
         corners = []
         for cx, cy in ((0.0, 0.0), (float(self.paw_w), 0.0),
                        (0.0, float(self.paw_h)), (float(self.paw_w), float(self.paw_h))):
-            corners.append(Rm @ (np.array([cx, cy]) - pv) + b['W'])
+            corners.append(b['W'] + hs * (Rm @ (np.array([cx, cy]) - pv)))
         corners = np.asarray(corners)
         all_x = np.concatenate([L[:, 0], R[:, 0], corners[:, 0]])
         all_y = np.concatenate([L[:, 1], R[:, 1], corners[:, 1]])
@@ -1069,10 +1110,11 @@ class BoneArmTemplate:
                 rgba *= (t_f * t_f * (3.0 - 2.0 * t_f)).astype(np.float32)[:, None]
             comp[(iy_s + sy0 - y0), (ix_s + sx0 - x0)] = rgba
 
-        # Rigid paw: pure rotation + translation at fixed hand_scale (no nonuniform scale).
-        # Warp ONLY into the paw's own tight sub-rectangle inside ROI (fast, no full-ROI blur).
-        a = math.radians(float(b['sprite_deg']))
-        M = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]], dtype=np.float64)
+        # Rigid paw: pure rotation + uniform hand_scale + translation (NEVER flexes/skews/scales with reach).
+        # Forward map src(paw_pm local) -> dst(comp local): p_dst = W + hs*Rm@(p_src - pv).
+        # Explicit WARP_INVERSE_MAP + inverse matrix M_inv is identical across OpenCV 4 and 5
+        # (OpenCV 5 changed the DEFAULT flag meaning to forward-map, so never rely on defaults).
+        A_lin = hs * Rm
         p_cx0 = float(corners[:, 0].min()) - x0 - 2.0
         p_cy0 = float(corners[:, 1].min()) - y0 - 2.0
         p_cx1 = float(corners[:, 0].max()) - x0 + 2.0
@@ -1080,13 +1122,16 @@ class BoneArmTemplate:
         qx0, qy0 = max(0, int(math.floor(p_cx0))), max(0, int(math.floor(p_cy0)))
         qx1, qy1 = min(rw, int(math.ceil(p_cx1))), min(rh, int(math.ceil(p_cy1)))
         if qx1 > qx0 and qy1 > qy0:
-            tx = (float(b['W'][0] - x0 - qx0)
-                  - (M[0, 0] * pv[0] + M[0, 1] * pv[1]))
-            ty = (float(b['W'][1] - y0 - qy0)
-                  - (M[1, 0] * pv[0] + M[1, 1] * pv[1]))
-            Mfwd = np.array([[M[0, 0], M[0, 1], tx], [M[1, 0], M[1, 1], ty]], dtype=np.float32)
+            tx = (float(b['W'][0]) - float(x0) - float(qx0)
+                  - (A_lin[0, 0] * pv[0] + A_lin[0, 1] * pv[1]))
+            ty = (float(b['W'][1]) - float(y0) - float(qy0)
+                  - (A_lin[1, 0] * pv[0] + A_lin[1, 1] * pv[1]))
+            M_fwd = np.array([[A_lin[0, 0], A_lin[0, 1], tx],
+                              [A_lin[1, 0], A_lin[1, 1], ty]], dtype=np.float64)
+            M_inv = cv2.invertAffineTransform(M_fwd).astype(np.float32)
             warped = cv2.warpAffine(
-                self.paw_pm, Mfwd, (qx1 - qx0, qy1 - qy0), flags=cv2.INTER_LINEAR,
+                self.paw_pm, M_inv, (qx1 - qx0, qy1 - qy0),
+                flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                 borderMode=cv2.BORDER_CONSTANT, borderValue=(0.0, 0.0, 0.0, 0.0))
             sub = comp[qy0:qy1, qx0:qx1]
             wa = warped[..., 3:4]

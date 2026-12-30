@@ -73,7 +73,9 @@ class HandChannel:
         return self.code
     def contact(self,now):
         if not self.contacted:
-            self.contacted=True; self.until=now+.075
+            # Never shorten an already scheduled key hold (e.g. 0.55s tap hold),
+            # while keeping the original 75ms minimum post-contact interval.
+            self.contacted=True; self.until=max(self.until,now+.075)
 
 def tip_offset(meta, digit, press, shoulder, wrist, side, kx, hand_scale,bend,angle):
     """Forward point on the same continuous texture skin used to draw the paw."""

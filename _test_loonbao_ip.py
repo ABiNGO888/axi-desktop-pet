@@ -577,10 +577,10 @@ class LoonbaoTests(unittest.TestCase):
         sx = (ox - st['dx']) / st['scale']; sy = (oy - st['dy']) / st['scale']
         self.assertEqual(loonbao_ip._SLEEP_Z_SRC, (900.0, 350.0))
         self.assertTrue(433.0 <= sx <= 1084.0 and 235.0 <= sy <= 929.0)
-        # Mouse hand uses the same shared straight-bone keyframe rig as typing
-        # (fixed shoulder, constant sleeve width, rigid original hand, seamless
-        # torso root), with fingers pressing the top mouse button, pointing
-        # downward and slightly outward; never the old rotate/scale hack.
+        # Mouse hand uses shared rigid-paw BoneArmTemplate (fixed shoulder,
+        # constant sleeve width, rigid original paw at 0.80 never flexed/skinned),
+        # fingertips pressing left mouse button, pointing down and slightly
+        # outward in WINDOW space (~14 deg outward).
         import inspect
         sig = inspect.signature(loonbao_ip._draw_mouse_arm)
         self.assertIn('lean_dir', sig.parameters)
@@ -588,25 +588,16 @@ class LoonbaoTests(unittest.TestCase):
         self.assertEqual(loonbao_ip._MOUSE_HAND_SCALE, 0.80)
         u, v = loonbao_ip._MOUSE_TOUCH_UV
         self.assertTrue(0.20 <= u <= 0.45 and 0.25 <= v <= 0.50, (u, v))
-        self.assertGreater(loonbao_ip._MOUSE_HAND_OUT_DEG, 20.0)
+        self.assertTrue(10.0 <= loonbao_ip._MOUSE_HAND_OUT_DEG <= 20.0)
         arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
-        self.assertIn('rig.keyframe_bone_limb', arm_src)
+        self.assertIn('tpl.render', arm_src)
         self.assertIn('hide_limb_root_in_mask', arm_src)
-        self.assertIn('mouse_skin', arm_src)
+        self.assertNotIn('keyframe_bone_limb', arm_src)
         self.assertNotIn('p.rotate(theta_h)', arm_src)
-        st = loonbao_ip._assets(315, 386, 255)
         for side, lean_dir in (('left', -1.0), ('right', 1.0)):
-            self.assertIn(side, st['mouse_skin'])
-            ms = st['mouse_skin'][side]
-            self.assertIn('wrist_row', ms['meta'])
-            self.assertEqual(len(ms['meta']['finger_centers']), 3)
-            # Window-space finger direction = local hand angle minus body lean;
-            # both hands must point down and slightly outward (|angle| 10..30°).
-            window_ang = (float(ms['hand_angle'])
-                          + lean_dir * loonbao_ip._MOUSE_HAND_OUT_DEG
-                          - lean_dir * loonbao_ip._MOUSE_LEAN_DEG)
+            window_ang = lean_dir * loonbao_ip._MOUSE_HAND_OUT_DEG
             self.assertEqual(1 if window_ang > 0 else -1, int(lean_dir))
-            self.assertTrue(10.0 <= abs(window_ang) <= 30.0, window_ang)
+            self.assertTrue(10.0 <= abs(window_ang) <= 20.0, window_ang)
         pet = DummyPet(); pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
         pet.mouse_prop_size = (34, 32)
         touch, _, _ = loonbao_ip._mouse_target(pet, st)

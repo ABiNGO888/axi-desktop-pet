@@ -66,12 +66,13 @@ _MOUSE_LEAN_DEG = 12.0  # slight lean left around the waist, butt planted
 # Mouse hand placement: the bottom-most fingertip lands on the upper-left
 # mouse button (normalized top-left UV inside the mouse prop), the original
 # hand is scaled to the same 0.80 as the typing hand so it fits the mouse
-# silhouette, and fingers point downward, slightly outward. The hand is drawn
-# inside the body-lean frame, so the local outward offset includes the 12°
-# waist lean; the resulting window-space finger direction is about 18° outward.
-_MOUSE_TOUCH_UV = (0.29, 0.30)
+# silhouette, and fingers point downward, slightly outward. Rendered by the
+# shared rigid-paw BoneArmTemplate (zero skinning deformation); finger angle is
+# compensated for waist lean so the NET window-space direction is down and ~14°
+# outward (screen-left for a left mouse hand, screen-right for a right one).
+_MOUSE_TOUCH_UV = (0.23, 0.29)
 _MOUSE_HAND_SCALE = 0.80
-_MOUSE_HAND_OUT_DEG = 24.0
+_MOUSE_HAND_OUT_DEG = 14.0  # net window-space outward finger angle from straight down (deg)
 _MOUSE_ENTER_KEYS = ((0.0, 0.0), (0.10, -0.06), (0.34, 1.06), (0.46, 1.0))
 _MOUSE_EXIT_KEYS = ((0.0, 1.0), (0.16, 0.98), (0.46, 0.0))
 
@@ -1097,6 +1098,42 @@ def _hug_arm_templates(meta: dict) -> dict:
         _HUG_ARM_TEMPLATES = out
     return _HUG_ARM_TEMPLATES
 
+
+_MOUSE_ARM_TEMPLATES = None
+
+
+def _mouse_arm_templates(meta: dict) -> dict:
+    """Curved mouse-control templates: same clean original paw at fixed 0.80, slim sleeve 0.88.
+
+    Built from the clean reference arm crop so wrist row / wrist centre / strip
+    half-width match BoneArmTemplate's geometry exactly; MOUSE_ARM_STYLE is in
+    shared animation_rig so every IP uses the same contract.
+    """
+    global _MOUSE_ARM_TEMPLATES
+    if _MOUSE_ARM_TEMPLATES is None:
+        out = {}
+        for side in ('left', 'right'):
+            tv = meta['arms'][side]['variants']['type']
+            full = Image.open(_IP_DIR / tv['file']).convert('RGBA')
+            bx0, by0, bx1, by1 = tv['bbox']
+            arr = np.array(full.crop((bx0, by0, bx1, by1)).convert('RGBA'))
+            out[side] = rig.BoneArmTemplate(
+                arr, int(tv['wrist_row']), float(tv['wrist_center']),
+                style=rig.MOUSE_ARM_STYLE)
+        _MOUSE_ARM_TEMPLATES = out
+    return _MOUSE_ARM_TEMPLATES
+
+
+def _local_finger_deg_for_window(xf: QTransform, finger_win_deg: float) -> float:
+    """Local angle-from-down (deg) that maps through rotation transform ``xf`` to ``finger_win_deg``."""
+    q0 = xf.map(QPointF(0.0, 0.0))
+    q1 = xf.map(QPointF(0.0, 1.0))
+    a0 = math.degrees(math.atan2(q1.x() - q0.x(), q1.y() - q0.y()))
+    q2 = xf.map(QPointF(math.sin(math.radians(10.0)), math.cos(math.radians(10.0))))
+    a10 = math.degrees(math.atan2(q2.x() - q0.x(), q2.y() - q0.y()))
+    k = (a10 - a0) / 10.0
+    return float(finger_win_deg - a0) / (k if abs(k) > 1e-6 else 1.0)
+
 _BODY_YELLOW_CACHE = None
 
 
@@ -1228,45 +1265,60 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
 
 def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: float,
                     scale: float, S: tuple, T: tuple, lean_dir: float,
-                    reach: float = 1.0) -> None:
-    """Reach the mouse with the shared straight-bone keyframe rig.
+                    reach: float = 1.0, ang_body: float = 0.0, xf_arm=None,
+                    state: dict | None = None) -> None:
+    """Curved mouse arm with rigid original paw via shared BoneArmTemplate.
 
-    Same skeleton rules as typing: fixed shoulder on the chest, one straight
-    arm bone shoulder->wrist (no elbow/middle joint) whose sleeve only changes
-    length (never thickens), a rigid original hand bone (scaled 0.80, never
-    enlarged) whose fingertips land on the top-left mouse button, and the root
-    merged into the torso fill. ``T`` is the fingertip target; the wrist is
-    solved back from the hand bone. ``reach`` eases the outward finger angle
-    in/out so entering or leaving the mouse never snaps the wrist.
+    Same bone-anchor contract as typing (meta.skeleton fixed shoulder, C1 curved
+    sleeve whose length stretches without thickening, rigid original paw at fixed
+    0.80 scale that NEVER flexes or skins). ``T`` is the fingertip target in local
+    unleaned canvas pixels; ``finger_deg`` is compensated for body lean so in
+    window space fingers point down and slightly outward (lean_dir * 14 deg).
     """
-    sk = (st.get('mouse_skin') or {}).get(side)
-    if not sk:
-        return
-    meta = sk['meta']
-    kx = float(scale)
-    hk = kx * float(_MOUSE_HAND_SCALE)
-    hand_len = (int(sk['h']) - 1 - int(meta['wrist_row'])) * hk
-    # Fingers point down; the lean-side offset tips them slightly outward
-    # (screen-left for the left mouse hand). It lives in the body-lean frame,
-    # hence the larger local value; eased by reach during enter/exit.
+    tpl = _mouse_arm_templates(st['meta'])[side]
+    S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
+    K_src = ((float(T[0]) - float(dx)) / scale, (float(T[1]) - float(dy)) / scale)
     r = max(0.0, min(1.0, float(reach)))
-    ang = float(sk.get('hand_angle', 0.0)) + float(lean_dir) * float(_MOUSE_HAND_OUT_DEG) * r
-    rad = math.radians(ang)
-    W = (float(T[0]) - hand_len * math.sin(rad),
-         float(T[1]) - hand_len * math.cos(rad))
-    presses = [0.0] * len(meta['finger_centers'])
-    out, rect = rig.keyframe_bone_limb(
-        sk['src'], sk['centers'], meta, S, W,
-        1 if side == 'left' else -1, presses, kx, float(_MOUSE_HAND_SCALE), ang,
-        _TYPE_SKIN_QUALITY, 0.0, sleeve_scale=1.0)
-    if _TYPE_SHOULDER_FADE_PX > 0.01:
-        out = rig.hide_limb_root_in_mask(
-            out, rect, S, W, _body_yellow_mask(), dx, dy, kx,
-            _TYPE_SHOULDER_FADE_PX)
-    rx, ry, rw, rh = rect
-    img = _qimage_from_premult(out)
-    p.drawImage(QRectF(float(rx), float(ry), float(rw), float(rh)),
-                img, QRectF(img.rect()))
+    finger_win = r * float(lean_dir) * float(_MOUSE_HAND_OUT_DEG)
+    if xf_arm is None:
+        xf_local = QTransform()
+        wx, wy = st['center_x'], st['waist_y']
+        xf_local.translate(wx, wy)
+        if abs(ang_body) > 1e-4:
+            xf_local.rotate(ang_body)
+        xf_local.translate(-wx, -wy)
+    else:
+        xf_local = xf_arm
+    finger_local = _local_finger_deg_for_window(xf_local, finger_win)
+    arr_u8, (x0, y0), bones = tpl.render(
+        S_src, K_src, side, press=0.0, style=rig.MOUSE_ARM_STYLE,
+        finger_deg=finger_local)
+    h_im, w_im = arr_u8.shape[:2]
+    arr_u8 = rig.hide_limb_root_in_mask(
+        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
+        tuple(float(v) for v in bones['W_sleeve']), _body_yellow_mask(),
+        0.0, 0.0, 1.0, _TYPE_SHOULDER_FADE_PX)
+    img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
+                 QImage.Format_RGBA8888_Premultiplied).copy()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.drawImage(QRectF(dx + x0 * scale, dy + y0 * scale,
+                       w_im * scale, h_im * scale), img)
+    if isinstance(state, dict):
+        state['last_bone_rig'] = {
+            'S': tuple(float(v) for v in bones['S']),
+            'E': tuple(float(v) for v in bones['E']),
+            'W': tuple(float(v) for v in bones['W']),
+            'K': tuple(float(v) for v in bones['K']),
+            'tip_actual': tuple(float(v) for v in bones['tip_actual']),
+            'target_effective': tuple(float(v) for v in bones['target_effective']),
+            'finger_deg': float(bones['finger_deg']),
+            'window_finger_deg': float(finger_win),
+            'hand_scale': float(bones['hand_scale_effective']),
+            'kappa_max': float(bones['kappa_max']),
+            'mode': 'mouse',
+            'roi': (int(x0), int(y0), int(w_im), int(h_im)),
+            'rgba_premult': arr_u8.copy(),
+        }
 
 
 def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) -> None:
@@ -1364,37 +1416,42 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     state['w'] = state.get('w', 0.0) + (1.0 - state.get('w', 0.0)) * rig.ease(20.0, dt)
     wgt = max(0.0, min(1.0, state.get('w', 0.0)))
 
+    # Shared local painter transform matching _apply_waist_rigid(p, st, ang_body, 0.0).
+    xf_arm = QTransform()
+    wx, wy = st['center_x'], st['waist_y']
+    xf_arm.translate(wx, wy)
+    if abs(ang_body) > 1e-4:
+        xf_arm.rotate(ang_body)
+    xf_arm.translate(-wx, -wy)
+
     if mode == 'mouse':
-        state['last_bone_rig'] = None
         state['last_pose_node'] = None
         wgt = max(0.0, min(1.0, state.get('w', 0.0)))
         wgt *= max(0.0, min(1.0, mouse_w))
-        # target is fixed window coords; undo the rigid upper-body lean
-        T = _win_to_local(xf, (state['x'], state['y']))
-        # blend target from natural fingertip toward mouse until the reach settles
+        # Mouse prop is drawn by main.py in unleaned window coords; invert the exact
+        # waist-lean transform so fingertip lands on the drawn left mouse button.
+        T = _win_to_local(xf_arm, (state['x'], state['y']))
         nat = (dx + rest_src[0] * scale, dy + rest_src[1] * scale)
         T = (nat[0] + (T[0] - nat[0]) * wgt, nat[1] + (T[1] - nat[1]) * wgt)
-        _draw_mouse_arm(p, st, A, side, dx, dy, scale, S, T, lean_dir, wgt)
+        _draw_mouse_arm(p, st, A, side, dx, dy, scale, S, T, lean_dir, wgt,
+                        ang_body=ang_body, xf_arm=xf_arm, state=state)
         p.restore()
         return
 
     # Typing: shared two-bone skeletal rig (animation_rig.BoneArmTemplate).
     # Unified bone anchors in source-canvas space: fixed canonical shoulder S
-    # (meta.skeleton), anatomical elbow anchor E with C1 rounded curve through
-    # the joint, wrist anchor W solved rigidly so the original paw's fingertip
-    # lands exactly on the keycap K. Paw scale is fixed (never enlarged or
-    # shrunk by distance) and fingers point down at the key. S and K are mapped
-    # into the exact same unleaned local frame so shoulder and contact never drift.
-    xf_arm = QTransform()
-    xf_arm.translate(st['center_x'], st['waist_y'])
-    if abs(ang_body) > 1e-4:
-        xf_arm.rotate(ang_body)
-    xf_arm.translate(-st['center_x'], -st['waist_y'])
+    # (meta.skeleton), C1 rounded elbow curve, rigid original paw scaled 0.88
+    # whose fingertip lands on target keycap K. Fingers point nearly straight
+    # down in WINDOW space (max +-6 deg toward key) so they never splay outward.
     K_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
     K_src = ((K_local[0] - dx) / scale, (K_local[1] - dy) / scale)
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
     tpl = _bone_arm_templates(st['meta'])[side]
-    arr_u8, (x0, y0), bones = tpl.render(S_src, K_src, side, press=press)
+    s_win_x = dx + float(S_src[0]) * scale
+    finger_win = max(-6.0, min(6.0, (float(target[0]) - s_win_x) * 0.06))
+    finger_local = _local_finger_deg_for_window(xf_arm, finger_win)
+    arr_u8, (x0, y0), bones = tpl.render(S_src, K_src, side, press=press,
+                                         finger_deg=finger_local)
     h_im, w_im = arr_u8.shape[:2]
     # Same torso-yellow root merge as approved mouse arm: root disappears into yellow
     # shoulder fill (no cut cap, no outline stubs), stays opaque over belly/background.
@@ -1416,11 +1473,14 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         'tip_actual': tuple(float(v) for v in bones['tip_actual']),
         'target_effective': tuple(float(v) for v in bones['target_effective']),
         'finger_deg': float(bones['finger_deg']),
+        'window_finger_deg': float(finger_win),
         'hand_scale': float(bones['hand_scale_effective']),
         'upper_len': float(bones['upper_len']),
         'forearm_len': float(bones['forearm_len']),
         'kappa_max': float(bones['kappa_max']),
         'mode': mode,
+        'roi': (int(x0), int(y0), int(w_im), int(h_im)),
+        'rgba_premult': arr_u8,
     }
     p.restore()
 

@@ -537,13 +537,25 @@ class PetWindow(QWidget):
 
         self._typing_active = bool(frame["keys"] or key_pulse)
         self._mouse_active = bool(grabbed)
+        self._update_hand_targets(state, frame, now)
+
+        # Keep pose / _typing_active strictly consistent with the hands actually
+        # drawn on keys: never stay in 'type' after every channel released (which
+        # used to leave one paw on the mouse and the other resting while the key
+        # label was still on screen).
+        _tt = getattr(self, "_type_targets", None) or {}
+        _hands_on_keys = any(bool((_tt.get(s) or {}).get("active")) for s in ("left", "right"))
+        if state == "type" and not (frame["keys"] or key_pulse) and not _hands_on_keys:
+            state = "mouse" if grabbed else "idle"
+            self._typing_active = False
+        elif state == "type":
+            self._typing_active = True
         if state in self.poses and state != self.current:
             if self.pose_paths.get(state) == self.pose_paths.get(self.current):
                 self.current = state
             else:
                 self.show_pose(state)
 
-        self._update_hand_targets(state, frame, now)
         self._update_mouse_prop(frame, now)
 
         # 舌头触发：光标移动 / 鼠标键 / 滚轮 才算「在动鼠标」
@@ -640,18 +652,31 @@ class PetWindow(QWidget):
                 if side==mouse_lock:
                     held=set(); events=[]
                 else:
-                    held=set(all_held); events=list(all_pulses)
+                    # Never feed a key/pulse to the other hand that the mouse-locked
+                    # hand is already pressing/queueing (prevents two hands landing
+                    # on Backspace together during a PrintScreen tap + cursor jiggle).
+                    mch=channels[mouse_lock]
+                    busy={mch.code} if mch.code else set()
+                    busy.update(mch.queue)
+                    held={c for c in all_held if c not in busy}
+                    events=[(eid,c) for eid,c in all_pulses if c not in busy and eid>mch.last_id]
             else:
                 held={c for c in all_held if ha.hand_for(c,kb)==side}
                 events=[(eid,c) for eid,c in all_pulses if ha.hand_for(c,kb)==side]
             # Once the input state leaves typing, discard unfinished visual-only key motions.
             # Do not let a stale contact delay the resting pose.
             channel=channels[side]
-            if state != "type" or (mouse_lock is not None and side==mouse_lock):
+            # Mouse-lock prevents the mouse hand from starting NEW key presses, but
+            # must NEVER yank an in-progress key press mid-hold (which used to swap
+            # PrintScreen from left hand to right hand on a tiny cursor jiggle).
+            if state != "type" or (mouse_lock is not None and side==mouse_lock and channel.code is None):
                 channel.code=None; channel.queue.clear(); channel.contacted=False
                 code=None
             else:
-                code=channel.select(events,held,now,rc.get("hands_release_s",.23))
+                # Minimum 0.55s visible keycap press for a tap so the eye, external
+                # keystroke overlays (~1s) and PrintScreen captures all see finger on key.
+                hold=max(float(rc.get("hands_release_s",.23)),0.55)
+                code=channel.select(events,held,now,hold)
             kp=self._key_pos(code) if code else None
             active=kp is not None; fp=self.finger_press[side]
             previous=self.__dict__.setdefault("_hand_was_active",{})

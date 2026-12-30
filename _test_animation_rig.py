@@ -143,3 +143,66 @@ for side in ('left', 'right'):
     K_end, _, _ = r.hug_bone_params(meta_lb, side, 1.0)
     assert np.allclose(K_end, hs, atol=1e-4), (K_end, hs)
 print('PASS curved hug hug_bone_params: head_sides endpoint, hand_scale=0.80 constant, C1 curvature bounded')
+
+# ---- Cross-engine PIXEL contract for rigid paw placement (Pillow vs OpenCV) ----
+# Guards against warpAffine flag/default semantic changes (e.g. OpenCV 4 vs 5) and
+# missing hand_scale. Never relies on bones['tip_actual'] math alone.
+import numpy as np
+from PIL import Image as _PILImage
+
+
+def _assert_paw_pixels_match_reference(tpl, side, S0, K_t, style, fdeg, eoff=None, tag=''):
+    u8, (x0, y0), b = tpl.render(
+        tuple(float(v) for v in S0), tuple(float(v) for v in K_t), side,
+        press=0.0, style=style, finger_deg=fdeg, elbow_offset=eoff)
+    hh, ww = u8.shape[:2]
+    hs = float(tpl.hand_scale)
+    Rm = r.rot_from_down(b['sprite_deg'])
+    pv = np.asarray(tpl.paw_pivot, dtype=np.float64)
+    M_lin = hs * Rm
+    Minv = np.linalg.inv(M_lin)
+    Wx, Wy = float(b['W'][0]), float(b['W'][1])
+    a, bb = float(Minv[0, 0]), float(Minv[0, 1])
+    d, e = float(Minv[1, 0]), float(Minv[1, 1])
+    c_eff = float(pv[0]) + a * (x0 - Wx) + bb * (y0 - Wy)
+    f_eff = float(pv[1]) + d * (x0 - Wx) + e * (y0 - Wy)
+    pil_paw = _PILImage.fromarray((tpl.paw_pm[..., 3] * 255.0).astype(np.uint8), mode='L')
+    ref_alpha = np.asarray(pil_paw.transform(
+        (ww, hh), _PILImage.Transform.AFFINE, (a, bb, c_eff, d, e, f_eff),
+        resample=_PILImage.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    gx = np.arange(ww, dtype=np.float64)[None, :] + x0
+    gy = np.arange(hh, dtype=np.float64)[:, None] + y0
+    rad = math.radians(b['finger_deg'])
+    dpalm = np.array([math.sin(rad), math.cos(rad)])
+    along = (gx - Wx) * dpalm[0] + (gy - Wy) * dpalm[1]
+    distal = along > 25.0
+    act = (u8[..., 3] > 128) & distal
+    ref = (ref_alpha > 0.5) & distal
+    inter = int((act & ref).sum())
+    uni = int((act | ref).sum())
+    iou = inter / max(1, uni)
+    assert uni > 500 and iou > 0.85, (tag, side, fdeg, 'IoU', round(iou, 4), 'inter/uni', inter, uni)
+    ay, ax = np.where(act)
+    ry, rx = np.where(ref)
+    c_shift = math.hypot(float(ax.mean() - rx.mean()), float(ay.mean() - ry.mean()))
+    assert c_shift < 2.5, (tag, side, fdeg, 'centroid shift src px', round(c_shift, 3))
+
+
+tpl_mouse = {}
+for side in ('left', 'right'):
+    tv = meta_lb['arms'][side]['variants']['type']
+    arr = np.array(Image.open(loon_dir / tv['file']).convert('RGBA').crop(tuple(tv['bbox'])))
+    tpl_mouse[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']),
+                                         style=r.MOUSE_ARM_STYLE)
+for side in ('left', 'right'):
+    S0 = np.asarray(r.skeleton_arm(meta_lb, side)['shoulder'], dtype=float)
+    for Koff, fdeg in (((-160, 520), -6.0), ((120, 560), 5.0)):
+        _assert_paw_pixels_match_reference(tpl_type[side], side, S0, (S0[0]+Koff[0], S0[1]+Koff[1]),
+                                           r.BONE_ARM_STYLE, fdeg, tag='type')
+    for Koff, fdeg in (((-151, 394), -14.0), ((-81, 444), -14.0), ((120, 420), 14.0)):
+        _assert_paw_pixels_match_reference(tpl_mouse[side], side, S0, (S0[0]+Koff[0], S0[1]+Koff[1]),
+                                           r.MOUSE_ARM_STYLE, fdeg, tag='mouse')
+    for u in (0.35, 0.7, 1.0):
+        K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, u, style=r.HUG_ARM_STYLE)
+        _assert_paw_pixels_match_reference(tpl_hug[side], side, S0, K_t, r.HUG_ARM_STYLE, fdeg, eoff, tag='hug')
+print('PASS cross-engine pixel contract: actual drawn paw pixels match independent PIL transform (IoU>0.85) for type/mouse/hug')
