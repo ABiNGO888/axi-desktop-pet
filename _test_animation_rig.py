@@ -61,6 +61,32 @@ for length in [12.,30.,75.,150.]:
     assert t.shape[1]==round(length*2) and t[:,:,3].max()>200
     assert np.all(t[:,:,:3]<=t[:,:,3:4])
 print('PASS tongue: 4 extension lengths, continuous texture, no alpha fringes')
+
+# Shared straight-bone limb: sleeve width stays constant at every arm length
+# (stretch length only, never thicken), and root masking is supersample-aligned.
+syn=np.zeros((200,150,4),np.uint8)
+syn[0:150,35:115]=(252,205,76,255)
+syn[150:200,45:105]=(252,205,76,255)
+syn=r.premultiply(syn); centers=r.row_centers(syn)
+smeta={'wrist_row':150,'wrist_center':75.0,'finger_centers':[60.0,75.0,90.0]}
+widths=[]
+for dist in (90,190):
+    out,rect=r.keyframe_bone_limb(
+        syn,centers,smeta,(75.0,20.0),(75.0,20.0+dist),1,[0.0,0.0,0.0],
+        0.2,hand_scale=0.8,angle=0.0,quality=2,finger_flex=0.0,sleeve_scale=0.8)
+    iy=int(round((20.0+dist*0.40-rect[1])*2))
+    widths.append(int((out[iy,:,3]>128).sum()))
+assert max(widths)-min(widths)<=2, widths
+mask=np.zeros((200,150),bool); mask[:120,:]=True
+out,rect=r.keyframe_bone_limb(
+    syn,centers,smeta,(75.0,20.0),(75.0,210.0),1,[0.0,0.0,0.0],
+    0.2,hand_scale=0.8,angle=0.0,quality=2,finger_flex=0.0,sleeve_scale=0.8)
+out2=r.hide_limb_root_in_mask(out,rect,(75.0,20.0),(75.0,210.0),mask,0.0,0.0,0.2,8.0)
+top=out2[int(round((20.0-rect[1])*2)), int(round((75.0-rect[0])*2)), 3]
+far=out2[int(round((60.0-rect[1])*2)), int(round((75.0-rect[0])*2)), 3]
+assert top<10 and far>100, (top,far)
+print('PASS shared limb: constant sleeve width %s, supersampled root mask aligned'%widths)
+
 # Timing sample is informational only and excludes Qt/compositing/Windows.
 start=time.perf_counter()
 arm=texture('assets/props/arm_upper_left.png'); centers=r.row_centers(arm)

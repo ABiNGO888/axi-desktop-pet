@@ -24,7 +24,7 @@ _update = _ns['_update_hand_targets']
 
 KEY_POS = {
     'KeyA': (0.62, 0.90), 'KeyL': (0.25, 0.90), 'KeyP': (0.82, 0.90),
-    'KeyF': (0.62, 0.90), 'KeyJ': (0.45, 0.90),
+    'KeyF': (0.62, 0.90), 'KeyJ': (0.45, 0.90), 'Backspace': (0.30, 0.80),
 }
 
 
@@ -107,6 +107,25 @@ class SingleHandTypingTests(unittest.TestCase):
         self.assertTrue(p._type_targets['left']['active'])
         self.assertFalse(p._type_targets['right']['active'])
         self.assertEqual(p._type_targets['left']['code'], 'KeyL')
+
+    def test_unmapped_system_key_still_uses_exactly_one_hand(self):
+        now = time.time()
+        for code in ('PrintScreen', 'F5', 'ArrowRight'):
+            p = make_pet()
+            frame = {'keys': [], 'pulses': [{'id': 11, 'code': code, 'atMs': now * 1000 - 10}]}
+            self._step(p, 'type', frame, now)
+            active = [s for s in ('left', 'right') if p._type_targets[s]['active']]
+            self.assertEqual(len(active), 1, code)
+            self.assertEqual(p._type_targets[active[0]]['code'], 'Backspace'
+                             if code in ('PrintScreen', 'Delete') else 'KeyJ')
+
+    def test_mouse_button_pulse_never_triggers_typing_hands(self):
+        now = time.time()
+        p = make_pet()
+        frame = {'keys': [], 'pulses': [{'id': 12, 'code': 'MouseLeft', 'atMs': now * 1000 - 10}]}
+        self._step(p, 'type', frame, now)
+        self.assertFalse(p._type_targets['left']['active'])
+        self.assertFalse(p._type_targets['right']['active'])
 
 
 if __name__ == '__main__':

@@ -157,48 +157,48 @@ def _press_pulse(dt, lead=0.06, fall=0.14):
 
 
 def typing_pose(type_elapsed, cfg=None):
-    """Per-hand key code + press value during the think action's typing phase."""
+    """During the think action's typing phase exactly one hand works at a time.
+
+    Each tap belongs to the hand owning that keycap half; while one hand reaches
+    / taps a key the other hand stays at rest. After a tap the same hand hovers
+    at its home key until the next tap (which may switch hands).
+    """
     c = _merge_cfg(cfg)
     events, enter_t = typing_events(c)
     enter_code = str(c.get('enter_key') or 'Enter')
     home = {'left': 'KeyJ', 'right': 'KeyF'}
-    # switch target slightly before each press so the hand reaches the key first;
-    # after a tap releases, that hand hovers back at its home key for the next tap.
-    left_sw = [(0.0, home['left'], None)]
-    right_sw = [(0.0, home['right'], None)]
-    taps = {'left': [], 'right': []}
+    timeline = [(0.0, 'right', home['right'])]
+    taps = []
     for t_event, side, code in events:
-        sw = max(0.0, t_event - 0.16)
-        sw_list = left_sw if side == 'left' else right_sw
-        sw_list.append((sw, code, t_event))
-        sw_list.append((t_event + 0.16, home[side], None))
-        taps[side].append((t_event, code))
+        timeline.append((max(0.0, t_event - 0.16), side, code))
+        timeline.append((t_event + 0.16, side, home[side]))
+        taps.append((t_event, side, code))
     # Enter is pressed by the hand that owns that keycap half.
     enter_side = _key_half(enter_code) or 'left'
-    enter_list = left_sw if enter_side == 'left' else right_sw
-    enter_list.append((max(0.0, enter_t - 0.28), enter_code, enter_t))
-    taps[enter_side].append((enter_t, enter_code))
-    left_sw.sort(key=lambda x: x[0])
-    right_sw.sort(key=lambda x: x[0])
+    timeline.append((max(0.0, enter_t - 0.28), enter_side, enter_code))
+    timeline.append((enter_t + 0.16, enter_side, home[enter_side]))
+    taps.append((enter_t, enter_side, enter_code))
+    timeline.sort(key=lambda x: x[0])
 
-    def side_state(switches, side_taps):
-        cur_code = switches[0][1]
-        for sw, code, _ev in switches:
-            if type_elapsed + 1e-9 >= sw:
-                cur_code = code
-            else:
-                break
-        press = 0.0
-        for ev, code in side_taps:
-            if code == cur_code:
-                p = _press_pulse(type_elapsed - ev)
-                if p > press:
-                    press = p
-        return {'active': True, 'code': cur_code, 'press': press}
-
-    return {'left': side_state(left_sw, taps['left']),
-            'right': side_state(right_sw, taps['right']),
-            'enter_t': enter_t}
+    cur = timeline[0]
+    for item in timeline:
+        if type_elapsed + 1e-9 >= item[0]:
+            cur = item
+        else:
+            break
+    side, code = cur[1], cur[2]
+    press = 0.0
+    for ev, ev_side, ev_code in taps:
+        if ev_side == side and ev_code == code:
+            p = _press_pulse(type_elapsed - ev)
+            if p > press:
+                press = p
+    out = {'enter_t': enter_t}
+    for s in ('left', 'right'):
+        on = (s == side)
+        out[s] = {'active': on, 'code': code if on else None,
+                  'press': press if on else 0.0}
+    return out
 
 
 def _think_phases(cfg):

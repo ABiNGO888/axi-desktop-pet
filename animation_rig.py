@@ -224,15 +224,17 @@ def skin_user_limb(src,centers,meta,shoulder,wrist,side,presses,kx,hand_scale=1.
 
 
 def keyframe_bone_limb(src, centers, meta, shoulder, wrist, side, presses, kx,
-                       hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22):
+                       hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22,
+                       sleeve_scale=1.0):
     """Keyframe-driven two-bone limb deformation (shared by desktop-pet IPs).
 
     There is NO elbow / middle joint node: the arm is one straight bone from
     the fixed shoulder anchor to the wrist, with constant sleeve thickness;
     the hand is a second rigid bone from wrist to palm tip. Keyframed typing
     poses only move the wrist/angle over time; this deforms the original
-    unbroken arm texture along those two bones. The hand is never stretched
-    or enlarged beyond ``hand_scale`` (<= 1 keeps paw size modest).
+    unbroken arm texture along those two bones. ``sleeve_scale`` keeps the
+    sleeve as thin as the original rest arm (it stretches in length only and
+    never thickens); the hand is never enlarged beyond ``hand_scale``.
     """
     h, w = src.shape[:2]
     cut = int(meta['wrist_row'])
@@ -241,6 +243,7 @@ def keyframe_bone_limb(src, centers, meta, shoulder, wrist, side, presses, kx,
     hand = flex_hand(src[cut:], digits, presses, .46, finger_flex, 5.)
     tex = np.concatenate((src[:cut], hand), axis=0)
     hk = kx * hand_scale
+    ws = kx * float(sleeve_scale)
     hand_len = (h - 1 - cut) * hk
     S = np.asarray(shoulder, dtype=float)
     W = np.asarray(wrist, dtype=float)
@@ -256,10 +259,44 @@ def keyframe_bone_limb(src, centers, meta, shoulder, wrist, side, presses, kx,
     blend = smoothstep((np.arange(h) - (cut - 35)) / 35.)
     cs = cs * (1 - blend) + wc * blend
     ys = np.arange(h)
-    profile = kx * (1 - .13 * np.exp(-((ys - cut) / 65.) ** 2))
-    profile = (profile * (1 - smoothstep((ys - cut) / 45.))
+    # Constant sleeve gauge along its whole length: extending the arm never
+    # changes its thickness. Blend to the rigid (small) palm at the wrist.
+    profile = (ws * (1 - smoothstep((ys - cut) / 45.))
                + hk * smoothstep((ys - cut) / 45.))
-    return skin_arm(tex, cs, pts, kx, quality, rows, profile)
+    return skin_arm(tex, cs, pts, ws, quality, rows, profile)
+
+
+def hide_limb_root_in_mask(out, rect, shoulder, wrist, cover_mask, dx, dy, kx,
+                           fade_px=9.0):
+    """Merge a limb root seamlessly into a same-coloured torso region.
+
+    ``cover_mask`` is a boolean source-canvas mask of the flat torso fill.
+    Where the top of the limb lies over that fill, the limb pixels are hidden
+    (same colour -> merges into the torso, no cut cap or outline stubs). Over
+    white belly / background the limb is left fully opaque, so it never looks
+    transparent or broken. Shared by all IPs using ``keyframe_bone_limb``.
+    """
+    if fade_px <= 0.01 or cover_mask is None:
+        return out
+    rx, ry, rw, rh = rect
+    # ``out`` is supersampled (quality q) while rect is in window pixels.
+    qx = max(1e-5, float(out.shape[1]) / max(1e-5, float(rw)))
+    qy = max(1e-5, float(out.shape[0]) / max(1e-5, float(rh)))
+    sx, sy = float(shoulder[0]), float(shoulder[1])
+    bvx, bvy = float(wrist[0]) - sx, float(wrist[1]) - sy
+    bl = max(1e-3, math.hypot(bvx, bvy))
+    yy, xx = np.mgrid[0:int(out.shape[0]), 0:int(out.shape[1])].astype(np.float32)
+    wx = rx + (xx + 0.5) / qx
+    wy = ry + (yy + 0.5) / qy
+    proj = ((wx - sx) * bvx + (wy - sy) * bvy) / bl
+    u = np.clip(1.0 - proj / float(fade_px), 0.0, 1.0)
+    zone = u * u * (3.0 - 2.0 * u)
+    mh, mw = cover_mask.shape[:2]
+    bx = np.clip(np.rint((wx - dx) / max(1e-5, float(kx))).astype(int), 0, mw - 1)
+    by = np.clip(np.rint((wy - dy) / max(1e-5, float(kx))).astype(int), 0, mh - 1)
+    keep = 1.0 - zone * cover_mask[by, bx].astype(np.float32)
+    return np.ascontiguousarray(
+        (out.astype(np.float32) * keep[..., None]).astype(np.uint8))
 
 
 def tongue_contact_texture(src, root, tips, thickness=9.5, quality=2, extension=1.):

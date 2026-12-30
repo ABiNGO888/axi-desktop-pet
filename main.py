@@ -610,10 +610,25 @@ class PetWindow(QWidget):
                 mouse_lock="left" if float(mp.get("x",.14))<.452 else "right"
             except Exception:
                 mouse_lock=None
-        all_pulses=[(p.get("id",0),ha.canonical(p.get("code",""))) for p in frame.get("pulses",())
-                    if ha.key_uv(p.get("code",""),kb) is not None
-                    and 0<=now*1000-p.get("atMs",0)<rc.get("key_hold_ms",230)]
-        all_held={ha.canonical(c) for c in frame.get("keys",()) if ha.key_uv(c,kb) is not None}
+        def _visual_key(raw_code):
+            """Every real key gets one visible keycap target (never dropped).
+
+            Unmapped keys (PrintScreen / function / navigation keys) fall back
+            to a representative visible key so exactly one hand presses and the
+            other rests, instead of leaving real typing empty (which used to
+            fall back to the two-hand idle typing animation).
+            """
+            code=ha.canonical(raw_code)
+            if code and ha.key_uv(code,kb) is not None:
+                return code
+            if code in ('PrintScreen','ScrollLock','Pause','Delete','Insert'):
+                return 'Backspace'
+            return 'KeyJ'
+        mouse_codes={"MouseLeft","MouseMiddle","MouseRight","WheelUp","WheelDown"}
+        all_pulses=[(p.get("id",0),_visual_key(p.get("code",""))) for p in frame.get("pulses",())
+                    if p.get("code","") not in mouse_codes and ha.canonical(p.get("code","")) not in mouse_codes]
+        all_held={_visual_key(c) for c in frame.get("keys",())
+                  if c not in mouse_codes and ha.canonical(c) not in mouse_codes}
         for side in ("left","right"):
             sign=-1 if side=="left" else 1; idx=0 if side=="left" else 1
             shoulder=self._arm_body_anchor(side,"shoulder_uv"); rx,ry=self._arm_body_anchor(side,"rest_uv")

@@ -143,6 +143,50 @@ def _build_type_skin(meta: dict, side: str, mirror: bool = False,
     }
 
 
+def _build_mouse_skin(meta: dict, side: str) -> dict:
+    """Original sleeve + intact four-finger mouse hand as one skinned limb.
+
+    Uses the same shared keyframe straight-bone deformation as typing: the
+    sleeve only stretches in length (width stays original), the hand is a rigid
+    second bone (never stretched or enlarged), and the fixed shoulder root can
+    merge into the torso fill without a cut cap.
+    """
+    info = meta['arms'][side]
+    sleeve = np.array(Image.open(_IP_DIR / meta['layers']['arm_' + side + '_sleeve']).convert('RGBA'))
+    hand = np.array(Image.open(_IP_DIR / meta['layers']['arm_' + side + '_hand']).convert('RGBA'))
+    use = (sleeve[..., 3] > 0) | (hand[..., 3] > 0)
+    ys, xs = np.where(use)
+    bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    sc = sleeve[by0:by1, bx0:bx1].astype(np.float32)
+    hc = hand[by0:by1, bx0:bx1].astype(np.float32)
+    ha = hc[..., 3:4] / 255.0
+    rgb = hc[..., :3] * ha + sc[..., :3] * (1.0 - ha)
+    alpha = hc[..., 3:4] + sc[..., 3:4] * (1.0 - ha)
+    arr = np.clip(np.concatenate((rgb, alpha), axis=2), 0, 255).astype(np.uint8)
+    arr[arr[..., 3] == 0] = 0
+    src = rig.premultiply(arr)
+    h, w = src.shape[:2]
+    hi = info.get('hand') or {}
+    anchor = hi.get('anchor') or [w * 0.5, h * 0.75]
+    tip = hi.get('tip') or anchor
+    wr = int(round(float(anchor[1]) - by0))
+    wc = float(anchor[0]) - bx0
+    hand_angle = math.degrees(math.atan2(float(tip[0]) - float(anchor[0]),
+                                         max(1.0, float(tip[1]) - float(anchor[1]))))
+    fingers = [w * 0.32, w * 0.50, w * 0.68]
+    return {
+        'src': src,
+        'centers': rig.row_centers(src),
+        'h': h,
+        'w': w,
+        'hand_angle': hand_angle,
+        'meta': {
+            'w': w, 'h': h, 'wrist_row': wr, 'wrist_center': wc,
+            'finger_centers': fingers,
+        },
+    }
+
+
 def _build_arm_texture(meta: dict, side: str) -> dict:
     """Load one arm layer, crop to its alpha bbox, premultiply for skinning."""
     info = meta['arms'][side]
@@ -245,6 +289,8 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
                       'right': _build_type_skin(meta, 'right')},
         'type_skin_inner': {'left': _build_type_skin(meta, 'left', mirror=True, variant='hug'),
                             'right': _build_type_skin(meta, 'right', mirror=True, variant='hug')},
+        'mouse_skin': {'left': _build_mouse_skin(meta, 'left'),
+                       'right': _build_mouse_skin(meta, 'right')},
         'arm_pix': {
             'left': {'rest': full_pm('arm_left'),
                      'mouse': full_pm('arm_left_mouse'),
@@ -974,8 +1020,34 @@ def _rot_vec(v, deg):
 
 _TYPE_ELBOW_OUT_PX = 16.0   # dizzy hold-head elbow bend (rounded, not typing)
 _TYPE_SKIN_QUALITY = 2
-_TYPE_HAND_SCALE = 0.86     # paw scale kept modest (never enlarged vs body)
-_TYPE_SHOULDER_FADE_PX = 7.0  # soft blend of arm root into body fill (no cut cap)
+_TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
+_TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
+_TYPE_SHOULDER_FADE_PX = 9.0  # hide arm root inside yellow torso, fade into view
+
+_BODY_YELLOW_CACHE = None
+
+
+def _body_yellow_mask() -> np.ndarray:
+    """Source-canvas cover mask of the torso's yellow/orange chest fill.
+
+    Excludes the white belly and dark line art. The mask is dilated + softly
+    blurred so antialiased fill edge pixels are covered too, leaving no
+    isolated dark outline specks at the shoulder root.
+    """
+    global _BODY_YELLOW_CACHE
+    if _BODY_YELLOW_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA'))
+        r = arr[..., 0].astype(np.int16)
+        g = arr[..., 1]
+        b = arr[..., 2].astype(np.int16)
+        # Everything opaque except the white belly / pale belly rim (shading,
+        # orange shadow and dark line art all merge the root cleanly).
+        whiteish = (r > 185) & (g > 175) & (b > 150) & ((r - b) < 45)
+        cover = (arr[..., 3] > 180) & ~whiteish
+        cover = cv2.dilate(cover.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1)
+        _BODY_YELLOW_CACHE = cv2.GaussianBlur(cover.astype(np.float32), (0, 0), 1.2)
+    return _BODY_YELLOW_CACHE
 
 
 def _type_arm_pose(S, T, hand_len, angle_deg):
@@ -1064,27 +1136,20 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
         out, rect = rig.keyframe_bone_limb(
             sk['src'], sk['centers'], meta, pose['S'], pose['wrist'],
             side_sign, presses, kx, hand_scale, pose['angle'],
-            _TYPE_SKIN_QUALITY, float(finger_flex))
+            _TYPE_SKIN_QUALITY, float(finger_flex),
+            sleeve_scale=_TYPE_SLEEVE_SCALE)
     else:
         out, rect = rig.skin_user_limb(
             sk['src'], sk['centers'], meta, pose['S'], pose['wrist'], side_sign,
             presses, kx, hand_scale, float(bend_px), pose['angle'],
             _TYPE_SKIN_QUALITY, float(finger_flex), 1.0 if pin_root else 0.0)
-    rx, ry, rw, rh = rect
     if keyframe_bone and _TYPE_SHOULDER_FADE_PX > 0.01:
-        # Soft root fade just below the fixed shoulder anchor: the flat cut
-        # top of the reference sleeve dissolves into the body fill instead of
-        # showing a hard cap/joint line while the arm bone rotates.
-        sx, sy = pose['S']
-        wx, wy = pose['wrist']
-        bv = (wx - sx, wy - sy)
-        bl = max(1e-3, math.hypot(*bv))
-        yy, xx = np.mgrid[0:int(out.shape[0]), 0:int(out.shape[1])]
-        proj = ((xx + rx - sx) * bv[0] + (yy + ry - sy) * bv[1]) / bl
-        u = np.clip(proj / float(_TYPE_SHOULDER_FADE_PX), 0.0, 1.0)
-        fade = u * u * (3.0 - 2.0 * u)
-        out = np.ascontiguousarray(
-            (out.astype(np.float32) * fade[..., None]).astype(np.uint8))
+        # Seamless shoulder: root over flat yellow torso fill merges into torso;
+        # over white belly / background the arm stays fully opaque.
+        out = rig.hide_limb_root_in_mask(
+            out, rect, pose['S'], pose['wrist'], _body_yellow_mask(),
+            dx, dy, scale, _TYPE_SHOULDER_FADE_PX)
+    rx, ry, rw, rh = rect
     img = _qimage_from_premult(out)
     p.drawImage(QRectF(float(rx), float(ry), float(rw), float(rh)),
                 img, QRectF(img.rect()))
@@ -1092,56 +1157,37 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
 
 def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: float,
                     scale: float, S: tuple, T: tuple, lean_dir: float) -> None:
-    """Reach with an intact original hand + sleeve-only length adjustment.
+    """Reach the mouse with the shared straight-bone keyframe rig.
 
-    The four-finger original hand is never stretched: it rotates rigidly so its
-    three front fingers + tucked thumb press on the mouse top (extra wrist bend
-    lays the palm flat on the mouse). Only the plain sleeve tube between the
-    shoulder and the wrist is lengthened/shortened to reach the moving mouse.
+    Same skeleton rules as typing: fixed shoulder on the chest, one straight
+    arm bone shoulder->wrist (no elbow/middle joint) whose sleeve only changes
+    length (never thickens), a rigid original four-finger hand bone placed on
+    the mouse, and the root merged into the torso fill. ``T`` is the mouse touch
+    point (hand tip target); the wrist is solved back from the hand bone.
     """
-    hand = A['hand']
-    Wsrc, Fsrc = hand['anchor'], hand['tip']
-    W0 = (dx + Wsrc[0] * scale, dy + Wsrc[1] * scale)
-    F0 = (dx + Fsrc[0] * scale, dy + Fsrc[1] * scale)
-    hvec = (F0[0] - W0[0], F0[1] - W0[1])
-    Lh = max(1e-3, math.hypot(*hvec))
-    tv = (T[0] - S[0], T[1] - S[1])
-    dist = max(1e-3, math.hypot(*tv))
-    # unit direction from shoulder to fingertip target
-    u = (tv[0] / dist, tv[1] / dist)
-    # extra wrist bend: lay fingers flatter across the mouse top
-    bend = -lean_dir * _MOUSE_WRIST_BEND_DEG
-    # overall hand rotation: original hand axis -> u, plus bend
-    dot_h = hvec[0] * u[0] + hvec[1] * u[1]
-    cross_h = hvec[0] * u[1] - hvec[1] * u[0]
-    theta_h = math.degrees(math.atan2(cross_h, dot_h)) + bend
-    hv_rot = _rot_vec(hvec, theta_h)
-    Wp = (T[0] - hv_rot[0], T[1] - hv_rot[1])
-
-    # 1) intact original hand rotated about its wrist anchor onto the mouse top
-    p.save()
-    p.translate(Wp[0], Wp[1])
-    p.rotate(theta_h)
-    p.translate(-W0[0], -W0[1])
-    p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['hand'])
-    p.restore()
-
-    # 2) plain sleeve tube: only its length between shoulder and wrist changes
-    svec = (W0[0] - S[0], W0[1] - S[1])
-    Ls = max(1e-3, math.hypot(*svec))
-    tilt = math.degrees(math.atan2(-svec[0], svec[1]))  # Qt angle: 0 = straight down, + leans left
-    wv = (Wp[0] - S[0], Wp[1] - S[1])
-    Lw = max(1e-3, math.hypot(*wv))
-    tgt_ang = math.degrees(math.atan2(-wv[0], wv[1]))
-    k_len = max(0.45, min(2.55, Lw / Ls))
-    p.save()
-    p.translate(S[0], S[1])
-    p.rotate(tgt_ang)
-    p.scale(1.0, k_len)
-    p.rotate(-tilt)
-    p.translate(-S[0], -S[1])
-    p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['sleeve'])
-    p.restore()
+    sk = (st.get('mouse_skin') or {}).get(side)
+    if not sk:
+        return
+    meta = sk['meta']
+    kx = float(scale)
+    hand_len = (int(sk['h']) - 1 - int(meta['wrist_row'])) * kx
+    ang = float(sk.get('hand_angle', 0.0))
+    rad = math.radians(ang)
+    W = (float(T[0]) - hand_len * math.sin(rad),
+         float(T[1]) - hand_len * math.cos(rad))
+    presses = [0.0] * len(meta['finger_centers'])
+    out, rect = rig.keyframe_bone_limb(
+        sk['src'], sk['centers'], meta, S, W,
+        1 if side == 'left' else -1, presses, kx, 1.0, ang,
+        _TYPE_SKIN_QUALITY, 0.0, sleeve_scale=1.0)
+    if _TYPE_SHOULDER_FADE_PX > 0.01:
+        out = rig.hide_limb_root_in_mask(
+            out, rect, S, W, _body_yellow_mask(), dx, dy, kx,
+            _TYPE_SHOULDER_FADE_PX)
+    rx, ry, rw, rh = rect
+    img = _qimage_from_premult(out)
+    p.drawImage(QRectF(float(rx), float(ry), float(rw), float(rh)),
+                img, QRectF(img.rect()))
 
 
 def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) -> None:

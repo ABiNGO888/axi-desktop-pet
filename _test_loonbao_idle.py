@@ -99,23 +99,30 @@ class IdleLogicTests(unittest.TestCase):
             self.assertEqual(side, lidle._key_half(code))
             self.assertTrue(code)
             self.assertGreater(t, 0.0)
-        # Peak press exactly on the first tap (left, KeyJ).
+        # Only one hand is active at a time; the other hand rests.
         pose = lidle.typing_pose(events[0][0], cfg)
         self.assertEqual(pose['left']['code'], events[0][2])
         self.assertGreater(pose['left']['press'], 0.95)
+        self.assertTrue(pose['left']['active'])
+        self.assertFalse(pose['right']['active'])
         self.assertLess(pose['right']['press'], 0.05)
-        # Second tap is right hand.
+        # Second tap is right hand; left hand rests.
         pose = lidle.typing_pose(events[1][0], cfg)
         self.assertEqual(pose['right']['code'], events[1][2])
         self.assertGreater(pose['right']['press'], 0.95)
-        # Left hand moves to Enter before pressing; right hand stays home.
+        self.assertTrue(pose['right']['active'])
+        self.assertFalse(pose['left']['active'])
+        # Left hand moves to Enter before pressing; right hand rests.
         pose = lidle.typing_pose(enter_t - 0.10, cfg)
         self.assertEqual(pose['left']['code'], cfg['enter_key'])
-        self.assertEqual(pose['right']['code'], 'KeyF')
+        self.assertTrue(pose['left']['active'])
+        self.assertFalse(pose['right']['active'])
         self.assertLess(pose['left']['press'], 0.5)
         pose = lidle.typing_pose(enter_t, cfg)
         self.assertEqual(pose['left']['code'], cfg['enter_key'])
         self.assertGreater(pose['left']['press'], 0.95)
+        self.assertTrue(pose['left']['active'])
+        self.assertFalse(pose['right']['active'])
         self.assertLess(pose['right']['press'], 0.05)
 
     def test_hug_look_whistle_states(self):
@@ -163,8 +170,9 @@ class IdleLogicTests(unittest.TestCase):
             self.assertAlmostEqual(g['wrist'][1], T[1] - math.cos(math.radians(angle)) * hand_len, places=6)
             calls = []
             def fake_bone(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                          hand_scale, ang, quality, flex):
-                calls.append((shoulder, wrist, side_sign, presses, ang, hand_scale, kx))
+                          hand_scale, ang, quality, flex, sleeve_scale=1.0):
+                calls.append((shoulder, wrist, side_sign, presses, ang, hand_scale, kx,
+                              sleeve_scale))
                 return np.zeros((8, 8, 4), dtype=np.uint8), (0.0, 0.0, 8.0, 8.0)
             with patch.object(loonbao_ip.rig, 'keyframe_bone_limb', side_effect=fake_bone):
                 pm = QPixmap(315, 386)
@@ -173,9 +181,10 @@ class IdleLogicTests(unittest.TestCase):
                                           press=0.8, code=('KeyJ' if side == 'left' else 'KeyF'))
                 p.end()
             self.assertEqual(len(calls), 1)
-            cs, cw, side_sign, presses, ang, hsc, kx = calls[0]
+            cs, cw, side_sign, presses, ang, hsc, kx, ssc = calls[0]
             self.assertEqual(cs, S)
             self.assertAlmostEqual(hsc, loonbao_ip._TYPE_HAND_SCALE)
+            self.assertAlmostEqual(ssc, loonbao_ip._TYPE_SLEEVE_SCALE)
             self.assertAlmostEqual(cw[0], g['wrist'][0], places=5)
             self.assertAlmostEqual(cw[1], g['wrist'][1], places=5)
             self.assertEqual(side_sign, 1 if side == 'left' else -1)
@@ -183,9 +192,14 @@ class IdleLogicTests(unittest.TestCase):
             self.assertEqual(sum(1 for x in presses if x > 0.79), 1)
             self.assertAlmostEqual(ang, angle, places=5)
             self.assertAlmostEqual(kx, scale)
-        # Shoulder was lowered from the old neck-side y=946 to mid-torso.
+        # Shoulder stays natural (not sinking to the white belly at y=1035):
+        # seated at the yellow side band so the root merges into torso fill.
         for side in ('left', 'right'):
-            self.assertGreaterEqual(meta['arms'][side]['shoulder'][1], 1030)
+            sh = meta['arms'][side]['shoulder']
+            self.assertGreaterEqual(sh[1], 975)
+            self.assertLessEqual(sh[1], 1010)
+        self.assertEqual(meta['arms']['left']['shoulder'][0], 613)
+        self.assertEqual(meta['arms']['right']['shoulder'][0], 926)
 
     def test_assets_exist_with_three_finger_hand_and_thumb(self):
         base = ROOT / 'assets/ips/loonbao'
@@ -351,10 +365,12 @@ class IdleSceneTests(unittest.TestCase):
                 seen = []
                 orig = loonbao_ip.rig.keyframe_bone_limb
                 def spy(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                        hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22):
-                    seen.append((tuple(shoulder), float(hand_scale)))
+                        hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22,
+                        sleeve_scale=1.0):
+                    seen.append((tuple(shoulder), float(hand_scale), float(sleeve_scale)))
                     return orig(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                                hand_scale, angle, quality, finger_flex)
+                                hand_scale, angle, quality, finger_flex,
+                                sleeve_scale=sleeve_scale)
                 with patch.object(loonbao_ip.rig, 'keyframe_bone_limb', side_effect=spy):
                     loonbao_ip._draw_type_arm(p, st, A, side, dx, dy, scale, S, T,
                                               press=0.6, code='KeyJ' if side == 'left' else 'KeyF')
@@ -362,10 +378,17 @@ class IdleSceneTests(unittest.TestCase):
                 self.assertEqual(len(seen), 1)
                 anchors.append(seen[0][0])
                 self.assertAlmostEqual(seen[0][1], loonbao_ip._TYPE_HAND_SCALE)
+                self.assertAlmostEqual(seen[0][2], loonbao_ip._TYPE_SLEEVE_SCALE)
                 arr = np.frombuffer(im.constBits(), dtype=np.uint8).reshape(386, 315, 4).copy()
-                x0, y0 = int(S[0] - 12), int(S[1] - 3)
-                cap = arr[y0:y0 + 13, x0:x0 + 24, 3]
-                self.assertGreater(int((cap > 50).sum()), 40)
+                # Root cap over the yellow torso merges into body fill (no cut-out
+                # joint / outline stubs); sleeve further down over white belly or
+                # background is still drawn solid, never transparent.
+                x0, y0 = int(S[0]) - 6, int(S[1]) - 1
+                root = arr[y0:y0 + 4, x0:x0 + 5, 3]
+                self.assertLess(int((root > 50).sum()), 6)
+                x1, y1 = int(S[0] - 24), int(S[1] + 22)
+                mid = arr[y1:y1 + 26, x1:x1 + 48, 3]
+                self.assertGreater(int((mid > 50).sum()), 40)
             # fixed shoulder position across all far-apart keys
             self.assertTrue(all(a == anchors[0] for a in anchors), side)
             # shared straight-bone implementation, no elbow/bend arguments

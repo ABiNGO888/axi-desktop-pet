@@ -530,14 +530,24 @@ class LoonbaoTests(unittest.TestCase):
         sx = (ox - st['dx']) / st['scale']; sy = (oy - st['dy']) / st['scale']
         self.assertEqual(loonbao_ip._SLEEP_Z_SRC, (900.0, 350.0))
         self.assertTrue(433.0 <= sx <= 1084.0 and 235.0 <= sy <= 929.0)
-        # Mouse-paw pose keeps the original rigid-hand-on-mouse implementation
-        # (user asked to restore it and stop changing the paw pose).
+        # Mouse-paw pose now uses the same shared straight-bone keyframe rig
+        # as typing (fixed shoulder, constant sleeve width, rigid original hand,
+        # seamless torso root), never the old separate rotate/scale hack.
         import inspect
         sig = inspect.signature(loonbao_ip._draw_mouse_arm)
         self.assertIn('lean_dir', sig.parameters)
         self.assertFalse(hasattr(loonbao_ip, '_MOUSE_HAND_SCALE'))
         arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
-        self.assertIn('p.rotate(theta_h)', arm_src)
+        self.assertIn('rig.keyframe_bone_limb', arm_src)
+        self.assertIn('hide_limb_root_in_mask', arm_src)
+        self.assertIn('mouse_skin', arm_src)
+        self.assertNotIn('p.rotate(theta_h)', arm_src)
+        st = loonbao_ip._assets(315, 386, 255)
+        for side in ('left', 'right'):
+            self.assertIn(side, st['mouse_skin'])
+            ms = st['mouse_skin'][side]
+            self.assertIn('wrist_row', ms['meta'])
+            self.assertEqual(len(ms['meta']['finger_centers']), 3)
         pet = DummyPet(); pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
         pet.mouse_prop_size = (33, 31)
         touch, _, _ = loonbao_ip._mouse_target(pet, st)
