@@ -108,11 +108,13 @@ class SignReplayTests(unittest.TestCase):
     def test_repeat_variants_and_no_false_trigger(self):
         p = Pet()
         p._remember_sign('task', '整理报告', '', '')
-        for phrase in ('再说一遍刚才的提醒', '再举一次牌子', '重复上一次举牌', '刚才举的牌子写的是什么'):
+        for phrase in ('再说一遍刚才的提醒', '再举一次牌子', '重复上一次举牌', '刚才举的牌子写的是什么',
+                       '你刚才举什么牌子?', '你刚才举什么牌？', '刚才举啥牌子'):
             clock[0] += 1.0
             p._sign_cycle.interrupt(); p._task_active = False
             reply = p._voice_intent(phrase)
             self.assertTrue(reply and '整理报告' in reply, phrase)
+            self.assertEqual(p._task_text, '整理报告', phrase)
         # "我刚才设的提醒是什么" asks about a configured alarm, not board recall.
         self.assertIsNone(p._voice_intent('我刚才设的提醒是什么'))
 

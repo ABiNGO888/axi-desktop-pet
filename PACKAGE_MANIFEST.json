@@ -423,7 +423,7 @@
     "loonbao_expression.py": "720ce98e43021c8c1775d53cf26ad5b254d771e028a3ea2559bebb53b93b278f",
     "loonbao_idle.py": "458701168c9d5d799a6435ce24420110fca460150402174b5d2cd18b24de9c26",
     "loonbao_ip.py": "124a8ba7d9d3abc730d78bfe3f3e694988081ed90cf01fb3cd98316259ff4420",
-    "main.py": "c63510520492112a8afdadb75c56ca899a7accbff825c9b7403ed76b223d1024",
+    "main.py": "cdf31a5f317a3fb606f497ba7ce514514d445b3b175c0f80800fe54f844186eb",
     "mcp_http.py": "8ae722353a08b782b397835effc47924b2b190157e36a000cadbee3630e20da9",
     "models/README.txt": "ae0867a1710011f14c1da7ea5363cca931e79c7b5dff2a8d4f51060869bf1617",
     "monitor.py": "641e568552b809a1c1dbb472cee660106d41b536ec0f04925148da3ae49939a0",
@@ -462,7 +462,7 @@
     "wake_keywords/single.txt": "11274492371e1dfc0fc4f3f6e7968586c64bdf09dcff75de8c13f2f9492742a7",
     "wake_phonetics.py": "cd05a8bd910b7f58630306818d0de0d21107462797621286bd6c05f73be7cec8",
     "web_lookup.py": "f79f51059d7cce4c244b577d8a90087874188c3437f15cd6a65b8d243efd5aca",
-    "_test_sign_replay.py": "6d7815670a2e274b09fcff63756bde00da852b106bae8ca42c9766fbb5ba94c4",
+    "_test_sign_replay.py": "ce3d6bc8d5ff4d04a5da1ca14130d9c55e4f076d48b0c2397eb7baf0845afb5e",
     "_test_launch.py": "8ee164d6022e703f9aff0663aa7b589d0df0ea3f775cca94c2d5540487c3b0d5"
   }
 }
