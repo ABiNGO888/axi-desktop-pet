@@ -223,6 +223,45 @@ def skin_user_limb(src,centers,meta,shoulder,wrist,side,presses,kx,hand_scale=1.
     return skin_arm(tex,cs,pts,kx,quality,rows,profile)
 
 
+def keyframe_bone_limb(src, centers, meta, shoulder, wrist, side, presses, kx,
+                       hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22):
+    """Keyframe-driven two-bone limb deformation (shared by desktop-pet IPs).
+
+    There is NO elbow / middle joint node: the arm is one straight bone from
+    the fixed shoulder anchor to the wrist, with constant sleeve thickness;
+    the hand is a second rigid bone from wrist to palm tip. Keyframed typing
+    poses only move the wrist/angle over time; this deforms the original
+    unbroken arm texture along those two bones. The hand is never stretched
+    or enlarged beyond ``hand_scale`` (<= 1 keeps paw size modest).
+    """
+    h, w = src.shape[:2]
+    cut = int(meta['wrist_row'])
+    wc = float(meta['wrist_center'])
+    digits = meta['finger_centers']
+    hand = flex_hand(src[cut:], digits, presses, .46, finger_flex, 5.)
+    tex = np.concatenate((src[:cut], hand), axis=0)
+    hk = kx * hand_scale
+    hand_len = (h - 1 - cut) * hk
+    S = np.asarray(shoulder, dtype=float)
+    W = np.asarray(wrist, dtype=float)
+    a = math.radians(float(angle))
+    P = W + hand_len * np.array([math.sin(a), math.cos(a)], dtype=float)
+    n = 24
+    arm = np.linspace(S, W, n + 1)          # single straight arm bone
+    palm = np.linspace(W, P, 9)[1:]          # rigid hand bone
+    pts = np.concatenate((arm, palm))
+    rows = np.concatenate((np.linspace(0, cut, n + 1),
+                           np.linspace(cut, h - 1, 9)[1:]))
+    cs = np.asarray(centers).copy()
+    blend = smoothstep((np.arange(h) - (cut - 35)) / 35.)
+    cs = cs * (1 - blend) + wc * blend
+    ys = np.arange(h)
+    profile = kx * (1 - .13 * np.exp(-((ys - cut) / 65.) ** 2))
+    profile = (profile * (1 - smoothstep((ys - cut) / 45.))
+               + hk * smoothstep((ys - cut) / 45.))
+    return skin_arm(tex, cs, pts, kx, quality, rows, profile)
+
+
 def tongue_contact_texture(src, root, tips, thickness=9.5, quality=2, extension=1.):
     """Existing tongue art, continuous shaft and affine fork with two measured tip anchors.
     tips are screen-left and screen-right contact points (window coordinates).

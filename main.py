@@ -593,22 +593,43 @@ class PetWindow(QWidget):
         return rig.anchor_on_body(coords["x"],coords["y"],w,h,bw,bh,self.person_scale,dx,dy,rc.get("neck_y",.43),rc.get("seat_y",.79))
 
     def _update_hand_targets(self,state,frame,now):
-        """Two independent channels. Each hand owns its key, deadline and joints."""
+        """One hand per key; mouse hand + other hand typing all keys when both."""
         ac=self.arm_cfg; rc=self.cfg.get("rig",{}); kb=self.props_cfg.get("keyboard",{}); w,h=self._content_width(),self.height()
         dt=min(.1,max(.001,time.monotonic()-self._hand_clock)); self._hand_clock=time.monotonic()
         frame=frame or {}; channels=self.__dict__.setdefault("_hand_channels",{s:ha.HandChannel(s) for s in ("left","right")})
         if now>=getattr(self,"_next_rest_pose",0):
             self._rest_pose=random.choice((0,1,2,3)); self._next_rest_pose=now+random.uniform(4.,9.)
+        # Mouse hand lock (shared protocol; Loonbao exposes mouse hand): while
+        # the mouse hand is operating and keys arrive, keep that hand on the
+        # mouse and send EVERY key to the other single hand, which can reach
+        # the whole keyboard. Defined inline so standalone controller tests work.
+        mouse_lock=None
+        if state=="type" and getattr(self,"_mouse_active",False) and getattr(getattr(self,"_shift",None),"current","")=="loonbao":
+            mp=getattr(self,"mouse_prop_pos",None) or {}
+            try:
+                mouse_lock="left" if float(mp.get("x",.14))<.452 else "right"
+            except Exception:
+                mouse_lock=None
+        all_pulses=[(p.get("id",0),ha.canonical(p.get("code",""))) for p in frame.get("pulses",())
+                    if ha.key_uv(p.get("code",""),kb) is not None
+                    and 0<=now*1000-p.get("atMs",0)<rc.get("key_hold_ms",230)]
+        all_held={ha.canonical(c) for c in frame.get("keys",()) if ha.key_uv(c,kb) is not None}
         for side in ("left","right"):
             sign=-1 if side=="left" else 1; idx=0 if side=="left" else 1
             shoulder=self._arm_body_anchor(side,"shoulder_uv"); rx,ry=self._arm_body_anchor(side,"rest_uv")
             meta=self.arm_sprite_info.get(side,{}); kx=ac.get("sprite_w",.078)*self.scale; hs=ac.get("hand_scale",.93)
-            held={ha.canonical(c) for c in frame.get("keys",()) if ha.hand_for(c,kb)==side}
-            events=[(p.get("id",0),ha.canonical(p["code"])) for p in frame.get("pulses",()) if ha.hand_for(p.get("code",""),kb)==side and 0<=now*1000-p.get("atMs",0)<rc.get("key_hold_ms",230)]
+            if mouse_lock is not None:
+                if side==mouse_lock:
+                    held=set(); events=[]
+                else:
+                    held=set(all_held); events=list(all_pulses)
+            else:
+                held={c for c in all_held if ha.hand_for(c,kb)==side}
+                events=[(eid,c) for eid,c in all_pulses if ha.hand_for(c,kb)==side]
             # Once the input state leaves typing, discard unfinished visual-only key motions.
             # Do not let a stale contact delay the resting pose.
             channel=channels[side]
-            if state != "type":
+            if state != "type" or (mouse_lock is not None and side==mouse_lock):
                 channel.code=None; channel.queue.clear(); channel.contacted=False
                 code=None
             else:
@@ -660,16 +681,20 @@ class PetWindow(QWidget):
                            "target":(float(kp["x"]*w),float(kp["y"]*h)) if (active and kp) else None,
                            "code":code if active else None}
 
+        if mouse_lock is not None:
+            max_eid=max([p.get("id",-1) for p in frame.get("pulses",())],default=-1)
+            for ch in channels.values():
+                if max_eid>ch.last_id: ch.last_id=max_eid
+
     def _update_mouse_prop(self, frame, now):
         """鼠标道具：跟着真实鼠标的方向，在键盘旁这块小区域里上下左右走动。"""
         mc = self.props_cfg.get("mouse", {})
         dx, dy = mc.get("x", 0.14), mc.get("y", 0.92)
         cur_ip = getattr(getattr(self, "_shift", None), "current", "axi")
         if cur_ip == "loonbao":
-            # 龍寶：真实鼠标移动/点击进入摸鼠状态时，桌面滑鼠道具随真实光标移动，
-            # 手始终按在移动后的滑鼠上；未摸鼠/正在打字时回固定共享位。
-            mouse_follow = (bool(getattr(self, "_mouse_active", False))
-                            and not getattr(self, "_typing_active", False))
+            # 龍寶：真实鼠标移动/点击进入摸鼠状态时，桌面滑鼠道具随真实光标移动；
+            # 摸鼠与打字可同时进行（滑鼠手持续操作 + 另一只手单手握全键盘）。
+            mouse_follow = bool(getattr(self, "_mouse_active", False))
             if not mouse_follow:
                 self.mouse_prop_pos = {"x": dx, "y": dy}
                 return

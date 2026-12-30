@@ -1,4 +1,12 @@
-# 阿蜥桌寵 V2.6.17 · 龍寶 v12（阿蜥同款連續蒙皮手臂／抱頭動畫／語音復述舉牌）／共享核心
+# 阿蜥桌寵 V2.6.17 · 龍寶 v13（小手掌抱頭／晃兩圈恢復／關鍵幀骨骼打字手臂／語音復述舉牌）／共享核心
+
+> **2026-12-30 更新（龍寶 v13 · 共享核心）：**
+> - **打字手臂改為關鍵幀兩段骨骼變形（共享 `rig.keyframe_bone_limb`）**：肩膀錨點下移至身體兩側中段（`meta.arms.*.shoulder` 由 y=946 降到 y=1035 並外移），一隻手臂只有「固定肩 → 手腕」單一筆直骨骼，**沒有中間肘／肩關節節點**，不再扭曲成麵條；手掌為第二段剛性骨骼，維持 0.86 不放大、不拉伸，按鍵只彎對應手指。肩根 7px 柔化融入身體底色，不再出現硬切面。
+> - **單鍵只出一隻手＋滑鼠手持續操作**：按一下鍵盤只由歸屬側單手按下，另一手握在腿上休息；若滑鼠正在移動，滑鼠手持續控鼠，另一手單手可跨全盤按任意鍵（左右半區限制只在一般打字時生效）。
+> - **頭暈改為緊湊小手掌抱頭**：重畫左右手臂素材 `arm_left_hug.png` / `arm_right_hug.png`（`meta.json` 新增 `variants.hug`），手掌不再張開手指、不再像舉手；手掌鏡像朝內貼住脑袋兩側。
+> - **身體連同腦袋晃兩圈才恢復**：手臂舉起後身體與頭一起按橢圓軌跡順時針／逆時針完整晃兩圈（左右擺 ±5.5°、上下浮動 4px），約 1.86 秒後自動回正恢復正常；一次搖晃觸發一次，不再無限單擺或持續續期。
+> - **保留 v12 全部能力**：語音復述上次舉牌（所有 IP 共用）、Windows `pythonw` 無黑框啟動。
+> - 回歸：`_test_loonbao_idle.py`、`_test_typing_single_hand.py`、`_test_user_arms.py`、`acceptance_loonbao_expr.py` PASS 40/40、`check_package.py` 0 failures。
 
 > **2026-12-30 更新（龍寶 v12 · 共享核心）：**
 > - **打字手臂改成阿蜥同款連續蒙皮**：整條手臂一張連續紋理（`rig.skin_user_limb`），肩根像素鎖定不漂移、按鍵時手臂平滑無明顯肘關節、手掌保持原形不放大（0.86）並逐指彎曲；左右手依真實鍵盤半區分鍵（KeyJ/KeyF/KeyK/KeyG/KeyH/KeyD/Enter）。
@@ -24,7 +32,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_v12.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_v13.zip`
 
 **Windows（三步）**
 

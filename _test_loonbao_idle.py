@@ -141,8 +141,8 @@ class IdleLogicTests(unittest.TestCase):
         dx, dy, scale = -28.3, 103.6, 0.1718
         meta = json.loads((ROOT / 'assets/ips/loonbao/meta.json').read_text(encoding='utf-8'))
         st = loonbao_ip._assets(315, 386, 255)
-        # Axi-style continuous skin: fixed shoulder, wrist follows T - hand_len*dir(angle),
-        # palm stays rigid; exactly ONE inverse-resample call per arm (no cut segments).
+        # Keyframe two-bone skin: fixed lowered shoulder -> straight arm bone
+        # -> rigid hand bone (no elbow / middle joint node), one resample call.
         for side, T in [('left', (73.0, 347.0)), ('right', (137.0, 347.0)),
                         ('left', (121.0, 347.0)), ('right', (180.0, 352.0))]:
             tv = meta['arms'][side]['variants']['type']
@@ -162,20 +162,19 @@ class IdleLogicTests(unittest.TestCase):
             self.assertAlmostEqual(g['wrist'][0], T[0] - math.sin(math.radians(angle)) * hand_len, places=6)
             self.assertAlmostEqual(g['wrist'][1], T[1] - math.cos(math.radians(angle)) * hand_len, places=6)
             calls = []
-            def fake_skin(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                          hand_scale, bend, ang, quality, flex, root_pin=0.0):
-                calls.append((shoulder, wrist, side_sign, presses, ang, root_pin, hand_scale))
+            def fake_bone(src, centers, m, shoulder, wrist, side_sign, presses, kx,
+                          hand_scale, ang, quality, flex):
+                calls.append((shoulder, wrist, side_sign, presses, ang, hand_scale, kx))
                 return np.zeros((8, 8, 4), dtype=np.uint8), (0.0, 0.0, 8.0, 8.0)
-            with patch.object(loonbao_ip.rig, 'skin_user_limb', side_effect=fake_skin):
+            with patch.object(loonbao_ip.rig, 'keyframe_bone_limb', side_effect=fake_bone):
                 pm = QPixmap(315, 386)
                 p = QPainter(pm)
                 loonbao_ip._draw_type_arm(p, st, st['arms'][side], side, dx, dy, scale, S, T,
                                           press=0.8, code=('KeyJ' if side == 'left' else 'KeyF'))
                 p.end()
             self.assertEqual(len(calls), 1)
-            cs, cw, side_sign, presses, ang, root_pin, hsc = calls[0]
+            cs, cw, side_sign, presses, ang, hsc, kx = calls[0]
             self.assertEqual(cs, S)
-            self.assertEqual(root_pin, 1.0)  # fixed shoulder-root tangent
             self.assertAlmostEqual(hsc, loonbao_ip._TYPE_HAND_SCALE)
             self.assertAlmostEqual(cw[0], g['wrist'][0], places=5)
             self.assertAlmostEqual(cw[1], g['wrist'][1], places=5)
@@ -183,6 +182,10 @@ class IdleLogicTests(unittest.TestCase):
             self.assertEqual(len(presses), 3)
             self.assertEqual(sum(1 for x in presses if x > 0.79), 1)
             self.assertAlmostEqual(ang, angle, places=5)
+            self.assertAlmostEqual(kx, scale)
+        # Shoulder was lowered from the old neck-side y=946 to mid-torso.
+        for side in ('left', 'right'):
+            self.assertGreaterEqual(meta['arms'][side]['shoulder'][1], 1030)
 
     def test_assets_exist_with_three_finger_hand_and_thumb(self):
         base = ROOT / 'assets/ips/loonbao'
@@ -331,45 +334,66 @@ class IdleSceneTests(unittest.TestCase):
         self.assertGreater(int((arr[..., 3] > 50).sum()), 5000)
         self.assertEqual(resolve(p, 1000.5)['scene'], 'typing')
 
-    def test_typing_shoulder_socket_is_pinned_across_keys(self):
-        """Same shoulder pixels for far-apart keys; smooth arm, no joint bulge."""
+    def test_typing_keyframe_bone_fixed_shoulder_no_mid_joint(self):
+        """Keyframe bones: shoulder anchor fixed, straight arm bone, small hand."""
         st = loonbao_ip._assets(315, 386, 255)
         dx, dy, scale = -28.3, 103.6, 0.1718
         for side, targets in [('left', [(73, 347), (121, 347), (95, 342)]),
                               ('right', [(137, 347), (180, 347), (155, 352)])]:
             A = st['arms'][side]
             S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
-            imgs = []
+            anchors = []
             for T in targets:
                 im = QImage(315, 386, QImage.Format_RGBA8888)
                 im.fill(0)
                 p = QPainter(im)
-                loonbao_ip._draw_type_arm(p, st, A, side, dx, dy, scale, S, T,
-                                          press=0.6, code='KeyJ' if side == 'left' else 'KeyF')
+                from unittest.mock import patch
+                seen = []
+                orig = loonbao_ip.rig.keyframe_bone_limb
+                def spy(src, centers, m, shoulder, wrist, side_sign, presses, kx,
+                        hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22):
+                    seen.append((tuple(shoulder), float(hand_scale)))
+                    return orig(src, centers, m, shoulder, wrist, side_sign, presses, kx,
+                                hand_scale, angle, quality, finger_flex)
+                with patch.object(loonbao_ip.rig, 'keyframe_bone_limb', side_effect=spy):
+                    loonbao_ip._draw_type_arm(p, st, A, side, dx, dy, scale, S, T,
+                                              press=0.6, code='KeyJ' if side == 'left' else 'KeyF')
                 p.end()
+                self.assertEqual(len(seen), 1)
+                anchors.append(seen[0][0])
+                self.assertAlmostEqual(seen[0][1], loonbao_ip._TYPE_HAND_SCALE)
                 arr = np.frombuffer(im.constBits(), dtype=np.uint8).reshape(386, 315, 4).copy()
-                imgs.append(arr)
-            x0, y0 = int(S[0] - 12), int(S[1] - 3)
-            cap = [im[y0:y0 + 13, x0:x0 + 24, 3].astype(float) for im in imgs]
-            self.assertGreater(int((cap[0] > 50).sum()), 60)
-            for c in cap[1:]:
-                # alpha difference averaged over the socket patch must stay tiny
-                self.assertLess(float(np.mean(np.abs(cap[0] - c))), 2.0, side)
+                x0, y0 = int(S[0] - 12), int(S[1] - 3)
+                cap = arr[y0:y0 + 13, x0:x0 + 24, 3]
+                self.assertGreater(int((cap > 50).sum()), 40)
+            # fixed shoulder position across all far-apart keys
+            self.assertTrue(all(a == anchors[0] for a in anchors), side)
+            # shared straight-bone implementation, no elbow/bend arguments
+            import inspect
+            sig = inspect.signature(loonbao_ip.rig.keyframe_bone_limb)
+            self.assertNotIn('bend', sig.parameters)
             # paw scale is deliberately modest (no enlarged hands)
             self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
             self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
 
     def test_dizzy_inner_skin_mirrors_paws_toward_head(self):
         st = loonbao_ip._assets(315, 386, 255)
+        meta = loonbao_ip._load_meta()
         for side in ('left', 'right'):
             outer = st['type_skin'][side]
             inner = st['type_skin_inner'][side]
-            self.assertEqual(inner['src'].shape, outer['src'].shape)
-            self.assertTrue(np.array_equal(inner['src'][:, ::-1], outer['src']))
-            w = outer['w']
+            hug_raw = loonbao_ip._build_type_skin(meta, side, variant='hug')
+            hug_mir = loonbao_ip._build_type_skin(meta, side, mirror=True,
+                                                  variant='hug')
+            # Inner hold uses the compact little-palm art, flipped palm-in.
+            self.assertEqual(inner['src'].shape, hug_mir['src'].shape)
+            self.assertTrue(np.array_equal(inner['src'], hug_mir['src']))
+            self.assertTrue(np.array_equal(inner['src'][:, ::-1], hug_raw['src']))
+            self.assertLess(inner['h'], outer['h'])  # no long spread fingers
+            self.assertEqual(inner['meta']['wrist_row'], 283)
+            w = hug_raw['w']
             self.assertAlmostEqual(inner['meta']['wrist_center'],
-                                   w - 1 - outer['meta']['wrist_center'], places=4)
-            self.assertEqual(len(inner['meta']['finger_centers']), 3)
+                                   w - 1 - hug_raw['meta']['wrist_center'], places=4)
         # Hold angles turn inward: left 158 deg (+22 past up), right 202 deg.
         _, _, a0 = loonbao_ip._dizzy_arm_keyframe('left', 0.0)
         _, _, ah = loonbao_ip._dizzy_arm_keyframe('left', 1.0)
@@ -385,13 +409,19 @@ class IdleSceneTests(unittest.TestCase):
         x1 = min(315, int(st['dx'] + sx1 * st['scale']))
         y0 = max(0, int(st['dy'] + sy0 * st['scale']))
         y1 = min(386, int(st['dy'] + sy1 * st['scale']))
-        base_t = 1000.374  # sin(now*4.2) = +1 -> one sway extreme
-        other_t = base_t + math.pi / 4.2  # opposite sway extreme
+        base_t = 1000.374
         p = base_pet(base_t)
         p.idle_action = 'rest'
         p._loonbao_force_dizzy = True
+        p._loonbao_force_dizzy_raise = 1.0
+        p._loonbao_force_dizzy_phase = 0.0
         left = self._render(p, base_t)
-        right = self._render(p, other_t)
+        p2 = base_pet(base_t)
+        p2.idle_action = 'rest'
+        p2._loonbao_force_dizzy = True
+        p2._loonbao_force_dizzy_raise = 1.0
+        p2._loonbao_force_dizzy_phase = math.pi
+        right = self._render(p2, base_t)
         calm = base_pet(base_t)
         calm.idle_action = 'rest'
         rest = self._render(calm, base_t)
@@ -405,6 +435,68 @@ class IdleSceneTests(unittest.TestCase):
                     - right[y0:y1, x0:x1, :3].astype(int)).sum(-1)
         self.assertGreater(int((ds > 24).sum()), 300)
         self.assertIn('_draw_dizzy_arms(', (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8'))
+
+    def test_single_hand_typing_keeps_other_arm_at_rest(self):
+        p = base_pet(1000.0)
+        p.idle_action = 'rest'
+        p.current = 'type'
+        p._typing_active = True
+        p._mouse_active = False
+        p.mouse_prop_pos = {'x': 0.14, 'y': 0.92}
+        p._type_targets = {
+            'left': {'active': False, 'target': None, 'code': None},
+            'right': {'active': True, 'target': (180.0, 352.0), 'code': 'KeyP'},
+        }
+        p.hand_press = {'left': 0.0, 'right': 0.8}
+        for i in range(10):
+            self._render(p, 1000.0 + i * 0.05)
+        modes = p.__dict__.get('_loonbao_arm_state', {})
+        self.assertEqual(modes.get('right', {}).get('mode'), 'type')
+        self.assertIsNone(modes.get('left', {}).get('mode'))
+
+    def test_mouse_hand_continues_while_other_hand_types(self):
+        p = base_pet(1000.0)
+        p.idle_action = 'rest'
+        p.current = 'type'
+        p._typing_active = True
+        p._mouse_active = True
+        p.mouse_prop_pos = {'x': 0.14, 'y': 0.92}
+        p._type_targets = {
+            'left': {'active': False, 'target': None, 'code': None},
+            'right': {'active': True, 'target': (75.0, 352.0), 'code': 'KeyL'},
+        }
+        p.hand_press = {'left': 0.0, 'right': 0.8}
+        for i in range(14):
+            self._render(p, 1000.0 + i * 0.05)
+        modes = p.__dict__.get('_loonbao_arm_state', {})
+        self.assertEqual(modes.get('left', {}).get('mode'), 'mouse')
+        self.assertEqual(modes.get('right', {}).get('mode'), 'type')
+
+    def test_dizzy_spins_two_circles_then_recovers(self):
+        class _Stub:
+            pass
+        d = _Stub()
+        t0 = 50.0
+        d._loonbao_dizzy_state = {
+            'hold_start': t0,
+            'hold_until': t0 + loonbao_ip._DIZZY_HOLD_SEC,
+        }
+        r = loonbao_ip._DIZZY_RAISE_SEC
+        per = loonbao_ip._DIZZY_TURN_PERIOD
+        p0 = loonbao_ip._dizzy_spin_phase(d, t0)
+        p_lift = loonbao_ip._dizzy_spin_phase(d, t0 + r)
+        p_one = loonbao_ip._dizzy_spin_phase(d, t0 + r + per)
+        p_end = loonbao_ip._dizzy_spin_phase(d, t0 + r + 2 * per)
+        p_after = loonbao_ip._dizzy_spin_phase(d, t0 + r + 3 * per)
+        self.assertAlmostEqual(p0, 0.0, places=6)
+        self.assertAlmostEqual(p_lift, 0.0, places=6)
+        self.assertAlmostEqual(p_one, 2 * math.pi, places=6)
+        self.assertAlmostEqual(p_end, 4 * math.pi, places=6)  # exactly two loops
+        self.assertAlmostEqual(p_after, 4 * math.pi, places=6)  # no endless spin
+        # Hold is finite and ends after both loops finish.
+        self.assertLess(r + 2 * per, loonbao_ip._DIZZY_HOLD_SEC)
+        self.assertGreater(loonbao_ip._DIZZY_HOLD_SEC, 1.5)
+        self.assertLess(loonbao_ip._DIZZY_HOLD_SEC, 2.2)
 
     def test_main_and_config_are_wired(self):
         main_src = (ROOT / 'main.py').read_text(encoding='utf-8')

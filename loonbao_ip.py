@@ -103,15 +103,17 @@ def _qimage_from_premult(arr: np.ndarray) -> QImage:
                   QImage.Format_RGBA8888_Premultiplied).copy()
 
 
-def _build_type_skin(meta: dict, side: str, mirror: bool = False) -> dict:
+def _build_type_skin(meta: dict, side: str, mirror: bool = False,
+                     variant: str = 'type') -> dict:
     """Load the unbroken typing-arm reference texture for Axi-style skinning.
 
     One RGBA texture from shoulder to paw; no cut layers. ``centers`` are the
     measured row centers used to straighten the reference arm along its bone
     chain at runtime. ``mirror`` builds the inner-facing hold-head variant:
     the same paw flipped so the palm curls toward the head instead of outward.
+    ``variant='hug'`` uses the compact little-palm art (no spread fingers).
     """
-    tv = meta['arms'][side]['variants']['type']
+    tv = meta['arms'][side]['variants'][variant]
     full = np.array(Image.open(_IP_DIR / tv['file']).convert('RGBA'))
     bx0, by0, bx1, by1 = tv['bbox']
     arr = full[by0:by1, bx0:bx1].copy()
@@ -241,8 +243,8 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
                  'right': _build_arm_texture(meta, 'right')},
         'type_skin': {'left': _build_type_skin(meta, 'left'),
                       'right': _build_type_skin(meta, 'right')},
-        'type_skin_inner': {'left': _build_type_skin(meta, 'left', mirror=True),
-                            'right': _build_type_skin(meta, 'right', mirror=True)},
+        'type_skin_inner': {'left': _build_type_skin(meta, 'left', mirror=True, variant='hug'),
+                            'right': _build_type_skin(meta, 'right', mirror=True, variant='hug')},
         'arm_pix': {
             'left': {'rest': full_pm('arm_left'),
                      'mouse': full_pm('arm_left_mouse'),
@@ -973,6 +975,7 @@ def _rot_vec(v, deg):
 _TYPE_ELBOW_OUT_PX = 16.0   # dizzy hold-head elbow bend (rounded, not typing)
 _TYPE_SKIN_QUALITY = 2
 _TYPE_HAND_SCALE = 0.86     # paw scale kept modest (never enlarged vs body)
+_TYPE_SHOULDER_FADE_PX = 7.0  # soft blend of arm root into body fill (no cut cap)
 
 
 def _type_arm_pose(S, T, hand_len, angle_deg):
@@ -984,6 +987,30 @@ def _type_arm_pose(S, T, hand_len, angle_deg):
                   float(T[1] - math.cos(a) * hand_len)),
         'angle': float(angle_deg),
     }
+
+
+def _type_contact_offset(st: dict, side: str, code: str | None,
+                         angle_deg: float, scale: float,
+                         hand_scale: float | None = None) -> tuple[float, float]:
+    """Lateral offset from palm-tip centre to the selected digit's real tip.
+
+    The palm texture's three finger lobes sit at different x positions, so
+    aiming the palm centre at a keycap would let the chosen finger land beside
+    it. Subtracting this offset from the palm target (``K - offset``) puts the
+    pressing finger tip exactly on the key centre.
+    """
+    if not code:
+        return 0.0, 0.0
+    sk = (st.get('type_skin') or {}).get(side) or {}
+    meta = sk.get('meta') or {}
+    fcs = meta.get('finger_centers') or []
+    if not fcs:
+        return 0.0, 0.0
+    fi = _type_finger_index(code, side, len(fcs))
+    hs = _TYPE_HAND_SCALE if hand_scale is None else float(hand_scale)
+    off = (float(fcs[fi]) - float(meta.get('wrist_center', 0.0))) * float(scale) * hs
+    a = math.radians(float(angle_deg))
+    return off * math.cos(a), -off * math.sin(a)
 
 
 def _type_finger_index(code, side, n):
@@ -1003,13 +1030,14 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
                    code: str | None = None, angle_deg: float | None = None,
                    bend_px: float | None = None, finger_flex: float = 0.20,
                    hand_scale: float | None = None, pin_root: bool = True,
-                   skin: dict | None = None) -> None:
-    """Draw the reference typing arm as ONE continuous Axi-skinned mesh.
+                   skin: dict | None = None, keyframe_bone: bool = True) -> None:
+    """Draw the reference typing arm as one skinned bone chain.
 
-    Same pipeline as Axi's ``_draw_skinned_arms`` / ``rig.skin_user_limb``:
-    fixed shoulder root, quadratic shoulder->elbow->wrist chain, per-finger
-    flex baked into the hand rows, then a single inverse-resample pass. There
-    are no cut layers, so no joint can tear or leave a seam.
+    Typing (default) uses the shared keyframe two-bone deformation
+    (``rig.keyframe_bone_limb``): straight fixed-shoulder arm bone with no
+    elbow/middle joint, rigid un-enlarged hand bone, finger press flex baked
+    into the hand texture. ``keyframe_bone=False`` keeps the curved rig for
+    the dizzy hold-head pose.
     """
     sk = skin if skin is not None else (st.get('type_skin') or {}).get(side)
     if not sk:
@@ -1032,12 +1060,32 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
     if bend_px is None:
         bend_px = -_TYPE_ELBOW_OUT_PX
     side_sign = 1 if side == 'left' else -1
-    out, rect = rig.skin_user_limb(
-        sk['src'], sk['centers'], meta, pose['S'], pose['wrist'], side_sign,
-        presses, kx, hand_scale, float(bend_px), pose['angle'],
-        _TYPE_SKIN_QUALITY, float(finger_flex), 1.0 if pin_root else 0.0)
-    img = _qimage_from_premult(out)
+    if keyframe_bone:
+        out, rect = rig.keyframe_bone_limb(
+            sk['src'], sk['centers'], meta, pose['S'], pose['wrist'],
+            side_sign, presses, kx, hand_scale, pose['angle'],
+            _TYPE_SKIN_QUALITY, float(finger_flex))
+    else:
+        out, rect = rig.skin_user_limb(
+            sk['src'], sk['centers'], meta, pose['S'], pose['wrist'], side_sign,
+            presses, kx, hand_scale, float(bend_px), pose['angle'],
+            _TYPE_SKIN_QUALITY, float(finger_flex), 1.0 if pin_root else 0.0)
     rx, ry, rw, rh = rect
+    if keyframe_bone and _TYPE_SHOULDER_FADE_PX > 0.01:
+        # Soft root fade just below the fixed shoulder anchor: the flat cut
+        # top of the reference sleeve dissolves into the body fill instead of
+        # showing a hard cap/joint line while the arm bone rotates.
+        sx, sy = pose['S']
+        wx, wy = pose['wrist']
+        bv = (wx - sx, wy - sy)
+        bl = max(1e-3, math.hypot(*bv))
+        yy, xx = np.mgrid[0:int(out.shape[0]), 0:int(out.shape[1])]
+        proj = ((xx + rx - sx) * bv[0] + (yy + ry - sy) * bv[1]) / bl
+        u = np.clip(proj / float(_TYPE_SHOULDER_FADE_PX), 0.0, 1.0)
+        fade = u * u * (3.0 - 2.0 * u)
+        out = np.ascontiguousarray(
+            (out.astype(np.float32) * fade[..., None]).astype(np.uint8))
+    img = _qimage_from_premult(out)
     p.drawImage(QRectF(float(rx), float(ry), float(rw), float(rh)),
                 img, QRectF(img.rect()))
 
@@ -1128,26 +1176,23 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     type_code = None
     idle_tinfo = None
     if typing_pose:
-        mode = 'type'
         tinfo = (getattr(pet, '_type_targets', None) or {}).get(side)
         if tinfo and tinfo.get('active') and tinfo.get('target'):
+            mode = 'type'
             target = tinfo['target']
             type_code = tinfo.get('code')
-        else:
-            target = _home_key_target(pet, st, side)
-            type_code = 'KeyJ' if side == 'left' else 'KeyF'
-        hp = getattr(pet, 'hand_press', None)
-        if isinstance(hp, dict):
-            try:
-                press = max(0.0, min(1.0, float(hp.get(side, 0.0) or 0.0)))
-            except Exception:
-                press = 0.0
-        if press <= 0.001 and tinfo:
-            try:
-                press = max(0.0, min(1.0, float(tinfo.get('press', 0.0) or 0.0)))
-            except Exception:
-                press = 0.0
-    elif (P.get('idle_type_targets') or {}).get(side):
+            hp = getattr(pet, 'hand_press', None)
+            if isinstance(hp, dict):
+                try:
+                    press = max(0.0, min(1.0, float(hp.get(side, 0.0) or 0.0)))
+                except Exception:
+                    press = 0.0
+            if press <= 0.001:
+                try:
+                    press = max(0.0, min(1.0, float(tinfo.get('press', 0.0) or 0.0)))
+                except Exception:
+                    press = 0.0
+    if mode is None and (P.get('idle_type_targets') or {}).get(side):
         idle_tinfo = P['idle_type_targets'][side]
         if idle_tinfo.get('active') and idle_tinfo.get('target'):
             mode = 'type'
@@ -1157,7 +1202,8 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
                 press = max(0.0, min(1.0, float(idle_tinfo.get('press', 0.0) or 0.0)))
             except Exception:
                 press = 0.0
-    elif mouse_side == side and mouse_pt is not None and mouse_w > 0.02:
+    if (mode is None and mouse_side == side and mouse_pt is not None
+            and mouse_w > 0.02):
         mode = 'mouse'
         target = mouse_pt
 
@@ -1201,14 +1247,17 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     # skinned arm from the fixed shoulder to the real key target; finger press
     # flexes the matching front lobe on the same texture. wgt blends the aim
     # from the resting fingertip so the arm lifts off naturally.
-    T = _win_to_local(xf, (state['x'], state['y']))
-    T = (rest_win[0] + (T[0] - rest_win[0]) * wgt,
-         rest_win[1] + (T[1] - rest_win[1]) * wgt)
+    K = _win_to_local(xf, (state['x'], state['y']))
+    K = (rest_win[0] + (K[0] - rest_win[0]) * wgt,
+         rest_win[1] + (K[1] - rest_win[1]) * wgt)
     dip = 1.8 * press * wgt
     if dip > 0.005:
-        T = (T[0], T[1] + dip)
+        K = (K[0], K[1] + dip)
+    ang = max(-8.0, min(8.0, (K[0] - S[0]) * 0.18))
+    ox, oy = _type_contact_offset(st, side, type_code, ang, scale)
+    T = (K[0] - ox, K[1] - oy)
     _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=press,
-                   code=type_code)
+                   code=type_code, angle_deg=ang)
     p.restore()
 
 
@@ -1248,13 +1297,27 @@ def _expr_pm(st: dict, name: str):
     return pm
 
 
+_DIZZY_RAISE_SEC = 0.42
+_DIZZY_TURN_PERIOD = 0.58
+_DIZZY_TURNS = 2.0
+_DIZZY_SPIN_SEC = _DIZZY_TURN_PERIOD * _DIZZY_TURNS
+_DIZZY_HOLD_SEC = _DIZZY_RAISE_SEC + _DIZZY_SPIN_SEC + 0.28
+_DIZZY_SWAY_DEG = 5.5
+_DIZZY_BOB_PX = 4.0
+
+
 def _dizzy_state(pet, now: float) -> tuple[bool, float]:
-    """Mouse shaken continuously for >3s -> spun-out expression for a while."""
+    """Mouse shaken continuously for >3s -> two-loop spun-out episode."""
     state, dt = _dt_state(pet, '_loonbao_dizzy_state', now)
     if getattr(pet, '_loonbao_force_dizzy', False):
         state['shake_t'] = 3.2
         state['hold_until'] = now + 1.0
         return True, 1.0
+    hold_until = state.get('hold_until', 0.0)
+    if hold_until and now >= hold_until and state.get('shake_t', 0.0) >= 3.0:
+        # One finite episode = raise + two full loops + settle. Afterwards the
+        # pet returns to normal and needs another full 3s shake to trigger.
+        state['shake_t'] = 0.0
     cur = QCursor.pos()
     pos = (float(cur.x()), float(cur.y()))
     last = state.get('pos')
@@ -1265,17 +1328,25 @@ def _dizzy_state(pet, now: float) -> tuple[bool, float]:
     if moving:
         state['shake_t'] = state.get('shake_t', 0.0) + dt
         state['last_move'] = now
-        if state['shake_t'] >= 3.0:
-            if now >= state.get('hold_until', 0.0):
-                state['hold_start'] = now  # keyframe 0 of the raised-arms hold
-            state['hold_until'] = now + 1.6
+        if state['shake_t'] >= 3.0 and now >= state.get('hold_until', 0.0):
+            state['hold_start'] = now  # keyframe 0 of the raised-arms hold
+            state['hold_until'] = now + _DIZZY_HOLD_SEC
     elif now - state.get('last_move', now) > 0.30:
         state['shake_t'] = 0.0
     on = now < state.get('hold_until', 0.0)
-    if not on and state.get('shake_t', 0.0) >= 3.0:
-        # hold expired -> reset so it needs another full 3s shake
-        state['shake_t'] = 0.0
     return bool(on), float(rig.smoothstep(max(0.0, min(1.0, (state.get('hold_until', 0.0) - now) / 0.25))))
+
+
+def _dizzy_spin_phase(pet, now: float) -> float:
+    """0..4π: two full circular wobbles after the arms finish raising."""
+    if getattr(pet, '_loonbao_force_dizzy', False):
+        return float(getattr(pet, '_loonbao_force_dizzy_phase', 0.0))
+    state = pet.__dict__.get('_loonbao_dizzy_state') or {}
+    start = state.get('hold_start')
+    if start is None:
+        return 0.0
+    u = max(0.0, min(1.0, (now - float(start) - _DIZZY_RAISE_SEC) / _DIZZY_SPIN_SEC))
+    return u * _DIZZY_TURNS * 2.0 * math.pi
 
 
 def _expression_state(pet, st: dict, now: float, dozing: bool, sleep_deep: float,
@@ -1352,9 +1423,10 @@ def _scene_params(pet, st: dict, now: float):
     if dozing:
         sway_deg += _SLEEP_TILT_DEG * sleep_deep
 
-    # Reach-to-mouse keyframes: only while mouse moves and hands aren't typing.
+    # Reach-to-mouse keyframes: mouse hand stays on the moving mouse even
+    # while the other single hand is typing the whole keyboard.
     mouse_pt, mouse_side, lean_dir = _mouse_target(pet, st)
-    mouse_ok = bool(mouse and not typing_pose and not idle_typing_active
+    mouse_ok = bool(mouse and not idle_typing_active
                     and idle_crossed_w < 0.5 and not signing and not dozing)
     mouse_w = _mouse_pose(pet, now, mouse_ok)
     lean_px = 0.0
@@ -1402,8 +1474,10 @@ def _scene_params(pet, st: dict, now: float):
     dizzy, dizzy_w = _dizzy_state(pet, now)
     dizzy_raise = 1.0
     if dizzy_w > 0.01 and not dozing:
-        # Gentle left-right woozy sway; the whole body + head follow together.
-        sway_deg += math.sin(now * 4.2) * 2.8 * dizzy_w
+        # Two full circular wobbles of body + head together, then settle upright.
+        phase = _dizzy_spin_phase(pet, now)
+        sway_deg += math.sin(phase) * _DIZZY_SWAY_DEG * dizzy_w
+        nod_px += (math.cos(phase) - 1.0) * _DIZZY_BOB_PX * dizzy_w
         if getattr(pet, '_loonbao_force_dizzy', False):
             dizzy_raise = max(0.0, min(1.0, float(
                 getattr(pet, '_loonbao_force_dizzy_raise', 1.0))))
@@ -1412,9 +1486,11 @@ def _scene_params(pet, st: dict, now: float):
             start = stt.get('hold_start')
             if start is not None:
                 dizzy_raise = float(rig.smoothstep(max(0.0, min(
-                    1.0, (now - float(start)) / 0.42))))
+                    1.0, (now - float(start)) / _DIZZY_RAISE_SEC))))
     P['dizzy'] = dizzy
     P['dizzy_w'] = dizzy_w
+    P['sway_deg'] = sway_deg
+    P['nod_px'] = nod_px
     # Exit fades dw 1->0; fold it into raise so the same keyframe rig lowers
     # the paws smoothly back to rest instead of freezing then popping.
     P['dizzy_raise'] = dizzy_raise * dizzy_w
@@ -1811,23 +1887,24 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
 
 _DIZZY_TIP_SRC = {'left': (482.0, 594.0), 'right': (1054.0, 594.0)}
 _DIZZY_INWARD_DEG = 22.0
+_DIZZY_PALM_TAIL = 67.0
 
 
-def _dizzy_arm_keyframe(side, t):
+def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL):
     """Wrist path + wrist angle keyframes for raising both paws to the head.
 
     The wrist swings outward around the shoulder while the palm rotates the
     SAME direction (left: via outward-left, right: via outward-right), so the
     palm never folds back over the forearm and the continuous skin mesh cannot
-    crease or streak mid-raise. At hold the wrists turn inward so the paws
-    cup the head sides, palms facing inward.
+    crease or streak mid-raise. At hold the wrists turn inward so the compact
+    little palms cup the head sides, palms facing inward.
     Returns (wrist_x, wrist_y, angle_deg) in canvas source pixels.
     """
     u = max(0.0, min(1.0, float(t)))
     sign = -1.0 if side == 'left' else 1.0
     rest_tip = (578.0, 1231.0) if side == 'left' else (965.0, 1230.0)
     hold_tip = _DIZZY_TIP_SRC[side]
-    tail = 101.0  # sleeve wrist -> middle fingertip, reference canvas px
+    tail = float(tail)  # sleeve wrist -> palm tip, reference canvas px
     hold_ang = sign * (180.0 + _DIZZY_INWARD_DEG)
     ha_rad = math.radians(hold_ang)
     hold_wrist = (hold_tip[0] - math.sin(ha_rad) * tail,
@@ -1858,7 +1935,7 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         return
     raise_w = max(0.0, min(1.0, float(P.get('dizzy_raise', 1.0))))
     p.save()
-    _apply_waist_rigid(p, st, _lean_angle(st, P), 0.0)
+    _apply_waist_rigid(p, st, _lean_angle(st, P), float(P.get('nod_px') or 0.0))
     p.setOpacity(a)
     dx, dy, scale = st['dx'], st['dy'], st['scale']
     for side in ('left', 'right'):
@@ -1870,7 +1947,7 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         inner = st.get('type_skin_inner') or {}
         sk = inner.get(side) or (st.get('type_skin') or {}).get(side) or {}
         tail = float(sk.get('h', 385) - 1 - int((sk.get('meta') or {}).get('wrist_row', 283)))
-        wx, wy, angle = _dizzy_arm_keyframe(side, raise_w)
+        wx, wy, angle = _dizzy_arm_keyframe(side, raise_w, tail=tail)
         ar = math.radians(angle)
         # Fingertip target derived from the keyframed wrist + palm direction.
         tcx = wx + math.sin(ar) * tail
@@ -1879,7 +1956,8 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=0.0,
                        code=None, angle_deg=angle,
                        bend_px=-_TYPE_ELBOW_OUT_PX, finger_flex=0.0,
-                       hand_scale=1.0, pin_root=False, skin=sk)
+                       hand_scale=1.0, pin_root=False, skin=sk,
+                       keyframe_bone=False)
     p.restore()
 
 
