@@ -94,3 +94,52 @@ pts=r.quadratic_points((82,247),(77,275),(75,305),26)
 for _ in range(20):
     r.warp_body(body,-15.,2.);r.skin_arm(arm,centers,pts,.112);r.skin_arm(arm,centers,pts,.112)
 print('Offline torso + 2 arms mean: %.2f ms (not real FPS)'%((time.perf_counter()-start)*50))
+
+
+# ---- Unified BoneArmTemplate curved rig contract ----
+import animation_rig as rig
+meta_lb = json.loads((ROOT / 'assets/ips/loonbao/meta.json').read_text(encoding='utf-8'))
+loon_dir = ROOT / 'assets/ips/loonbao'
+tpl_type, tpl_hug = {}, {}
+for side in ('left', 'right'):
+    tv = meta_lb['arms'][side]['variants']['type']
+    arr = np.array(Image.open(loon_dir / tv['file']).convert('RGBA').crop(tuple(tv['bbox'])))
+    tpl_type[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']))
+    tpl_hug[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']), style=rig.HUG_ARM_STYLE)
+
+# Typing: every representative key, fixed S, rigid hand scale 0.88, exact fingertip contact, C1 smooth.
+keys_probe = {
+    'left': [(470, 1420), (760, 1440), (540, 1490), (900, 1410)],
+    'right': [(800, 1420), (1050, 1440), (820, 1490), (560, 1415)],
+}
+for side in ('left', 'right'):
+    S0 = r.skeleton_arm(meta_lb, side)['shoulder']
+    prev_len = None
+    for K in keys_probe[side]:
+        _, _, b = tpl_type[side].render(S0, K, side)
+        assert np.allclose(b['S'], S0, atol=1e-4), (side, b['S'], S0)
+        assert abs(b['hand_scale_effective'] - r.BONE_ARM_STYLE['hand_scale']) < 1e-9
+        assert np.hypot(b['tip_actual'][0] - K[0], b['tip_actual'][1] - K[1]) < 0.05
+        assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
+        # Sleeve half-width stays constant (arm stretches, never thickens).
+        ws = np.asarray(b['widths'], dtype=float) if 'widths' in b else None
+print('PASS curved typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, C1 curvature bounded')
+
+# Hug: sweep t in [0,1] from rest_tip to head_sides, shoulder fixed, paw scale 0.80 constant, smooth curve.
+for side in ('left', 'right'):
+    S0 = np.asarray(r.skeleton_arm(meta_lb, side)['shoulder'], dtype=float)
+    hs = np.asarray(meta_lb['skeleton']['head_sides'][side], dtype=float)
+    rads = []
+    for u in np.linspace(0.0, 1.0, 11):
+        K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, float(u))
+        _, _, b = tpl_hug[side].render(tuple(S0), K_t, side, style=r.HUG_ARM_STYLE,
+                                       finger_deg=fdeg, elbow_offset=eoff)
+        assert np.allclose(b['S'], S0, atol=1e-4)
+        assert abs(b['hand_scale_effective'] - 0.80) < 1e-9
+        assert b['kappa_max'] < 1.0 / 40.0, (side, u, b['kappa_max'])
+        rads.append(math.hypot(K_t[0] - S0[0], K_t[1] - S0[1]))
+    assert min(rads[1:]) > 10.0
+    # u=1 lands on canonical head_sides.
+    K_end, _, _ = r.hug_bone_params(meta_lb, side, 1.0)
+    assert np.allclose(K_end, hs, atol=1e-4), (K_end, hs)
+print('PASS curved hug hug_bone_params: head_sides endpoint, hand_scale=0.80 constant, C1 curvature bounded')

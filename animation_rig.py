@@ -319,23 +319,37 @@ def hide_limb_root_in_mask(out, rect, shoulder, wrist, cover_mask, dx, dy, kx,
         return out
     rx, ry, rw, rh = rect
     # ``out`` is supersampled (quality q) while rect is in window pixels.
-    qx = max(1e-5, float(out.shape[1]) / max(1e-5, float(rw)))
-    qy = max(1e-5, float(out.shape[0]) / max(1e-5, float(rh)))
+    oh, ow = out.shape[:2]
+    qx = max(1e-5, float(ow) / max(1e-5, float(rw)))
+    qy = max(1e-5, float(oh) / max(1e-5, float(rh)))
     sx, sy = float(shoulder[0]), float(shoulder[1])
     bvx, bvy = float(wrist[0]) - sx, float(wrist[1]) - sy
     bl = max(1e-3, math.hypot(bvx, bvy))
-    yy, xx = np.mgrid[0:int(out.shape[0]), 0:int(out.shape[1])].astype(np.float32)
-    wx = rx + (xx + 0.5) / qx
-    wy = ry + (yy + 0.5) / qy
-    proj = ((wx - sx) * bvx + (wy - sy) * bvy) / bl
+    # 1D separable coords + active-row crop: only the shoulder neighbourhood
+    # near ``fade_px`` can have zone > 0, so never rasterize the far sleeve.
+    xs = (np.arange(ow, dtype=np.float32) + np.float32(0.5)) / np.float32(qx)
+    ys = (np.arange(oh, dtype=np.float32) + np.float32(0.5)) / np.float32(qy)
+    wx1 = (np.float32(rx) + xs).astype(np.float32)
+    wy1 = (np.float32(ry) + ys).astype(np.float32)
+    # Conservative upper bound per row of max proj across columns.
+    wx2_full_min = float(min((wx1[0] - sx) * bvx, (wx1[-1] - sx) * bvx)) / bl
+    wy2_proj = ((wy1 - sy) * bvy) / bl
+    active_y = np.nonzero(wy2_proj + wx2_full_min < float(fade_px))[0]
+    if active_y.size == 0:
+        return out
+    y0, y1 = int(active_y[0]), int(active_y[-1]) + 1
+    wx_a = wx1[None, :]
+    wy_a = wy1[y0:y1][:, None]
+    proj = ((wx_a - sx) * bvx + (wy_a - sy) * bvy) / bl
     u = np.clip(1.0 - proj / float(fade_px), 0.0, 1.0)
     zone = u * u * (3.0 - 2.0 * u)
     mh, mw = cover_mask.shape[:2]
-    bx = np.clip(np.rint((wx - dx) / max(1e-5, float(kx))).astype(int), 0, mw - 1)
-    by = np.clip(np.rint((wy - dy) / max(1e-5, float(kx))).astype(int), 0, mh - 1)
-    keep = 1.0 - zone * cover_mask[by, bx].astype(np.float32)
-    return np.ascontiguousarray(
-        (out.astype(np.float32) * keep[..., None]).astype(np.uint8))
+    bx = np.clip(np.rint((wx1 - dx) / max(1e-5, float(kx))).astype(int), 0, mw - 1)
+    by = np.clip(np.rint((wy1[y0:y1] - dy) / max(1e-5, float(kx))).astype(int), 0, mh - 1)
+    keep = 1.0 - zone * cover_mask[by[:, None], bx[None, :]].astype(np.float32)
+    res = out.copy()
+    res[y0:y1] = (out[y0:y1].astype(np.float32) * keep[..., None]).astype(np.uint8)
+    return np.ascontiguousarray(res)
 
 
 def tongue_contact_texture(src, root, tips, thickness=9.5, quality=2, extension=1.):
@@ -480,3 +494,607 @@ def whistle_three_points(cx, cy, scale=1.0, samples_per_seg=28):
             out.append((x, y))
     out.append(pts[-1])
     return out
+
+
+# ---------------------------------------------------------------------------
+# Shared unified two-bone arm rig: fixed shoulder -> elbow anchor -> wrist -> paw
+# ---------------------------------------------------------------------------
+# All IPs share these anchors and proportions; each IP only supplies its own
+# canonical meta.skeleton shoulder, wrist row and original arm texture.
+BONE_ARM_STYLE = {
+    'hand_scale': 0.88,            # fixed rigid paw scale (never scaled by key distance)
+    'sleeve_scale': 0.88,          # fixed cross-section scale (length only extends)
+    'elbow_out_src': 20.0,         # canonical elbow lateral offset from shoulder (outward)
+    'elbow_down_src': 176.0,       # canonical elbow vertical drop below shoulder
+    'elbow_pull_x': 0.05,          # gentle elbow follow toward wrist (fraction)
+    'elbow_pull_y': 0.04,
+    'elbow_pull_max_x_src': 16.0,  # bounded excursion: elbow stays outside on body side
+    'elbow_pull_max_y_src': 10.0,
+    'palm_max_tilt_deg': 11.0,     # fingers always point downward within +/-11 deg of vertical
+    'palm_tilt_gain': 0.045,       # gentle aim of fingers from shoulder to key (deg per src px)
+    'wrist_dir_blend': 0.85,       # wrist end tangent aligns with palm/finger axis (zero cuff step)
+    'cuff_overlap_src': 20.0,      # sleeve extends past wrist pivot inside opaque paw cuff (hidden)
+    'press_dip_src': 8.0,          # rigid wrist tap dip at full key press (src px, no deformation)
+    'root_fade_src': 0.0,          # root fade handled by IP torso-yellow mask (hide_limb_root_in_mask)
+    'handle_ratio': 0.33,          # bezier handle fraction for C1 smooth elbow/wrist curves
+    'sample_step_src': 3.0,        # arc-length spacing of sleeve cross sections (src px)
+}
+
+
+def _bstyle(style=None):
+    if not style:
+        return dict(BONE_ARM_STYLE)
+    out = dict(BONE_ARM_STYLE)
+    out.update(style)
+    return out
+
+
+def angle_from_down_deg(v):
+    """Angle of vector v=(x, y) measured from straight down (0,1); positive = screen-right."""
+    return math.degrees(math.atan2(float(v[0]), float(v[1])))
+
+
+def rot_from_down(deg):
+    """Orthogonal matrix adding deg to angle_from_down: R @ (0,L) = (L*sin, L*cos)."""
+    a = math.radians(float(deg))
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, s], [-s, c]], dtype=np.float64)
+
+
+def _unit(v):
+    v = np.asarray(v, dtype=np.float64)
+    n = float(np.hypot(v[0], v[1]))
+    if n < 1e-9:
+        return np.array([0.0, 1.0], dtype=np.float64)
+    return v / n
+
+
+def _cubic_eval(p0, p1, p2, p3, n_dense=900, step=2.0):
+    """Uniform arc-length samples of a cubic Bezier (ds in source px)."""
+    t = np.linspace(0.0, 1.0, int(n_dense), dtype=np.float64)[:, None]
+    u = 1.0 - t
+    P = (u ** 3) * p0 + 3.0 * (u * u) * t * p1 + 3.0 * u * (t * t) * p2 + (t ** 3) * p3
+    seg = np.hypot(np.diff(P[:, 0]), np.diff(P[:, 1]))
+    s_dense = np.concatenate(([0.0], np.cumsum(seg)))
+    total = max(1e-6, float(s_dense[-1]))
+    n_out = max(4, int(round(total / max(0.5, float(step)))) + 1)
+    s_t = np.linspace(0.0, total, n_out)
+    tt = np.interp(s_t, s_dense, t.ravel())[:, None]
+    uu = 1.0 - tt
+    pts = (uu ** 3) * p0 + 3.0 * (uu * uu) * tt * p1 + 3.0 * uu * (tt * tt) * p2 + (tt ** 3) * p3
+    d1 = 3.0 * (uu * uu) * (p1 - p0) + 6.0 * uu * tt * (p2 - p1) + 3.0 * (tt * tt) * (p3 - p2)
+    d2 = 6.0 * uu * (p2 - 2.0 * p1 + p0) + 6.0 * tt * (p3 - 2.0 * p2 + p1)
+    tang = d1 / np.maximum(1e-9, np.hypot(d1[:, 0], d1[:, 1])[:, None])
+    speed = np.hypot(d1[:, 0], d1[:, 1])
+    kappa = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.maximum(1e-12, speed ** 3)
+    return pts, tang, s_t, kappa
+
+
+def solve_two_bone_centerline(S, E, W_sleeve, finger_deg, style=None):
+    """C1 smooth centreline passing exactly through S -> E -> W_sleeve.
+
+    Piece 1 (upper arm) leaves shoulder along S->E (no sideways hook at shoulder)
+    and arrives at the elbow anchor E with tangent t_E; piece 2 (forearm) leaves E
+    with the SAME unit tangent t_E, so there is zero sharp angle at the elbow
+    while the arm keeps a natural, softly curved joint bend. Tangent direction
+    rotates monotonically from S->E to forearm direction (single C bend, never an
+    S-wiggle). Ends at W_sleeve slightly inside the paw cuff.
+    """
+    st = _bstyle(style)
+    S = np.asarray(S, dtype=np.float64)
+    E = np.asarray(E, dtype=np.float64)
+    W_sleeve = np.asarray(W_sleeve, dtype=np.float64)
+    l1 = max(20.0, float(np.hypot(*(E - S))))
+    l2 = max(20.0, float(np.hypot(*(W_sleeve - E))))
+    d_upper = _unit(E - S)
+    d_fore = _unit(W_sleeve - E)
+    # Bisector tangent at elbow (if bones nearly collinear, use forearm direction)
+    bis = d_upper + d_fore
+    t_E = _unit(bis) if float(np.hypot(bis[0], bis[1])) > 1e-3 else d_fore
+    hr = float(st['handle_ratio'])
+    # Piece 1
+    p0, p3 = S, E
+    p1 = S + d_upper * (l1 * hr)
+    p2 = E - t_E * (l1 * (hr - 0.02))
+    # Piece 2: start tangent == t_E (C1 continuity); end tangent gently bends
+    # toward palm direction for a soft wrist transition (no hook, no stiff stick).
+    f_tilt = math.radians(float(finger_deg))
+    d_palm = np.array([math.sin(f_tilt), math.cos(f_tilt)], dtype=np.float64)
+    wb = float(st['wrist_dir_blend'])
+    t_W = _unit(d_fore * (1.0 - wb) + d_palm * wb)
+    q0, q3 = E, W_sleeve
+    q1 = E + t_E * (l2 * (hr - 0.02))
+    q2 = W_sleeve - t_W * (l2 * hr)
+    pts1, tg1, s1, k1 = _cubic_eval(p0, p1, p2, p3, step=st['sample_step_src'])
+    pts2, tg2, s2, k2 = _cubic_eval(q0, q1, q2, q3, step=st['sample_step_src'])
+    # Concatenate without duplicating elbow anchor sample
+    pts = np.vstack([pts1[:-1], pts2])
+    tang = np.vstack([tg1[:-1], tg2])
+    s_arc = np.concatenate([s1[:-1], s1[-1] + s2])
+    kappa = np.concatenate([k1[:-1], k2])
+    # Consistent cross-section normal perpendicular to tangent (screen x right, y down)
+    normals = np.column_stack((tang[:, 1], -tang[:, 0]))
+    return pts, tang, normals, s_arc, kappa
+
+
+def solve_bone_chain(shoulder, target, side, wrist_to_tip, style=None,
+                     finger_deg=None, elbow_offset=None):
+    """Solve unified arm bone anchors so rigid paw fingertip lands exactly on target.
+
+    All inputs/outputs are in ONE coordinate space (caller passes source-canvas
+    coords; never mixes window, leaned and unleaned frames).
+    - S: fixed canonical shoulder (never moves).
+    - E: elbow bone anchor near canonical resting upper-arm elbow (bounded pull),
+         or exact ``S + elbow_offset`` when ``elbow_offset`` is given (e.g. curved
+         hold-head presets that swing around the outside of the head).
+    - W: wrist bone anchor solved backwards from target K along palm direction,
+         so fingertip W + R @ wrist_to_tip == K with ZERO error and unchanged
+         hand bone length (paw never scales with key distance).
+    - ``finger_deg`` overrides the default small downward key-aim tilt (pass an
+         angle measured from straight down in degrees for curved poses such as
+         hugging the head sides).
+    """
+    st = _bstyle(style)
+    S = np.asarray(shoulder, dtype=np.float64)
+    K = np.asarray(target, dtype=np.float64)
+    off = np.asarray(wrist_to_tip, dtype=np.float64)
+    out_sign = -1.0 if str(side) == 'left' else 1.0
+
+    if finger_deg is None:
+        gain = float(st['palm_tilt_gain'])
+        fmax = float(st['palm_max_tilt_deg'])
+        finger_deg = float(np.clip((K[0] - S[0]) * gain, -fmax, fmax))
+    else:
+        finger_deg = float(finger_deg)
+    base_deg = angle_from_down_deg(off)
+    sprite_deg = finger_deg - base_deg          # rigid rotation applied to paw sprite
+    R = rot_from_down(sprite_deg)
+    rot_off = R @ off
+    W = K - rot_off                             # wrist anchor (exact rigid solve)
+
+    # Elbow anchor: explicit offset if provided, else canonical resting elbow + bounded pull.
+    if elbow_offset is not None:
+        E_base = S + np.asarray(elbow_offset, dtype=np.float64)
+        E = E_base.copy()
+    else:
+        e_out = float(st['elbow_out_src']) * out_sign
+        e_down = float(st['elbow_down_src'])
+        E_base = S + np.array([e_out, e_down], dtype=np.float64)
+        d_ew = W - E_base
+        mx = float(st['elbow_pull_max_x_src'])
+        my = float(st['elbow_pull_max_y_src'])
+        ex = float(np.clip(d_ew[0] * float(st['elbow_pull_x']), -mx, mx))
+        ey = float(np.clip(d_ew[1] * float(st['elbow_pull_y']), -my, my))
+        E = E_base + np.array([ex, ey], dtype=np.float64)
+
+    # Sleeve extends past wrist along PALM/FINGER axis into the opaque paw cuff so
+    # the sleeve's side ink lines run parallel and directly beneath the paw's own
+    # original black outlines (no lateral offset, no wrist step or speck).
+    d_palm = np.array([math.sin(math.radians(finger_deg)),
+                       math.cos(math.radians(finger_deg))], dtype=np.float64)
+    W_sleeve = W + d_palm * float(st['cuff_overlap_src'])
+    return {
+        'S': S, 'E': E, 'E_base': E_base, 'W': W, 'K': K, 'W_sleeve': W_sleeve,
+        'off_rot': rot_off, 'tip_actual': W + rot_off,
+        'finger_deg': finger_deg, 'base_deg': base_deg, 'sprite_deg': sprite_deg,
+        'upper_len': float(np.hypot(*(E - S))),
+        'forearm_len': float(np.hypot(*(W - E))),
+    }
+
+
+# Curved hold-head / dizzy arm preset (shared by all IPs; derived from meta.skeleton).
+HUG_ARM_STYLE = {
+    'hand_scale': 0.80,            # matches mouse hand scale: original paw never enlarged
+    'sleeve_scale': 0.88,          # same sleeve thickness as typing (length stretches, never thickens)
+    'handle_ratio': 0.34,
+    'wrist_dir_blend': 0.85,
+    'cuff_overlap_src': 20.0,
+    'root_fade_src': 0.0,          # root merged into torso yellow via hide_limb_root_in_mask
+    'sample_step_src': 3.0,
+    'hug_finger_deg': 156.0,       # fingers point UP and ~24 deg INWARD toward head (left +156, right -156)
+    'hug_elbow_out_scale': 1.88,   # elbow pushed outward so forearm wraps around outside of cheek
+    'hug_elbow_up_frac': 0.28,     # elbow sits slightly below jaw height (S_y - up_frac*|dy_head|)
+}
+
+
+def hug_bone_params(meta, side, t, style=None):
+    """Curved hold-head keyframe target (K_src, finger_deg, elbow_offset) in source coords.
+
+    Every anchor is derived from ``meta.skeleton`` via ``skeleton_arm`` and
+    ``skeleton_head_sides`` — no per-animation shoulder or ad-hoc canvas point:
+      * t=0: paw at resting fingertip, fingers hanging down, elbow at resting elbow.
+      * t=1: paw cups head side (``head_sides``), fingers point up-inward, elbow
+        swung OUTSIDE the cheek so the C1 arm curve hugs the head from outside
+        instead of cutting straight across the face/chin.
+    Between 0 and 1 the fingertip swings on an outward polar arc around the fixed
+    shoulder with monotonically growing radius (never crosses belly, never stubs).
+    """
+    st = dict(HUG_ARM_STYLE)
+    if style:
+        st.update(style)
+    sk_arm = skeleton_arm(meta, side)
+    S = np.asarray(sk_arm['shoulder'], dtype=np.float64)
+    rest_tip = np.asarray(sk_arm['rest_tip'], dtype=np.float64)
+    sign = -1.0 if str(side) == 'left' else 1.0
+    out_sign = -1.0 if str(side) == 'left' else 1.0
+    hs = skeleton_head_sides(meta).get(str(side))
+    if hs is None:
+        hs = (S[0] + sign * 110.0, S[1] - 352.0)
+    hold_K = np.asarray(hs, dtype=np.float64)
+
+    u = smoothstep(max(0.0, min(1.0, float(t))))
+    rv = rest_tip - S
+    hv = hold_K - S
+    r0 = max(1.0, float(np.hypot(rv[0], rv[1])))
+    r1 = max(r0, float(np.hypot(hv[0], hv[1])))
+    p0 = math.atan2(float(rv[0]), float(rv[1]))
+    p1 = math.atan2(float(hv[0]), float(hv[1]))
+    while p1 - p0 > math.pi:
+        p1 -= 2.0 * math.pi
+    while p1 - p0 < -math.pi:
+        p1 += 2.0 * math.pi
+    # Force outward sweep: left side angle decreases (toward -x), right side increases (toward +x).
+    if str(side) == 'left':
+        while p1 > p0:
+            p1 -= 2.0 * math.pi
+        if p1 - p0 > -math.pi * 0.5:
+            p1 -= 2.0 * math.pi
+    else:
+        while p1 < p0:
+            p1 += 2.0 * math.pi
+        if p1 - p0 < math.pi * 0.5:
+            p1 += 2.0 * math.pi
+    # Only smooth-sweep within reasonable (<1.5 turn) bounds
+    phi = p0 + (p1 - p0) * u
+    rad = r0 + (r1 - r0) * u
+    K_t = S + np.array([rad * math.sin(phi), rad * math.cos(phi)], dtype=np.float64)
+
+    target_fdeg = float(st['hug_finger_deg']) * (1.0 if str(side) == 'left' else -1.0)
+    # Continuous angle sweep ALONG the outward lift (never clockwise fold-back across wrist):
+    # left sweeps 0 -> -90 (outward) -> -180 (up) -> -204 (up-inward, == +156 mod 360);
+    # right sweeps 0 -> +90 (outward) -> +180 (up) -> +204 (up-inward, == -156 mod 360).
+    if str(side) == 'left' and target_fdeg > 0.0:
+        target_cont = target_fdeg - 360.0
+    elif str(side) == 'right' and target_fdeg < 0.0:
+        target_cont = target_fdeg + 360.0
+    else:
+        target_cont = target_fdeg
+    finger_deg = target_cont * u
+
+    e_rest = np.array([float(BONE_ARM_STYLE['elbow_out_src']) * out_sign,
+                       float(BONE_ARM_STYLE['elbow_down_src'])], dtype=np.float64)
+    e_hug = np.array([float(hv[0]) * float(st['hug_elbow_out_scale']),
+                      -abs(float(hv[1])) * float(st['hug_elbow_up_frac'])], dtype=np.float64)
+    elbow_offset = e_rest * (1.0 - u) + e_hug * u
+    return K_t, finger_deg, elbow_offset
+
+
+def merge_root_behind_torso(out, rect, cover_mask, dx, dy, kx,
+                            shoulder, wrist, max_merge_px, fade_px=24.0):
+    """Merge a curved arm root behind the torso silhouette without inner black lines.
+
+    Within root travel distance ``max_merge_px`` from ``shoulder`` toward ``wrist``,
+    pixels lying inside ``cover_mask > 0.5`` (torso fill + torso line art) are hidden
+    so the sleeve's own black side lines never draw across the chest, neck or face.
+    Beyond ``max_merge_px`` the effect releases smoothly over ``fade_px``; pixels
+    outside the torso silhouette (background / white belly) stay fully opaque, so
+    the visible sleeve emerges cleanly at the body's outer shoulder contour with
+    zero cut cap and zero stub.
+
+    ``rect`` is ``(rx, ry, rw, rh)`` in the same pixel space as ``shoulder``/``wrist``
+    (``dx, dy, kx`` map that space to ``cover_mask`` source-canvas coords); ``out`` is
+    premultiplied RGBA uint8 (optionally supersampled relative to ``rect``).
+    """
+    if cover_mask is None or max_merge_px <= 0.0:
+        return out
+    rx, ry, rw, rh = [float(v) for v in rect]
+    oh, ow = out.shape[:2]
+    qx = max(1e-5, float(ow) / max(1e-5, rw))
+    qy = max(1e-5, float(oh) / max(1e-5, rh))
+    sx, sy = float(shoulder[0]), float(shoulder[1])
+    bvx, bvy = float(wrist[0]) - sx, float(wrist[1]) - sy
+    bl = max(1e-3, math.hypot(bvx, bvy))
+    mh, mw = cover_mask.shape[:2]
+    inv_kx = 1.0 / max(1e-5, float(kx))
+    span = max(1.0, float(fade_px))
+    lim_hi = float(max_merge_px + span)
+    xs = (np.arange(ow, dtype=np.float32) + np.float32(0.5)) / np.float32(qx)
+    ys = (np.arange(oh, dtype=np.float32) + np.float32(0.5)) / np.float32(qy)
+    wx1 = (np.float32(rx) + xs).astype(np.float32)
+    wy1 = (np.float32(ry) + ys).astype(np.float32)
+    x_min_term = float(min((wx1[0] - sx) * bvx, (wx1[-1] - sx) * bvx)) / bl
+    wy_proj = ((wy1 - sy) * bvy) / bl
+    active_y = np.nonzero(wy_proj + x_min_term < lim_hi)[0]
+    if active_y.size == 0:
+        return out
+    y0, y1 = int(active_y[0]), int(active_y[-1]) + 1
+    bx = np.clip(np.rint((wx1 - dx) * inv_kx).astype(np.int32), 0, mw - 1)
+    res = out.copy()
+    for by0 in range(y0, y1, 64):
+        by1 = min(y1, by0 + 64)
+        wx_a = wx1[None, :]
+        wy_a = wy1[by0:by1][:, None]
+        proj = ((wx_a - sx) * bvx + (wy_a - sy) * bvy) * (1.0 / bl)
+        t = np.clip((np.float32(lim_hi) - proj) / np.float32(span), 0.0, 1.0)
+        ramp = (t * t * (np.float32(3.0) - np.float32(2.0) * t)).astype(np.float32)
+        ramp = np.where(proj <= max_merge_px, 1.0, np.where(proj >= lim_hi, 0.0, ramp)).astype(np.float32)
+        byi = np.clip(np.rint((wy1[by0:by1] - dy) * inv_kx).astype(np.int32), 0, mh - 1)
+        inside = (cover_mask[byi[:, None], bx[None, :]] >= 0.5).astype(np.float32)
+        keep = (1.0 - ramp * inside).astype(np.float32)
+        sub = np.clip(out[by0:by1].astype(np.float32) * keep[:, :, None], 0.0, 255.0)
+        res[by0:by1] = np.rint(sub).astype(np.uint8)
+    return np.ascontiguousarray(res)
+
+
+def _bilinear_premult(arr, xs, ys, border_mode=cv2.BORDER_CONSTANT):
+    """SIMD bilinear sample of premultiplied (..., 4) via cv2.remap (chunked < SHRT_MAX)."""
+    shape = np.shape(xs)
+    mx = np.ascontiguousarray(np.asarray(xs, dtype=np.float32).reshape(1, -1))
+    my = np.ascontiguousarray(np.asarray(ys, dtype=np.float32).reshape(1, -1))
+    src = arr if (arr.flags['C_CONTIGUOUS'] and arr.dtype == np.float32) else np.ascontiguousarray(arr, dtype=np.float32)
+    n = mx.shape[1]
+    step = 16384
+    if n <= step:
+        return cv2.remap(src, mx, my, cv2.INTER_LINEAR,
+                         borderMode=border_mode, borderValue=(0.0, 0.0, 0.0, 0.0)).reshape(shape + (4,))
+    parts = [cv2.remap(src, mx[:, i:i + step], my[:, i:i + step], cv2.INTER_LINEAR,
+                       borderMode=border_mode, borderValue=(0.0, 0.0, 0.0, 0.0))
+             for i in range(0, n, step)]
+    return np.concatenate(parts, axis=1).reshape(shape + (4,))
+
+
+class BoneArmTemplate:
+    """Original-art arm template for the shared two-bone rig.
+
+    Splits ONE clean source arm texture (shoulder sleeve + original paw) at the
+    measured wrist row into:
+      * a rectified constant-thickness sleeve strip (length-only extension along
+        any smooth centreline, ink side lines never stretch or widen); and
+      * a rigid original paw sprite rotated/translated at fixed hand_scale only.
+    """
+
+    def __init__(self, rgba, wrist_row, wrist_center, style=None):
+        st = _bstyle(style)
+        arr = np.asarray(rgba, dtype=np.uint8)
+        self.h, self.w = int(arr.shape[0]), int(arr.shape[1])
+        self.wr = int(wrist_row)
+        self.wc = float(wrist_center)
+        self.hand_scale = float(st['hand_scale'])
+        self.sleeve_scale = float(st['sleeve_scale'])
+
+        # Premultiply float32 (0..1) for fringe-free resampling
+        a = arr[..., 3:4].astype(np.float32) / 255.0
+        self.pm = np.concatenate(
+            [arr[..., :3].astype(np.float32) / 255.0 * a, a], axis=2)
+        self.fill_rgb = np.array([253.0 / 255.0, 204.0 / 255.0, 70.0 / 255.0], dtype=np.float32)
+
+        # Row alpha-extents on clean sleeve band
+        mask = arr[..., 3] > 128
+        r0, r1 = 36, self.wr - 14
+        self.r_top, self.r_bot = r0, r1
+        rows = np.arange(r0, r1, dtype=np.float64)
+        cents, hws = [], []
+        for r in range(r0, r1):
+            xs = np.where(mask[r])[0]
+            if len(xs) == 0:
+                cents.append(float(self.wc))
+                hws.append(50.0)
+            else:
+                cents.append((float(xs.min()) + float(xs.max())) * 0.5)
+                hws.append(max(10.0, (float(xs.max()) - float(xs.min())) * 0.5))
+        cents = np.asarray(cents)
+        hws = np.asarray(hws)
+        # Smooth row center/width slightly so per-pixel noise never wobbles ink
+        kernel = np.ones(9, dtype=np.float64) / 9.0
+        cents_s = np.convolve(np.pad(cents, 4, mode='edge'), kernel, mode='valid')
+        hws_s = np.convolve(np.pad(hws, 4, mode='edge'), kernel, mode='valid')
+        self.strip_hw = 50.0                      # constant ink outer half-width in strip
+        self.strip_w = 144
+        self.strip_c = self.strip_w * 0.5
+        strip_h = len(rows)
+        self.strip_h = strip_h
+        # Build rectified strip at exact original row heights (1:1 vertical texels)
+        yy = np.arange(strip_h, dtype=np.float32)[:, None]
+        xx = np.arange(self.strip_w, dtype=np.float32)[None, :]
+        # Map strip x to original row x so hw_orig maps to strip_hw
+        scale_x = hws_s.astype(np.float32)[:, None] / self.strip_hw
+        xs_src = cents_s.astype(np.float32)[:, None] + (xx - self.strip_c) * scale_x
+        ys_src = np.broadcast_to((yy + float(r0)).astype(np.float32), xs_src.shape)
+        self.strip = np.ascontiguousarray(
+            _bilinear_premult(self.pm, xs_src, ys_src), dtype=np.float32)
+
+        # Paw crop: pure ORIGINAL pixels (never recolor outline rows so black wrist lines stay continuous).
+        # Top 16 rows above wrist are pure opaque yellow interior (alpha=255), giving a clean
+        # overlap band where the underlying sleeve disappears completely under original paw art.
+        self.hy0 = self.wr - 16
+        paw_h = self.h - self.hy0
+        paw = self.pm[self.hy0:self.h, :, :].copy()
+        # Contact fingertip: lowest front fingertip (global bottom max)
+        alpha_orig = arr[self.hy0:self.h, :, 3]
+        col_bot = []
+        for x in range(self.w):
+            ys = np.where(alpha_orig[:, x] > 128)[0]
+            col_bot.append(int(ys.max()) if len(ys) else -1)
+        col_bot = np.asarray(col_bot)
+        nz = np.where(col_bot > 0)[0]
+        x_lo, x_hi = int(nz.min()), int(nz.max())
+        span = max(1, x_hi - x_lo)
+        central = np.arange(x_lo + int(span * 0.10), x_hi - int(span * 0.08) + 1)
+        central = central[(central >= 0) & (central < self.w)]
+        best_x = int(central[np.argmax(col_bot[central])])
+        best_y = float(col_bot[best_x])
+        self.paw_tip = (float(best_x) + 0.5, best_y - 1.5)
+        self.paw_pivot = (self.wc, float(self.wr - self.hy0))
+
+        self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)
+        self.paw_h, self.paw_w = paw_h, self.w
+        self.wrist_to_tip_src = np.array(
+            [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
+            dtype=np.float64)
+
+    def solve(self, shoulder, target_src, side, press=0.0, style=None,
+              finger_deg=None, elbow_offset=None):
+        st = _bstyle(style)
+        hs = self.hand_scale
+        off = self.wrist_to_tip_src * hs
+        # Press adds tiny rigid vertical dip of wrist+target (hand never flexes/deforms).
+        K = np.asarray(target_src, dtype=np.float64)
+        if press and press > 0.0:
+            dip = float(st.get('press_dip_src', 8.0)) * min(1.0, max(0.0, float(press)))
+            K = K + np.array([0.0, dip], dtype=np.float64)
+        b = solve_bone_chain(shoulder, K, side, off, st,
+                             finger_deg=finger_deg, elbow_offset=elbow_offset)
+        W_sleeve = b['W_sleeve']
+        pts, tang, normals, s_arc, kappa = solve_two_bone_centerline(
+            b['S'], b['E'], W_sleeve, b['finger_deg'], st)
+        b.update({'pts': pts, 'tangents': tang, 'normals': normals,
+                  's_arc': s_arc, 'kappa': kappa, 'target_effective': K})
+        return b
+
+    def _sample_strip(self, u_norm, s_arc):
+        """Sample rectified interior strip in ONE cv2.remap BORDER_WRAP pass (flat yellow = seamless)."""
+        cy0 = 14
+        inner = self.strip[cy0:self.strip_h - 16]
+        ih = inner.shape[0]
+        xs = (self.strip_c + u_norm * self.strip_hw).astype(np.float32)
+        ys = np.mod(s_arc + np.float32(23.0), np.float32(ih)).astype(np.float32)
+        return _bilinear_premult(inner, xs, ys, border_mode=cv2.BORDER_WRAP)
+
+    def render(self, shoulder, target_src, side, press=0.0, style=None, canvas_wh=(1536, 1536),
+               finger_deg=None, elbow_offset=None):
+        """Render complete arm (sleeve + rigid original paw) at source resolution.
+
+        Returns (premult_rgba_uint8, origin_xy_in_source_coords, bones_dict).
+        Sleeve has exact C1 curve through S, E, W_sleeve, constant cross-section,
+        and never emits pixels before S (no semicircular cap / black line spike).
+        """
+        st = _bstyle(style)
+        b = self.solve(shoulder, target_src, side, press=press, style=st,
+                       finger_deg=finger_deg, elbow_offset=elbow_offset)
+        pts = b['pts']
+        nrm = b['normals']
+        s_arc = b['s_arc']
+        n = len(pts)
+        # Constant cross-section half-width on curve (sleeve never thickens with bend).
+        # Interior strip ink half-width = strip_hw * sleeve_scale + margin_src.
+        half_out = self.strip_hw * float(self.sleeve_scale)
+        # L, R are EXACT ink boundaries (strip u=-1/+1 map to strip x = strip_c -/+ strip_hw)
+        hw_arr = np.full(n, half_out, dtype=np.float64)
+        L = pts - nrm * hw_arr[:, None]
+        R = pts + nrm * hw_arr[:, None]
+
+        # Paw quad extent in source coords (for ROI bounds)
+        Rm = rot_from_down(b['sprite_deg'])
+        pv = np.asarray(self.paw_pivot, dtype=np.float64)
+        corners = []
+        for cx, cy in ((0.0, 0.0), (float(self.paw_w), 0.0),
+                       (0.0, float(self.paw_h)), (float(self.paw_w), float(self.paw_h))):
+            corners.append(Rm @ (np.array([cx, cy]) - pv) + b['W'])
+        corners = np.asarray(corners)
+        all_x = np.concatenate([L[:, 0], R[:, 0], corners[:, 0]])
+        all_y = np.concatenate([L[:, 1], R[:, 1], corners[:, 1]])
+        cw, ch = int(canvas_wh[0]), int(canvas_wh[1])
+        x0 = int(max(0, math.floor(float(all_x.min())) - 6))
+        y0 = int(max(0, math.floor(float(all_y.min())) - 6))
+        x1 = int(min(cw, math.ceil(float(all_x.max())) + 6))
+        y1 = int(min(ch, math.ceil(float(all_y.max())) + 6))
+        rw, rh = max(1, x1 - x0), max(1, y1 - y0)
+        comp = np.zeros((rh, rw, 4), dtype=np.float32)
+
+        # Exact quad-topology rasterization via painter-ordered segment-ID buffer + barycentric UV.
+        # Every segment quad is filled in C++ (cv2.fillConvexPoly) in curve order S -> wrist, so
+        # overlapping inner-bend quads never leave holes, never fold branch crossings, and never
+        # mix arc-lengths from unrelated curve parts. UV comes from exact quad bilinear split.
+        pad_q = 4.0  # extra quad half-width beyond ink so strip's own AA ramp renders smoothly
+        half_quad = half_out + pad_q
+        hw_q = np.full(n, half_quad, dtype=np.float64)
+        Lq = pts - nrm * hw_q[:, None]
+        Rq = pts + nrm * hw_q[:, None]
+        sx0 = int(max(x0, math.floor(float(min(Lq[:, 0].min(), Rq[:, 0].min()))) - 2))
+        sx1 = int(min(x1, math.ceil(float(max(Lq[:, 0].max(), Rq[:, 0].max()))) + 2))
+        sy0 = int(max(y0, math.floor(float(min(Lq[:, 1].min(), Rq[:, 1].min()))) - 2))
+        sy1 = int(min(y1, math.ceil(float(max(Lq[:, 1].max(), Rq[:, 1].max()))) + 2))
+        sw_, sh_ = max(1, sx1 - sx0), max(1, sy1 - sy0)
+        seg_buf = np.full((sh_, sw_), -1, dtype=np.int32)
+        lq32 = np.round(Lq - np.array([sx0, sy0], dtype=np.float64)).astype(np.int32)
+        rq32 = np.round(Rq - np.array([sx0, sy0], dtype=np.float64)).astype(np.int32)
+        quads = np.stack([lq32[:-1], rq32[:-1], rq32[1:], lq32[1:]], axis=1)
+        for i in range(n - 1):
+            cv2.fillConvexPoly(seg_buf, quads[i], i, lineType=cv2.LINE_8)
+        iy_s, ix_s = np.where(seg_buf >= 0)
+        if len(iy_s):
+            sg = seg_buf[iy_s, ix_s]
+            px_f = (ix_s + sx0).astype(np.float32) + 0.5
+            py_f = (iy_s + sy0).astype(np.float32) + 0.5
+            # Vertices in global source coords: L[i](s0), R[i](s0), R[i+1](s1), L[i+1](s1)
+            Lq32 = Lq.astype(np.float32)
+            Rq32 = Rq.astype(np.float32)
+            l0x, l0y = Lq32[sg, 0], Lq32[sg, 1]
+            r0x, r0y = Rq32[sg, 0], Rq32[sg, 1]
+            r1x, r1y = Rq32[sg + 1, 0], Rq32[sg + 1, 1]
+            l1x, l1y = Lq32[sg + 1, 0], Lq32[sg + 1, 1]
+            s0 = s_arc[sg].astype(np.float32)
+            s1 = s_arc[sg + 1].astype(np.float32)
+            ds = s1 - s0
+            # Tri A = (L0, R0, R1): u weights (-1, +1, +1), s weights (s0, s0, s1)
+            v0x, v0y = r0x - l0x, r0y - l0y
+            v1x, v1y = r1x - l0x, r1y - l0y
+            den = v0x * v1y - v1x * v0y
+            den_s = np.where(np.abs(den) > 1e-6, den, 1.0).astype(np.float32)
+            wx, wy = px_f - l0x, py_f - l0y
+            wa1 = (wx * v1y - v1x * wy) / den_s
+            wa2 = (v0x * wy - wx * v0y) / den_s
+            wa0 = 1.0 - wa1 - wa2
+            in_a = (np.abs(den) > 1e-6) & (wa0 >= -0.02) & (wa1 >= -0.02) & (wa2 >= -0.02)
+            uu = 1.0 - 2.0 * wa0
+            ss = s0 + wa2 * ds
+            nb = ~in_a
+            if np.any(nb):
+                b0x, b0y = l0x[nb], l0y[nb]
+                w0x, w0y = r1x[nb] - b0x, r1y[nb] - b0y
+                w1x, w1y = l1x[nb] - b0x, l1y[nb] - b0y
+                den_b = w0x * w1y - w1x * w0y
+                den_b_s = np.where(np.abs(den_b) > 1e-6, den_b, 1.0).astype(np.float32)
+                bwx, bwy = px_f[nb] - b0x, py_f[nb] - b0y
+                wb1 = (bwx * w1y - w1x * bwy) / den_b_s
+                wb2 = (w0x * bwy - bwx * w0y) / den_b_s
+                wb0 = 1.0 - wb1 - wb2
+                uu[nb] = 2.0 * wb1 - 1.0
+                ss[nb] = s0[nb] + (1.0 - wb0) * ds[nb]
+            u_ink = uu * np.float32(half_quad / half_out)
+            s_ink = ss.astype(np.float32)
+            rgba = self._sample_strip(u_ink, s_ink)
+            if float(st.get('root_fade_src', 0.0)) > 0.01:
+                t_f = np.clip(s_ink * np.float32(1.0 / max(1.0, float(st['root_fade_src']))), 0.0, 1.0)
+                rgba *= (t_f * t_f * (3.0 - 2.0 * t_f)).astype(np.float32)[:, None]
+            comp[(iy_s + sy0 - y0), (ix_s + sx0 - x0)] = rgba
+
+        # Rigid paw: pure rotation + translation at fixed hand_scale (no nonuniform scale).
+        # Warp ONLY into the paw's own tight sub-rectangle inside ROI (fast, no full-ROI blur).
+        a = math.radians(float(b['sprite_deg']))
+        M = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]], dtype=np.float64)
+        p_cx0 = float(corners[:, 0].min()) - x0 - 2.0
+        p_cy0 = float(corners[:, 1].min()) - y0 - 2.0
+        p_cx1 = float(corners[:, 0].max()) - x0 + 2.0
+        p_cy1 = float(corners[:, 1].max()) - y0 + 2.0
+        qx0, qy0 = max(0, int(math.floor(p_cx0))), max(0, int(math.floor(p_cy0)))
+        qx1, qy1 = min(rw, int(math.ceil(p_cx1))), min(rh, int(math.ceil(p_cy1)))
+        if qx1 > qx0 and qy1 > qy0:
+            tx = (float(b['W'][0] - x0 - qx0)
+                  - (M[0, 0] * pv[0] + M[0, 1] * pv[1]))
+            ty = (float(b['W'][1] - y0 - qy0)
+                  - (M[1, 0] * pv[0] + M[1, 1] * pv[1]))
+            Mfwd = np.array([[M[0, 0], M[0, 1], tx], [M[1, 0], M[1, 1], ty]], dtype=np.float32)
+            warped = cv2.warpAffine(
+                self.paw_pm, Mfwd, (qx1 - qx0, qy1 - qy0), flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT, borderValue=(0.0, 0.0, 0.0, 0.0))
+            sub = comp[qy0:qy1, qx0:qx1]
+            wa = warped[..., 3:4]
+            comp[qy0:qy1, qx0:qx1] = warped + sub * (1.0 - wa)
+        comp = np.clip(comp, 0.0, 1.0, out=comp)
+        u8 = cv2.convertScaleAbs(comp, alpha=255.0)
+        b['hand_scale_effective'] = self.hand_scale
+        b['hand_height_src_px'] = float(self.paw_h) * self.hand_scale
+        b['tip_error'] = float(np.hypot(*(b['tip_actual'] - np.asarray(target_src, dtype=np.float64)))) if not press else None
+        b['kappa_max'] = float(np.max(b['kappa']))
+        return u8, (x0, y0), b

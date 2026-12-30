@@ -334,10 +334,15 @@ class LoonbaoTests(unittest.TestCase):
         pet = DummyPet()
         pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
         pet.mouse_prop_size = (33, 31)
+        pet.frame_data = {'buttons': []}
         touch, side, lean = loonbao_ip._mouse_target(pet, loonbao_ip._assets(315, 386, 255))
         u, v = loonbao_ip._MOUSE_TOUCH_UV
-        self.assertAlmostEqual(touch[0], 0.152 * 255 + (u - 0.5) * 33, places=3)
-        self.assertAlmostEqual(touch[1], 0.905 * 386 + (v - 0.5) * 31, places=3)
+        self.assertAlmostEqual(touch[0], (0.152 * 255 - 33 // 2) + 33 * 0.5 + (u - 0.5) * 33, places=3)
+        self.assertAlmostEqual(touch[1], (0.905 * 386 - 31 // 2) + 31 * 0.5 + (v - 0.5) * 31, places=3)
+        self.assertTrue(0.20 <= u <= 0.36 and 0.18 <= v <= 0.36, (u, v))  # left button face, clear of wheel
+        pet.frame_data = {'buttons': [1]}
+        touch_down, _, _ = loonbao_ip._mouse_target(pet, loonbao_ip._assets(315, 386, 255))
+        self.assertAlmostEqual(touch_down[1] - touch[1], 2.0, places=3)  # follows button click dip
         self.assertEqual(side, 'left')
         self.assertEqual(loonbao_ip._MOUSE_HAND_SCALE, 0.80)
 

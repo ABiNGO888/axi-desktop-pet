@@ -621,7 +621,10 @@ class PetWindow(QWidget):
             code=ha.canonical(raw_code)
             if code and ha.key_uv(code,kb) is not None:
                 return code
-            if code in ('PrintScreen','ScrollLock','Pause','Delete','Insert'):
+            raw_norm=str(raw_code or '').strip().lower()
+            specials={'print_screen','printscreen','prtsc','prtscn','sysrq',
+                      'scroll_lock','scrolllock','pause','break','delete','insert'}
+            if code in ('PrintScreen','ScrollLock','Pause','Delete','Insert') or raw_norm in specials:
                 return 'Backspace'
             return 'KeyJ'
         mouse_codes={"MouseLeft","MouseMiddle","MouseRight","WheelUp","WheelDown"}

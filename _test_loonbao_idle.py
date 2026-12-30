@@ -460,33 +460,56 @@ class IdleSceneTests(unittest.TestCase):
         self.assertAlmostEqual(abs(ah), 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
         self.assertAlmostEqual(rh, 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
 
-    def test_dizzy_arms_share_canonical_shoulder_and_straight_rig(self):
-        """Hold-head arms use the same rest-pose shoulder and straight bone rig."""
+    def test_dizzy_arms_share_canonical_shoulder_and_curved_rig(self):
+        """Hold-head arms share the fixed meta.skeleton shoulder and C1 BoneArmTemplate rig."""
         from unittest.mock import patch
+        import animation_rig as rig
         st = loonbao_ip._assets(315, 386, 255)
         meta = loonbao_ip._load_meta()
         dx, dy, scale = st['dx'], st['dy'], st['scale']
+        orig_render = rig.BoneArmTemplate.render
         for u in (0.0, 0.25, 0.5, 0.75, 1.0):
             seen = []
-            def fake(p, st_, A, side, dx_, dy_, sc_, S, T, **kw):
-                seen.append((side, tuple(S), tuple(T), kw.get('keyframe_bone')))
-            with patch.object(loonbao_ip, '_draw_type_arm', side_effect=fake), \
-                 patch.object(loonbao_ip, '_apply_waist_rigid'):
+            merge_calls = []
+
+            def spy_render(tpl, S_src, K_src, side, *args, **kwargs):
+                arr_u8, rect, bones = orig_render(tpl, S_src, K_src, side, *args, **kwargs)
+                seen.append((side, tuple(float(v) for v in S_src), tuple(float(v) for v in K_src), bones))
+                return arr_u8, rect, bones
+
+            orig_merge = rig.merge_root_behind_torso
+
+            def spy_merge(out, rect, cover_mask, mdx, mdy, mkx, sh, wr, mmp, fp=24.0):
+                merge_calls.append((tuple(float(v) for v in sh), tuple(float(v) for v in wr)))
+                return orig_merge(out, rect, cover_mask, mdx, mdy, mkx, sh, wr, mmp, fp)
+
+            with patch.object(rig.BoneArmTemplate, 'render', spy_render), \
+                 patch.object(rig, 'merge_root_behind_torso', spy_merge):
                 pm = QPixmap(315, 386)
                 p = QPainter(pm)
                 loonbao_ip._draw_dizzy_arms(p, st, 1.0, {'dizzy_raise': u})
                 p.end()
             self.assertEqual(len(seen), 2)
-            for side, S, T, kb in seen:
+            self.assertEqual(len(merge_calls), 2)  # root merged behind torso -> no inner black lines
+            for side, S, K, b in seen:
                 sh = meta['skeleton']['arms'][side]['shoulder']
-                self.assertEqual(S, (dx + sh[0] * scale, dy + sh[1] * scale))
-                self.assertTrue(kb)  # same shared straight-bone rig as typing/mouse
-            # Outer tip never jumps inward / collapses: sweeping radius grows.
-            for side in ('left', 'right'):
-                S = (dx + meta['skeleton']['arms'][side]['shoulder'][0] * scale,
-                     dy + meta['skeleton']['arms'][side]['shoulder'][1] * scale)
-                T = next(t for s, _, t, _ in seen if s == side)
-                self.assertGreater(math.hypot(T[0] - S[0], T[1] - S[1]), 10.0)
+                # Fixed canonical shoulder: identical to rest skeleton shoulder, never drifts.
+                self.assertAlmostEqual(S[0], float(sh[0]), places=5)
+                self.assertAlmostEqual(S[1], float(sh[1]), places=5)
+                self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
+                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]), places=4)
+                # Rigid paw: constant 0.80 scale, never enlarged or shrunk during raise.
+                self.assertAlmostEqual(float(b['hand_scale_effective']), float(rig.HUG_ARM_STYLE['hand_scale']), places=6)
+                # C1 smooth rounded elbow: bounded curvature (radius > 40 source px -> no sharp joint).
+                self.assertLess(float(b['kappa_max']), 1.0 / 40.0)
+                # Fingertip lands on the hug target.
+                self.assertLess(math.hypot(b['tip_actual'][0] - K[0], b['tip_actual'][1] - K[1]), 0.05)
+                # Radius from fixed shoulder never collapses into the chest.
+                self.assertGreater(math.hypot(K[0] - S[0], K[1] - S[1]), 10.0)
+                if u == 1.0:
+                    hs = meta['skeleton']['head_sides'][side]
+                    self.assertAlmostEqual(K[0], float(hs[0]), places=4)
+                    self.assertAlmostEqual(K[1], float(hs[1]), places=4)
 
     def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
         st = loonbao_ip._assets(315, 386, 255)
