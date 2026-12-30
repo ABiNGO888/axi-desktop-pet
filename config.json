@@ -859,7 +859,42 @@
       0.635,
       0.327
     ],
-    "prefer_folded_hands": true
+    "prefer_folded_hands": true,
+    "loonbao": {
+      "enabled": true,
+      "wait_seconds": [
+        9,
+        17
+      ],
+      "sleep_seconds": [
+        12,
+        22
+      ],
+      "actions": [
+        "hug",
+        "look",
+        "whistle",
+        "think",
+        "sleep"
+      ],
+      "hug_seconds": 4.8,
+      "look_seconds": 5.0,
+      "whistle_seconds": 5.0,
+      "ponder_seconds": 3.0,
+      "idea_seconds": 0.95,
+      "type_seconds": 3.75,
+      "settle_seconds": 0.35,
+      "bulb_hold_seconds": 0.55,
+      "type_keys": [
+        "KeyJ",
+        "KeyF",
+        "KeyK",
+        "KeyG",
+        "KeyH",
+        "KeyD"
+      ],
+      "enter_key": "Enter"
+    }
   },
   "local_wake": {
     "enabled": true,

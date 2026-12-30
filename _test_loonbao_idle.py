@@ -1,0 +1,409 @@
+# -*- coding: utf-8 -*-
+"""Tests for Loonbao idle choreography, redrawn typing hand, and wiring."""
+import json
+import math
+import os
+import random
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+import numpy as np
+from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication
+
+import hand_animation as ha
+import loonbao_idle as lidle
+import loonbao_ip
+import loonbao_expression as lbe
+from _test_loonbao_expression import base_pet, resolve
+
+
+class IdleLogicTests(unittest.TestCase):
+    def test_scheduler_bag_no_immediate_repeat_and_pause(self):
+        cfg = {'wait_seconds': [0.0, 0.0], 'actions': ['hug', 'look', 'whistle', 'think']}
+        cyc = lidle.LoonbaoIdleCycle(cfg, rng=random.Random(7))
+        now = 100.0
+        seq = []
+        for _ in range(80):
+            got = cyc.step(now, True, False)
+            if got != 'rest':
+                seq.append(got)
+                now += lidle.action_duration(got, cyc.cfg) + 0.02
+            else:
+                now += 0.02
+            if len(seq) >= 12:
+                break
+        self.assertGreaterEqual(len(seq), 12)
+        for a in seq:
+            self.assertIn(a, ('hug', 'look', 'whistle', 'think'))
+        for a, b in zip(seq, seq[1:]):
+            self.assertNotEqual(a, b, seq)
+        # Every action should appear within a reasonable window (bag fairness).
+        for act in cfg['actions']:
+            self.assertIn(act, seq[:12])
+        # Pausing clears the countdown; next eligible tick starts a fresh wait.
+        cyc2 = lidle.LoonbaoIdleCycle({'wait_seconds': [2.0, 2.0], 'actions': ['hug']})
+        self.assertEqual(cyc2.step(200.01, False, False), 'rest')
+        self.assertIsNone(cyc2.deadline)
+        self.assertEqual(cyc2.step(200.02, True, False), 'rest')
+        self.assertAlmostEqual(cyc2.deadline, 202.02, places=2)
+        self.assertEqual(cyc2.step(201.5, True, False), 'rest')
+        self.assertEqual(cyc2.step(202.5, True, False), 'hug')
+        # Sign active suppresses everything.
+        self.assertEqual(cyc2.step(203.0, True, True), 'rest')
+        self.assertIsNone(cyc2.deadline)
+
+    def test_think_timeline_phases(self):
+        cfg = lidle.DEFAULT_CONFIG
+        p = cfg['ponder_seconds']; idea = cfg['idea_seconds']; ty = cfg['type_seconds']
+        s = lidle.state_for('think', 1.2, cfg)
+        self.assertEqual(s['phase'], 'ponder')
+        self.assertGreater(s['crossed_w'], 0.9)
+        self.assertIsNone(s['bulb'])
+        self.assertIsNone(s['typing'])
+        self.assertGreater(abs(s['gaze'][0]), 0.05)
+
+        s = lidle.state_for('think', p + 0.40, cfg)
+        self.assertEqual(s['phase'], 'idea')
+        self.assertIsNotNone(s['bulb'])
+        self.assertAlmostEqual(s['bulb']['age'], 0.40, places=3)
+        self.assertLess(s['crossed_w'], 0.2)
+
+        # Lightbulb fades after idea + bulb_hold while typing has started.
+        s = lidle.state_for('think', p + idea + cfg['bulb_hold_seconds'] + 0.05, cfg)
+        self.assertEqual(s['phase'], 'type')
+        self.assertIsNone(s['bulb'])
+
+        # Settle phase clears typing and bulb.
+        s = lidle.state_for('think', p + idea + ty + 0.05, cfg)
+        self.assertEqual(s['phase'], 'settle')
+        self.assertIsNone(s['typing'])
+        self.assertIsNone(s['bulb'])
+
+    def test_typing_keys_follow_keyboard_halves_and_enter_press(self):
+        cfg = lidle.DEFAULT_CONFIG
+        events, enter_t = lidle.typing_events(cfg)
+        self.assertGreaterEqual(len(events), 4)
+        # Every key is owned by the hand of its physical keycap half.
+        self.assertEqual([s for _t, s, _c in events],
+                         ['left', 'right', 'left', 'right', 'right', 'right'])
+        for t, side, code in events:
+            self.assertEqual(side, lidle._key_half(code))
+            self.assertTrue(code)
+            self.assertGreater(t, 0.0)
+        # Peak press exactly on the first tap (left, KeyJ).
+        pose = lidle.typing_pose(events[0][0], cfg)
+        self.assertEqual(pose['left']['code'], events[0][2])
+        self.assertGreater(pose['left']['press'], 0.95)
+        self.assertLess(pose['right']['press'], 0.05)
+        # Second tap is right hand.
+        pose = lidle.typing_pose(events[1][0], cfg)
+        self.assertEqual(pose['right']['code'], events[1][2])
+        self.assertGreater(pose['right']['press'], 0.95)
+        # Left hand moves to Enter before pressing; right hand stays home.
+        pose = lidle.typing_pose(enter_t - 0.10, cfg)
+        self.assertEqual(pose['left']['code'], cfg['enter_key'])
+        self.assertEqual(pose['right']['code'], 'KeyF')
+        self.assertLess(pose['left']['press'], 0.5)
+        pose = lidle.typing_pose(enter_t, cfg)
+        self.assertEqual(pose['left']['code'], cfg['enter_key'])
+        self.assertGreater(pose['left']['press'], 0.95)
+        self.assertLess(pose['right']['press'], 0.05)
+
+    def test_hug_look_whistle_states(self):
+        cfg = lidle.DEFAULT_CONFIG
+        hug = lidle.state_for('hug', 2.0, cfg)
+        self.assertEqual(hug['action'], 'hug')
+        self.assertGreater(hug['crossed_w'], 0.95)
+        look_a = lidle.state_for('look', 1.0, cfg)['gaze']
+        look_b = lidle.state_for('look', 2.8, cfg)['gaze']
+        self.assertLess(look_a[0], -0.5)
+        self.assertGreater(look_b[0], 0.5)
+        wh_a = lidle.state_for('whistle', 0.0, cfg)['mouth_scale']
+        wh_b = lidle.state_for('whistle', 0.2625, cfg)['mouth_scale']
+        self.assertNotAlmostEqual(wh_a, wh_b, places=2)
+        self.assertTrue(0.9 <= wh_a <= 1.1 and 0.9 <= wh_b <= 1.1)
+        rest = lidle.state_for('rest', 1.0, cfg)
+        self.assertEqual(rest['crossed_w'], 0.0)
+        self.assertIsNone(rest['typing'])
+
+    def test_typing_arm_geometry_keeps_hand_rigid_and_hits_key(self):
+        import json
+        from unittest.mock import patch
+        dx, dy, scale = -28.3, 103.6, 0.1718
+        meta = json.loads((ROOT / 'assets/ips/loonbao/meta.json').read_text(encoding='utf-8'))
+        st = loonbao_ip._assets(315, 386, 255)
+        # Axi-style continuous skin: fixed shoulder, wrist follows T - hand_len*dir(angle),
+        # palm stays rigid; exactly ONE inverse-resample call per arm (no cut segments).
+        for side, T in [('left', (73.0, 347.0)), ('right', (137.0, 347.0)),
+                        ('left', (121.0, 347.0)), ('right', (180.0, 352.0))]:
+            tv = meta['arms'][side]['variants']['type']
+            self.assertIn('wrist_row', tv)
+            self.assertIn('finger_centers', tv)
+            self.assertEqual(len(tv['finger_centers']), 3)
+            for gone in ('hand_anchor', 'hand_tip', 'elbow', 'forearm_anchor', 'sleeve'):
+                self.assertNotIn(gone, tv)
+            sk = st['type_skin'][side]
+            hand_len = (sk['h'] - 1 - int(tv['wrist_row'])) * scale * loonbao_ip._TYPE_HAND_SCALE
+            self.assertAlmostEqual(hand_len, 101.0 * scale * loonbao_ip._TYPE_HAND_SCALE, places=5)
+            S = (dx + meta['arms'][side]['shoulder'][0] * scale,
+                 dy + meta['arms'][side]['shoulder'][1] * scale)
+            angle = max(-8.0, min(8.0, (T[0] - S[0]) * 0.18))
+            g = loonbao_ip._type_arm_pose(S, T, hand_len, angle)
+            self.assertEqual(g['S'], S)  # shoulder anchor never moves
+            self.assertAlmostEqual(g['wrist'][0], T[0] - math.sin(math.radians(angle)) * hand_len, places=6)
+            self.assertAlmostEqual(g['wrist'][1], T[1] - math.cos(math.radians(angle)) * hand_len, places=6)
+            calls = []
+            def fake_skin(src, centers, m, shoulder, wrist, side_sign, presses, kx,
+                          hand_scale, bend, ang, quality, flex, root_pin=0.0):
+                calls.append((shoulder, wrist, side_sign, presses, ang, root_pin, hand_scale))
+                return np.zeros((8, 8, 4), dtype=np.uint8), (0.0, 0.0, 8.0, 8.0)
+            with patch.object(loonbao_ip.rig, 'skin_user_limb', side_effect=fake_skin):
+                pm = QPixmap(315, 386)
+                p = QPainter(pm)
+                loonbao_ip._draw_type_arm(p, st, st['arms'][side], side, dx, dy, scale, S, T,
+                                          press=0.8, code=('KeyJ' if side == 'left' else 'KeyF'))
+                p.end()
+            self.assertEqual(len(calls), 1)
+            cs, cw, side_sign, presses, ang, root_pin, hsc = calls[0]
+            self.assertEqual(cs, S)
+            self.assertEqual(root_pin, 1.0)  # fixed shoulder-root tangent
+            self.assertAlmostEqual(hsc, loonbao_ip._TYPE_HAND_SCALE)
+            self.assertAlmostEqual(cw[0], g['wrist'][0], places=5)
+            self.assertAlmostEqual(cw[1], g['wrist'][1], places=5)
+            self.assertEqual(side_sign, 1 if side == 'left' else -1)
+            self.assertEqual(len(presses), 3)
+            self.assertEqual(sum(1 for x in presses if x > 0.79), 1)
+            self.assertAlmostEqual(ang, angle, places=5)
+
+    def test_assets_exist_with_three_finger_hand_and_thumb(self):
+        base = ROOT / 'assets/ips/loonbao'
+        meta = json.loads((base / 'meta.json').read_text(encoding='utf-8'))
+        for side in ('left', 'right'):
+            tv = meta['arms'][side]['variants']['type']
+            with Image.open(base / f'arm_{side}_type.png') as im:
+                self.assertEqual(im.mode, 'RGBA')
+                self.assertEqual(im.size, (1536, 1536))
+                arr = np.array(im)
+            a = arr[..., 3]
+            ys, xs = np.where(a > 20)
+            self.assertEqual(tv['bbox'], [int(xs.min()), int(ys.min()),
+                                          int(xs.max()) + 1, int(ys.max()) + 1])
+            self.assertEqual(tv['wrist_row'], 283)
+            self.assertGreaterEqual(tv['extend_src'], 0)
+            # Reference-extracted 3-lobe typing paw: three separate fingertip lobes
+            # with ink notches between them near the bottom of the unbroken arm.
+            row = np.where(a[int(ys.max()) - 25, :] > 20)[0]
+            runs, st0, pr = [], int(row[0]), int(row[0])
+            for x in row[1:]:
+                x = int(x)
+                if x > pr + 1:
+                    runs.append((st0, pr))
+                    st0 = x
+                pr = x
+            runs.append((st0, pr))
+            self.assertEqual(len(runs), 3, (side, runs))
+            # No old segmented typing layers remain on disk.
+            for gone in ('type_upper', 'type_sleeve', 'type_hand'):
+                self.assertFalse((base / f'arm_{side}_{gone}.png').exists(), (side, gone))
+        with Image.open(base / 'arms_crossed.png') as im:
+            crossed = im.convert('RGBA')
+        self.assertEqual(crossed.mode, 'RGBA')
+        self.assertEqual(crossed.size, (1536, 1536))
+        ca = np.array(crossed)[..., 3]
+        ys, xs = np.where(ca > 10)
+        self.assertGreater(int((ca > 200).sum()), 5000)
+        self.assertLess(int(xs.min()), 700)
+        self.assertGreater(int(xs.max()), 850)
+        self.assertGreater(int(ys.min()), 850)
+        for name in ('mouth_whistle.png', 'idea_bulb.png'):
+            p = base / 'expr' / name
+            self.assertTrue(p.is_file(), name)
+            with Image.open(p) as im:
+                self.assertEqual(im.mode, 'RGBA')
+                self.assertEqual(im.size, (1536, 1536))
+                self.assertGreater(int((np.array(im)[..., 3] > 100).sum()), 300, name)
+
+
+class IdleSceneTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _idle_pet(self, action, elapsed, now=1000.0):
+        p = base_pet(now)
+        info = lidle.state_for(action, elapsed, lidle.DEFAULT_CONFIG)
+        info['action'] = action
+        p.idle_action = action
+        p._loonbao_idle_info = info
+        p._loonbao_idle_elapsed = elapsed
+        p._loonbao_idle_cfg = lidle.DEFAULT_CONFIG
+        return p
+
+    def test_expression_scenes_for_idle_actions(self):
+        now = 1000.0
+        ex = resolve(self._idle_pet('hug', 1.5, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_hug', 'eyes_open', 'mouth_neutral'))
+        ex = resolve(self._idle_pet('look', 1.5, now), now)
+        self.assertEqual(ex['scene'], 'idle_look')
+        ex = resolve(self._idle_pet('whistle', 1.5, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_whistle', 'eyes_sleep', 'mouth_whistle'))
+        ex = resolve(self._idle_pet('think', 1.5, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['fx']), ('idle_think', 'eyes_confused', 'question'))
+        p = 3.0
+        ex = resolve(self._idle_pet('think', p + 0.4, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_idea', 'eyes_surprised', 'mouth_laugh'))
+        ex = resolve(self._idle_pet('think', p + 0.95 + 1.0, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_type', 'eyes_angry', 'mouth_neutral'))
+        # Real typing always outranks the idle think scene.
+        p2 = self._idle_pet('think', p + 1.0, now)
+        p2._typing_active = True
+        outer_t = now
+        p2._type_targets = {'left': {'active': True, 'target': (100, 340)}}
+        # Force a typing state by setting current + active flag used by _pick_scene.
+        p2.current = 'type'
+        self.assertEqual(resolve(p2, outer_t)['scene'], 'typing')
+
+    def _render(self, pet, now):
+        with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+            pm = QPixmap(pet.width(), pet.height())
+            pm.fill(Qt.transparent)
+            painter = QPainter(pm)
+            loonbao_ip.render_loonbao(pet, painter)
+            painter.end()
+        img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+        w, h = pet.width(), pet.height()
+        arr = np.frombuffer(img.constBits(), np.uint8, count=w * h * 4).reshape(h, w, 4).copy()
+        return arr
+
+    def _warm_idle(self, action, elapsed, frames=8):
+        p = self._idle_pet(action, elapsed)
+        arr = None
+        for i in range(frames):
+            arr = self._render(p, 1000.0 + i * 0.05)
+        return arr
+
+    def test_render_idle_actions_smoke_and_key_features(self):
+        idle = self._warm_idle('rest', 0.0)
+        self.assertGreater(int((idle[..., 3] > 50).sum()), 5000)
+        hug = self._warm_idle('hug', 2.0)
+        self.assertGreater(int((hug[..., 3] > 50).sum()), 5000)
+        # Folded arms change a meaningful patch of the torso/arm region.
+        y0, y1, x0, x1 = 235, 330, 90, 230
+        diff = np.abs(hug[y0:y1, x0:x1, :3].astype(int) - idle[y0:y1, x0:x1, :3].astype(int)).sum(-1)
+        self.assertGreater(int((diff > 24).sum()), 150)
+        whistle = self._warm_idle('whistle', 1.9)
+        self.assertGreater(int((whistle[..., 3] > 50).sum()), 5000)
+        think = self._warm_idle('think', 1.5)
+        idea = self._warm_idle('think', 3.0 + 0.5)
+        # Bulb sits above-right of the head: bright yellow there only during idea.
+        st = loonbao_ip._assets(315, 386, 255)
+        bx = int(round(st['dx'] + 1036 * st['scale']))
+        by = int(round(st['dy'] + 382 * st['scale']))
+        patch = idea[by - 3:by + 4, bx - 3:bx + 4]
+        yellow = ((patch[..., 3] > 100) & (patch[..., 0] > 225) & (patch[..., 1] > 185)
+                  & (patch[..., 2] < 170))
+        self.assertGreater(int(yellow.sum()), 5)
+        # Idle typing reaches a visible hand-on-key pose.
+        typ = self._warm_idle('think', 3.0 + 0.95 + 0.60)
+        self.assertGreater(int((typ[..., 3] > 50).sum()), 5000)
+        self.assertGreater(int(np.abs(typ.astype(int) - idle.astype(int)).sum()), 1000)
+
+    def test_real_typing_still_renders_with_new_hands(self):
+        p = base_pet(1000.0)
+        p.idle_action = 'rest'
+        p.current = 'type'
+        p._typing_active = True
+        p._type_targets = {'left': {'active': True, 'target': (116.0, 345.0)},
+                           'right': {'active': True, 'target': (147.0, 345.0)}}
+        p.hand_press = {'left': 0.8, 'right': 0.0}
+        arr = None
+        for i in range(10):
+            arr = self._render(p, 1000.0 + i * 0.05)
+        self.assertGreater(int((arr[..., 3] > 50).sum()), 5000)
+        self.assertEqual(resolve(p, 1000.5)['scene'], 'typing')
+
+    def test_typing_shoulder_socket_is_pinned_across_keys(self):
+        """Same shoulder pixels for far-apart keys; smooth arm, no joint bulge."""
+        st = loonbao_ip._assets(315, 386, 255)
+        dx, dy, scale = -28.3, 103.6, 0.1718
+        for side, targets in [('left', [(73, 347), (121, 347), (95, 342)]),
+                              ('right', [(137, 347), (180, 347), (155, 352)])]:
+            A = st['arms'][side]
+            S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
+            imgs = []
+            for T in targets:
+                im = QImage(315, 386, QImage.Format_RGBA8888)
+                im.fill(0)
+                p = QPainter(im)
+                loonbao_ip._draw_type_arm(p, st, A, side, dx, dy, scale, S, T,
+                                          press=0.6, code='KeyJ' if side == 'left' else 'KeyF')
+                p.end()
+                arr = np.frombuffer(im.constBits(), dtype=np.uint8).reshape(386, 315, 4).copy()
+                imgs.append(arr)
+            x0, y0 = int(S[0] - 12), int(S[1] - 3)
+            cap = [im[y0:y0 + 13, x0:x0 + 24, 3].astype(float) for im in imgs]
+            self.assertGreater(int((cap[0] > 50).sum()), 60)
+            for c in cap[1:]:
+                # alpha difference averaged over the socket patch must stay tiny
+                self.assertLess(float(np.mean(np.abs(cap[0] - c))), 2.0, side)
+            # paw scale is deliberately modest (no enlarged hands)
+            self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
+            self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
+
+    def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
+        st = loonbao_ip._assets(315, 386, 255)
+        sx0, sy0, sx1, sy1 = 420, 520, 1120, 880
+        x0 = max(0, int(st['dx'] + sx0 * st['scale']))
+        x1 = min(315, int(st['dx'] + sx1 * st['scale']))
+        y0 = max(0, int(st['dy'] + sy0 * st['scale']))
+        y1 = min(386, int(st['dy'] + sy1 * st['scale']))
+        base_t = 1000.374  # sin(now*4.2) = +1 -> one sway extreme
+        other_t = base_t + math.pi / 4.2  # opposite sway extreme
+        p = base_pet(base_t)
+        p.idle_action = 'rest'
+        p._loonbao_force_dizzy = True
+        left = self._render(p, base_t)
+        right = self._render(p, other_t)
+        calm = base_pet(base_t)
+        calm.idle_action = 'rest'
+        rest = self._render(calm, base_t)
+        # Both head-side patches gain the holding paws/arms over rest pose.
+        for px0, px1 in ((x0, int((x0 + x1) * 0.30)), (int((x0 + x1) * 0.70), x1)):
+            d = np.abs(left[y0:y1, px0:px1, :3].astype(int)
+                       - rest[y0:y1, px0:px1, :3].astype(int)).sum(-1)
+            self.assertGreater(int((d > 24).sum()), 80, (px0, px1))
+        # Between opposite sway phases the head/hands/body visibly shift.
+        ds = np.abs(left[y0:y1, x0:x1, :3].astype(int)
+                    - right[y0:y1, x0:x1, :3].astype(int)).sum(-1)
+        self.assertGreater(int((ds > 24).sum()), 300)
+        self.assertIn('_draw_dizzy_arms(', (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8'))
+
+    def test_main_and_config_are_wired(self):
+        main_src = (ROOT / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('from loonbao_idle import LoonbaoIdleCycle', main_src)
+        self.assertIn('self._loonbao_idle=LoonbaoIdleCycle(', main_src)
+        self.assertIn('self._loonbao_idle.step(mono,eligible,self.sign_state!="hidden")', main_src)
+        self.assertIn('self._loonbao_idle_info=self._loonbao_idle.state(mono)', main_src)
+        ip_src = (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8')
+        self.assertIn('_draw_crossed_arms(', ip_src)
+        self.assertIn('_draw_idle_bulb(', ip_src)
+        self.assertIn('_draw_type_arm(', ip_src)
+        cfg = json.loads((ROOT / 'config.json').read_text(encoding='utf-8'))
+        lc = cfg['idle_actions']['loonbao']
+        self.assertTrue(lc['enabled'])
+        self.assertEqual(set(lc['actions']), {'hug', 'look', 'whistle', 'think', 'sleep'})
+        self.assertEqual(lc['enter_key'], 'Enter')
+        self.assertEqual(len(lc['type_keys']), 6)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -143,13 +143,37 @@ def anchor_on_body(u,v,w,h,bw,bh,ps,dx,dy,neck=.43,seat=.79):
     return (w*.5+(bx-w*.5)*ps,h+(by-h)*ps)
 
 
-def limb_geometry(shoulder,wrist,side,bend,hand_length,angle=0.,n=24):
+def limb_geometry(shoulder,wrist,side,bend,hand_length,angle=0.,n=24,root_pin=0.):
     """Continuous shoulder/elbow/wrist/palm centerline. Palm size independent
-    of shoulder-to-wrist distance. Angle is a small natural wrist rotation."""
+    of shoulder-to-wrist distance. Angle is a small natural wrist rotation.
+
+    ``root_pin`` (cubic root-tangent pin) keeps the shoulder attachment pixels
+    fixed and makes the wrist arrive along the palm direction, so typing arms
+    stay one smooth curve with no visible elbow/wrist joint.
+    """
     sx,sy=shoulder; wx,wy=wrist
-    if bend < 0:
-        # Typing: distinct upper/forearm directions with a rounded elbow.
-        # Negative bend is outward (side=+1 for screen-left arm).
+    ang=math.radians(angle)
+    if bend < 0 and root_pin:
+        # Typing: fixed shoulder socket (identical pixels for every key) + cubic
+        # curve to the wrist. End tangent equals palm direction -> no elbow or
+        # wrist joint kink, smooth one-piece arm.
+        a=np.asarray(shoulder,dtype=float); b=np.asarray(wrist,dtype=float)
+        dist=max(1.,float(np.linalg.norm(b-a)))
+        u0=np.array([side*0.06,0.998],dtype=float); u0/=max(1e-6,float(np.linalg.norm(u0)))
+        u1=np.array([math.sin(ang),math.cos(ang)],dtype=float)
+        m=max(2,min(4,int(n*.13)))  # fixed socket sample count
+        root_lock=min(dist*.40,hand_length*.55)
+        arm=np.empty((n+1,2),dtype=float)
+        for i in range(m+1):
+            arm[i]=a+u0*(root_lock*i/m)
+        anchor=a+u0*root_lock
+        c1=anchor+u0*(max(1.,float(np.linalg.norm(b-anchor)))*.55)
+        c2=b-u1*(max(1.,float(np.linalg.norm(b-anchor)))*.55)
+        ts=np.linspace(0.,1.,n-m+1)[1:,None]
+        arm[m+1:]=((1-ts)**3)*anchor+3*((1-ts)**2)*ts*c1+3*(1-ts)*(ts**2)*c2+(ts**3)*b
+    elif bend < 0:
+        # Hold-head / leg-raising: distinct upper/forearm directions with a
+        # rounded elbow. Negative bend is outward (side=+1 screen-left arm).
         a=np.asarray(shoulder,dtype=float); b=np.asarray(wrist,dtype=float)
         spread=min(-bend*.72,max(2.,abs(wy-sy)*.38))
         elbow=a+(b-a)*.52+np.array([-side*spread,0.])
@@ -172,7 +196,7 @@ def limb_geometry(shoulder,wrist,side,bend,hand_length,angle=0.,n=24):
         # Rest: retain the relaxed side-lane pose, no forced typing bend.
         c=(wx+(sx-wx)*.16+side*bend,sy+(wy-sy)*.55)
         arm=quadratic_points(shoulder,c,wrist,n)
-    ang=math.radians(angle); tip=np.asarray(wrist)+hand_length*np.array([math.sin(ang),math.cos(ang)])
+    tip=np.asarray(wrist)+hand_length*np.array([math.sin(ang),math.cos(ang)])
     # Wrist tangent transitions into the palm, without a second cut texture.
     tangent=arm[-1]-arm[-2]; tangent/=max(1e-5,np.linalg.norm(tangent))
     control=np.asarray(wrist)+tangent*hand_length*.28
@@ -180,7 +204,7 @@ def limb_geometry(shoulder,wrist,side,bend,hand_length,angle=0.,n=24):
     return np.concatenate((arm,palm[1:])),n
 
 
-def skin_user_limb(src,centers,meta,shoulder,wrist,side,presses,kx,hand_scale=1.,bend=1.,angle=0.,quality=2,finger_flex=.22):
+def skin_user_limb(src,centers,meta,shoulder,wrist,side,presses,kx,hand_scale=1.,bend=1.,angle=0.,quality=2,finger_flex=.22,root_pin=0.):
     """One unbroken texture from supplied original, independently sized palm.
     All four visible digits deform on that texture. No synthetic shoulder ball."""
     h,w=src.shape[:2]; cut=int(meta['wrist_row']); wc=float(meta['wrist_center'])
@@ -188,7 +212,7 @@ def skin_user_limb(src,centers,meta,shoulder,wrist,side,presses,kx,hand_scale=1.
     hand=flex_hand(hand,digits,presses,.46,finger_flex,5.)
     tex=np.concatenate((src[:cut],hand),axis=0)
     hk=kx*hand_scale
-    pts,n=limb_geometry(shoulder,wrist,side,bend,(h-1-cut)*hk,angle)
+    pts,n=limb_geometry(shoulder,wrist,side,bend,(h-1-cut)*hk,angle,root_pin=root_pin)
     rows=np.concatenate((np.linspace(0,cut,n+1),np.linspace(cut,h-1,9)[1:]))
     # Recenter the shaft using actual row centers, keep palm in its original frame.
     cs=np.asarray(centers).copy(); blend=smoothstep((np.arange(h)-(cut-35))/35.)

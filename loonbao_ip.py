@@ -29,9 +29,14 @@ from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QImage,
 import animation_rig as rig
 import delete_visual
 import loonbao_expression as lbe
+import loonbao_idle as lidle
+import sign_animation as sr
+import sign_text
 
 _ROOT = Path(__file__).resolve().parent
 _IP_DIR = _ROOT / 'assets' / 'ips' / 'loonbao'
+_SIGN_DIR = _IP_DIR / 'sign'
+_SIGN_CACHE = None
 _CACHE: dict = {}
 _MAX_CACHE = 4
 
@@ -68,6 +73,23 @@ _SLEEP_HOLD_END = 2.75
 _SLEEP_CLOSE_DUR = 0.45
 _SLEEP_TILT_DEG = 4.2
 
+# Dozing head-nod cycle (seconds): slow droop down -> short hold -> quick jerk
+# back upright -> rest. The head/shoulders translate rigidly down; hips stay
+# planted on the floor so the torso absorbs the small offset.
+_DOZE_NOD_PERIOD = 2.4
+_DOZE_NOD_DROOP_S = 0.92
+_DOZE_NOD_HOLD_S = 1.04
+_DOZE_NOD_LIFT_S = 1.28
+_DOZE_NOD_FRAC = 0.055
+_DOZE_DROOL_PERIOD = 2.2
+_TAIL_BEND_ROOT_SRC_X = 1085.0  # visible tail base exits body here; shear pivot
+# Only the head itself nods: full displacement above NOD_TOP, fading out before
+# the shoulders so the torso, hands and mouse prop stay planted.
+_DOZE_NOD_RIGID_SRC_Y = 780.0
+_DOZE_NOD_FIXED_SRC_Y = 900.0
+# Floating Z anchor (source-canvas coords): just beside the upper-right of the head.
+_SLEEP_Z_SRC = (900.0, 350.0)
+
 
 def _load_meta():
     with open(_IP_DIR / 'meta.json', encoding='utf-8') as f:
@@ -79,6 +101,36 @@ def _qimage_from_premult(arr: np.ndarray) -> QImage:
     h, w = arr.shape[:2]
     return QImage(arr.data, w, h, arr.strides[0],
                   QImage.Format_RGBA8888_Premultiplied).copy()
+
+
+def _build_type_skin(meta: dict, side: str) -> dict:
+    """Load the unbroken typing-arm reference texture for Axi-style skinning.
+
+    One RGBA texture from shoulder to paw; no cut layers. ``centers`` are the
+    measured row centers used to straighten the reference arm along its bone
+    chain at runtime.
+    """
+    tv = meta['arms'][side]['variants']['type']
+    full = np.array(Image.open(_IP_DIR / tv['file']).convert('RGBA'))
+    bx0, by0, bx1, by1 = tv['bbox']
+    arr = full[by0:by1, bx0:bx1].copy()
+    src = rig.premultiply(arr)
+    centers = rig.row_centers(src)
+    h, w = src.shape[:2]
+    wr = int(tv['wrist_row'])
+    return {
+        'src': src,
+        'centers': centers,
+        'h': h,
+        'w': w,
+        'meta': {
+            'w': w,
+            'h': h,
+            'wrist_row': wr,
+            'wrist_center': float(tv['wrist_center']),
+            'finger_centers': [float(v) for v in tv['finger_centers']],
+        },
+    }
 
 
 def _build_arm_texture(meta: dict, side: str) -> dict:
@@ -179,17 +231,18 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
         'eyes': eye_pms,
         'arms': {'left': _build_arm_texture(meta, 'left'),
                  'right': _build_arm_texture(meta, 'right')},
+        'type_skin': {'left': _build_type_skin(meta, 'left'),
+                      'right': _build_type_skin(meta, 'right')},
         'arm_pix': {
             'left': {'rest': full_pm('arm_left'),
                      'mouse': full_pm('arm_left_mouse'),
-                     'type': full_pm('arm_left_type'),
                      'sleeve': full_pm('arm_left_sleeve'),
                      'hand': full_pm('arm_left_hand')},
             'right': {'rest': full_pm('arm_right'),
                       'mouse': full_pm('arm_right_mouse'),
-                      'type': full_pm('arm_right_type'),
                       'sleeve': full_pm('arm_right_sleeve'),
                       'hand': full_pm('arm_right_hand')},
+            'crossed': full_pm('arms_crossed'),
         },
         'eye_mid': (dx + sum(ex_list) * 0.5 * scale,
                     dy + sum(ey_list) * 0.5 * scale),
@@ -206,56 +259,105 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# task board & notes
+# hand-held sign board (same pipeline as Axi, Loonbao yellow arm/paw)
 # ---------------------------------------------------------------------------
 
-def _draw_task_board(pet, p: QPainter, st: dict, w: int, h: int):
-    """Compact board so task notifications remain visible on the second IP."""
+def _sign_assets():
+    """Lazy-load Loonbao's 37 frame + grip sprites and manifest (once)."""
+    global _SIGN_CACHE
+    if _SIGN_CACHE is not None:
+        return _SIGN_CACHE
+    mf = _SIGN_DIR / 'manifest.json'
+    if not mf.is_file():
+        return None
+    try:
+        m = json.loads(mf.read_text(encoding='utf-8'))
+        frames = [QPixmap(str(_SIGN_DIR / n)) for n in m['frames']]
+        grips = [QPixmap(str(_SIGN_DIR / n)) for n in m['grip_frames']]
+        if not frames or len(grips) != len(frames) or any(p.isNull() for p in frames + grips):
+            return None
+        _SIGN_CACHE = {
+            'manifest': m, 'frames': frames, 'grips': grips,
+            'pivot': tuple(m['pivot']), 'canvas': tuple(m['canvas']),
+            'ref_body_h': float(m.get('reference_body_height') or 198.79),
+        }
+    except Exception:
+        return None
+    return _SIGN_CACHE
+
+
+def _draw_loonbao_sign(pet, p: QPainter, st: dict, front: bool = False):
+    """Draw Loonbao holding the sign: board/arm behind body, paw in front.
+
+    Mirrors Axi's ``_draw_claw_sign``: identical canvas, shoulder pivot, frame
+    playback and ``sign_text`` board layout; only the arc/paw art is Loonbao's
+    yellow sleeve and paw.  ``front=True`` draws the grip (paw) layer after the
+    face/body.  Task text is re-rendered into the board face and cached in the
+    pet's own ``_loon_sign_frames`` (keyed by index + text), separate from
+    Axi's ``_task_frames`` so switching characters mid-sign never mixes arms.
+    """
     if getattr(pet, 'sign_state', 'hidden') == 'hidden':
         return
-    raw = (getattr(pet, '_task_text', '') or '龍寶').strip()
-    lines = [ln.strip() for ln in raw.replace('\r', '').split('\n') if ln.strip()]
-    if not lines:
-        lines = ['龍寶']
-    sub = (getattr(pet, '_task_sub', '') or '').strip()
-    if sub:
-        lines = lines[:2] + [sub]
-    st_name = getattr(pet, 'sign_state', 'hold')
-    t = float(getattr(pet, 'sign_t', 0.0) or 0.0)
-    slide = 0.0
-    if st_name == 'rise':
-        slide = (1.0 - min(1.0, max(0.0, t / 0.52))) * 10.0
-    elif st_name == 'fall':
-        slide = min(1.0, max(0.0, t / 0.55)) * 10.0
-    x0 = max(st['center_x'] * 0.98, w * 0.52)
-    x1 = max(x0 + 96.0, w - 5.0)
-    by0 = max(8.0, st['top_y'] + 2.0 + slide)
-    by1 = by0 + max(42.0, h * 0.135)
-    rect = QRectF(x0, by0, x1 - x0, by1 - by0)
-    path = QPainterPath()
-    path.addRoundedRect(rect, 9.0, 9.0)
+    sa = _sign_assets()
+    if sa is None:
+        return
+    seq = sa['grips'] if front else sa['frames']
+    try:
+        index = sr.frame_index(float(getattr(pet, 'sign_t', 0.0) or 0.0), len(seq))
+    except Exception:
+        index = 0
+    im = seq[index]
+    if getattr(pet, '_task_active', False) and not front:
+        # Own cache (never share Axi's ``_task_frames``: frames include the arm
+        # pixels, so switching characters mid-sign must not swap yellow/green).
+        cache = getattr(pet, '_loon_sign_frames', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                pet._loon_sign_frames = cache
+            except Exception:
+                pass
+        txt = str(getattr(pet, '_task_text', '') or '')
+        sub = getattr(pet, '_task_sub', None)
+        head = getattr(pet, '_task_head', None)
+        key = (index, txt, sub or '', head or '')
+        if key not in cache:
+            if len(cache) > 96:
+                cache.clear()
+            try:
+                cache[key] = sign_text.render(im, sa['manifest'], index, txt, sub, head)
+            except Exception:
+                cache[key] = im
+        im = cache[key]
+    if im is None or im.isNull():
+        return
+    k = max(0.2, float(st['char_h']) / sa['ref_body_h'])
+    sx, sy = st['arm_right_pivot']
+    px, py = sa['pivot']
+    cw, ch = sa['canvas']
     p.save()
-    p.setPen(QPen(QColor('#3c2c1b'), 2.0))
-    p.setBrush(QBrush(QColor(255, 249, 232, 246)))
-    p.drawPath(path)
-    p.setPen(QPen(QColor('#3c2c1b'), 2.6))
-    p.drawLine(QPointF(x0 + 4.0, (by0 + by1) * 0.5), QPointF(x0 - 6.0, (by0 + by1) * 0.5))
-    p.setPen(QPen(QColor('#2b2118')))
-    font = QFont('Microsoft YaHei')
-    font.setBold(True)
-    font.setPixelSize(max(9, int(round(h * 0.031))))
-    p.setFont(font)
-    fm = QFontMetrics(font)
-    line_h = fm.height() + 1
-    max_lines = 3
-    y = by0 + 5.0
-    for ln in lines[:max_lines]:
-        txt = fm.elidedText(ln, Qt.ElideRight, int(rect.width() - 10.0))
-        p.drawText(QRectF(rect.left() + 5.0, y, rect.width() - 10.0, line_h), Qt.AlignCenter, txt)
-        y += line_h
-        if y > by1 - 2.0:
-            break
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.drawPixmap(QRectF(sx - px * k, sy - py * k, cw * k, ch * k), im, QRectF(im.rect()))
     p.restore()
+    if (not front and getattr(pet, '_task_active', False)
+            and getattr(pet, 'sign_state', '') == 'hold'
+            and getattr(pet, '_task_paths', None)
+            and isinstance(getattr(pet, '_task_event', None), dict)
+            and pet._task_event.get('verify_agent')):
+        # Only record once the full board is actually painted on a visible pet.
+        vis = getattr(pet, 'isVisible', None)
+        try:
+            if callable(vis) and vis():
+                import task_notify
+                task_notify.mark_verification_painted(Path(pet._task_paths[0]).parent, pet._task_event)
+        except Exception:
+            pass
+
+
+def _sleep_z_origin(st: dict):
+    """Window coords of the Z cluster anchor, tucked beside the head (not far top-right)."""
+    return (st['dx'] + _SLEEP_Z_SRC[0] * st['scale'],
+            st['dy'] + _SLEEP_Z_SRC[1] * st['scale'])
 
 
 def _draw_sleep_z(p: QPainter, st: dict, now: float, deep: float, h: int, origin=None):
@@ -264,7 +366,7 @@ def _draw_sleep_z(p: QPainter, st: dict, now: float, deep: float, h: int, origin
         return
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
-    base_x, base_y = origin or (st['right_x'] - 24.0, st['top_y'] + 2.0)
+    base_x, base_y = origin or _sleep_z_origin(st)
     base_phase = (now * 0.42) % 1.0
     color = QColor('#2E2A24')
     halo = QColor('#FFF6D8')
@@ -276,9 +378,9 @@ def _draw_sleep_z(p: QPainter, st: dict, now: float, deep: float, h: int, origin
         alpha = deep * max(0.0, min(1.0, env * 1.35))
         if alpha <= 0.03:
             continue
-        s = 9.0 + 7.0 * ph
-        x = base_x + 5.0 + ph * 10.0 + 1.2 * math.sin(now * 1.3 + i)
-        y = base_y - 16.0 - ph * 19.0 - i * 1.2
+        s = 8.0 + 6.0 * ph
+        x = base_x + 2.0 + ph * 7.0 + 1.0 * math.sin(now * 1.3 + i)
+        y = base_y - 4.0 - ph * 14.0 - i * 1.0
         zpath = QPainterPath()
         zpath.moveTo(x, y)
         zpath.lineTo(x + s, y)
@@ -298,6 +400,52 @@ def _draw_sleep_z(p: QPainter, st: dict, now: float, deep: float, h: int, origin
     p.restore()
 
 
+def _draw_note_glyph(p: QPainter, x: float, y: float, s: float, alpha: float,
+                     double: bool = False):
+    """Hand-drawn eighth note (or beamed pair) in local source coordinates."""
+    a = max(0.0, min(1.0, float(alpha)))
+    if a <= 0.01:
+        return
+    col = QColor('#b56812')
+    col.setAlphaF(a)
+    pen = QPen(col, max(2.4, s * 0.085))
+    pen.setCapStyle(Qt.RoundCap); pen.setJoinStyle(Qt.RoundJoin)
+    p.save()
+    p.setPen(pen)
+    p.setBrush(col)
+
+    def head(cx, cy):
+        p.save(); p.translate(cx, cy); p.rotate(-20.0)
+        p.drawEllipse(QPointF(0.0, 0.0), s * 0.25, s * 0.185)
+        p.restore()
+
+    head(x, y)
+    p.drawLine(QPointF(x + s * 0.22, y - s * 0.04),
+               QPointF(x + s * 0.22, y - s * 0.95))
+    if double:
+        x2, y2 = x + s * 0.62, y - s * 0.12
+        head(x2, y2)
+        p.drawLine(QPointF(x2 + s * 0.22, y2 - s * 0.04),
+                   QPointF(x2 + s * 0.22, y2 - s * 0.83))
+        beam = QPainterPath()
+        beam.moveTo(x + s * 0.22, y - s * 0.95)
+        beam.lineTo(x2 + s * 0.22, y2 - s * 0.83)
+        beam.lineTo(x2 + s * 0.22, y2 - s * 0.68)
+        beam.lineTo(x + s * 0.22, y - s * 0.80)
+        beam.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.drawPath(beam)
+    else:
+        flag = QPainterPath()
+        flag.moveTo(x + s * 0.22, y - s * 0.95)
+        flag.cubicTo(x + s * 0.56, y - s * 0.78,
+                     x + s * 0.64, y - s * 0.50,
+                     x + s * 0.46, y - s * 0.34)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(flag)
+    p.restore()
+
+
 def _draw_notes(pet, p: QPainter, st: dict, now: float, P: dict):
     music = P['music']
     deep = P['sleep_deep']
@@ -311,9 +459,31 @@ def _draw_notes(pet, p: QPainter, st: dict, now: float, P: dict):
         p.drawText(QPointF(st['right_x'] - 15.0,
                            st['top_y'] + 18.0 + math.sin(now * 3.1) * 3.0), '♪')
         p.restore()
+    # Idle whistle: three hand-drawn notes drift up-right from the pursed mouth.
+    info = P.get('idle_info')
+    if isinstance(info, dict) and info.get('action') == 'whistle':
+        t = float(info.get('elapsed') or 0.0)
+        p.save()
+        _apply_waist_rigid(p, st, _lean_angle(st, P), 0.0)
+        p.translate(st['dx'], st['dy'])
+        p.scale(st['scale'], st['scale'])
+        for i in range(3):
+            ph = (t * 0.50 + i / 3.0) % 1.0
+            if ph > 0.94:
+                continue
+            env = math.sin(math.pi * min(1.0, ph / 0.92))
+            alpha = min(1.0, env * 1.25) * 0.95
+            # Start at the right corner of the pursed mouth and bob up-right
+            # clear of the face so the notes read at the real 315px window.
+            x = 830.0 + 168.0 * ph + 8.0 * math.sin(ph * 7.0 + i * 2.1)
+            y = 830.0 - 200.0 * ph + 9.0 * math.sin(ph * 5.0 + i * 1.7)
+            s = 58.0 + 18.0 * ph
+            _draw_note_glyph(p, x, y, s, alpha, double=(i == 1))
+        p.restore()
     if P['dozing']:
-        ox, oy = _waist_point(st, _lean_angle(st, P),
-                              (st['right_x'] - 24.0, st['top_y'] + 2.0))
+        ox, oy = _sleep_z_origin(st)
+        ox, oy = _waist_point(st, _lean_angle(st, P), (ox, oy))
+        oy += float(P.get('nod_px') or 0.0)
         _draw_sleep_z(p, st, now, deep, P['h'], (ox, oy))
 
 
@@ -330,38 +500,24 @@ def _dt_state(pet, key: str, now: float) -> tuple[dict, float]:
 
 
 def _tail_state(pet, st: dict, now: float, typing: bool, music: float) -> tuple[float, float]:
-    """Random tail wag that periodically swaps hip side (right <-> left).
+    """Gentle tail sway anchored at the hip; only the tail tip bends.
 
-    Original tail art rests on the right hip (side=+1). Every 2.4-4.8 s it
-    mostly flips to the other hip: ``side`` eases +1 -> 0 -> -1, sliding behind
-    the body while mirrored, then keeps gently wagging around the new side.
+    The root stays planted on the original right hip (no side swaps / mirror
+    slides), so the visible base never floats across the body. The returned
+    ``side`` is kept as 1.0 for API compatibility.
     """
-    state, dt = _dt_state(pet, '_loonbao_tail_state', now)
+    state, _ = _dt_state(pet, '_loonbao_tail_state', now)
     cfg = st['meta'].get('tail', {})
     amp = float(cfg.get('sway_deg', 10.0))
-    rmin = float(cfg.get('random_min_s', 2.4))
-    rmax = float(cfg.get('random_max_s', 4.8))
-    if 'side_target' not in state:
-        state['side_target'] = 1.0      # match the original 龙宝坐姿 right-side tail
-        state['side_cur'] = 1.0
-        state['next_switch'] = now + random.uniform(rmin * 0.8, rmax)
+    if 'phase' not in state:
         state['phase'] = random.uniform(0.0, 6.283)
-    if now >= state['next_switch']:
-        old = float(state['side_target'])
-        state['side_target'] = (-old) if random.random() < 0.88 else old
-        state['next_switch'] = now + random.uniform(rmin, rmax)
-        state['phase'] = random.uniform(0.0, 6.283)
-    k = min(1.0, rig.ease(2.6, dt))
-    state['side_cur'] = state.get('side_cur', 1.0) + (
-        float(state['side_target']) - state.get('side_cur', 1.0)) * k
-    side = max(-1.0, min(1.0, float(state['side_cur'])))
     env = 1.0 + 0.25 * (1.0 if (typing or music > 0.05) else 0.0)
     micro = float(cfg.get('micro_deg', 0.6))
     angle = (math.sin(now * 2.3 + state['phase']) * amp * 0.55
              + math.sin(now * 7.1 + 0.4) * amp * 0.20
              + math.sin(now * 16.0) * micro * 0.4) * env
     lim = amp * 1.05
-    return max(-lim, min(lim, angle)), side
+    return max(-lim, min(lim, angle)), 1.0
 
 
 def _gaze_target(pet, st: dict, w: int, h: int, dozing: bool, signing: bool) -> tuple[float, float]:
@@ -369,7 +525,13 @@ def _gaze_target(pet, st: dict, w: int, h: int, dozing: bool, signing: bool) -> 
         return 0.0, 0.55
     if signing:
         return 0.0, 0.0
-    if getattr(pet, 'idle_action', '') in ('look', 'curious'):
+    action = str(getattr(pet, 'idle_action', '') or '')
+    if action in lidle.IDLE_ACTIONS:
+        info = getattr(pet, '_loonbao_idle_info', None)
+        if isinstance(info, dict):
+            gz = info.get('gaze') or (0.0, 0.0)
+            return float(gz[0]), float(gz[1])
+    if action in ('look', 'curious'):
         ig = getattr(pet, '_idle_gaze', (0.0, 0.0)) or (0.0, 0.0)
         return float(ig[0]), float(ig[1])
     if getattr(pet, 'frame_data', None):
@@ -419,6 +581,32 @@ def _sleep_state(pet, now: float, dozing: bool) -> tuple[float, float]:
     t = max(0.0, now - state['t0'])
     deep = float(rig.smoothstep(max(0.0, min(1.0, (t - 3.05) / 0.55))))
     return t, deep
+
+
+def _doze_nod(st: dict, sleep_t: float, deep: float = 0.0) -> float:
+    """Downward head/shoulder offset (window px) for the dozing nod loop.
+
+    0 while awake. Starts once dozing begins; each cycle slowly droops the
+    head down, holds a beat, then snaps back upright and rests. Hips are
+    planted, so ``_warp_body_image`` blends the offset through the torso.
+    """
+    if sleep_t <= 0.0:
+        return 0.0
+    cyc = sleep_t % _DOZE_NOD_PERIOD
+    if cyc < _DOZE_NOD_DROOP_S:
+        w = float(rig.smoothstep(cyc / _DOZE_NOD_DROOP_S))
+    elif cyc < _DOZE_NOD_HOLD_S:
+        w = 1.0
+    elif cyc < _DOZE_NOD_LIFT_S:
+        w = 1.0 - float(rig.smoothstep(
+            (cyc - _DOZE_NOD_HOLD_S) / (_DOZE_NOD_LIFT_S - _DOZE_NOD_HOLD_S)))
+    else:
+        w = 0.0
+    onset = float(rig.smoothstep(min(1.0, max(0.0, sleep_t / 0.55))))
+    amp = max(4.0, float(st.get('char_h', 200.0)) * _DOZE_NOD_FRAC)
+    # Fully asleep: keep a slightly shallower nod under the fixed sleep tilt.
+    amp *= (1.0 - 0.18 * max(0.0, min(1.0, float(deep))))
+    return amp * w * onset
 
 
 def _lid_cover(pet, now: float, dozing: bool, sleep_t: float = 0.0) -> float:
@@ -594,28 +782,24 @@ def _draw_eyes(pet, p: QPainter, st: dict, gaze: tuple[float, float], lid_cover:
 
 
 def _draw_tail(p: QPainter, st: dict, angle_deg: float, side: float = 1.0):
-    """Draw original tail behind the body; side sweeps +1 -> 0 -> -1 to swap hips."""
-    if abs(side) < 0.03:
-        return
-    px, py = st['tail_pivot']
+    """Draw original tail behind the body; root stays planted, only tip sways.
+
+    A vertical shear around the visible tail base keeps every pixel near the
+    hip fixed while the displacement grows toward the tip (no mirroring, no
+    whole-tail rigid rotation, so the root cannot float).
+    """
+    px, _py = st['tail_pivot']
     # tuck the tail further behind the hip so only its tip peeks out
     recess = float(st.get('meta', {}).get('tail', {}).get('recess_src_px', 0.0)) * st['scale']
-    # mirror line = actual body/hip centre (source x=762), not the content bbox centre
-    cx = st['dx'] + 762.0 * st['scale']
+    # Body hides the tail up to about source x=1085; shear anchored there keeps
+    # the exposed base completely still and bends only the visible tail.
+    root_x = st['dx'] - recess + _TAIL_BEND_ROOT_SRC_X * st['scale']
+    k = max(-0.25, min(0.25, math.tan(math.radians(float(angle_deg or 0.0)))))
     p.save()
-    if side < -0.001:
-        # mirror about the body centre line so the tail pokes out the left hip
-        p.translate(cx, 0.0)
-        p.scale(side, 1.0)
-        p.translate(-cx, 0.0)
-    elif side < 0.999:
-        p.translate(cx, 0.0)
-        p.scale(max(0.03, side), 1.0)
-        p.translate(-cx, 0.0)
-    p.translate(px, py)
-    if abs(angle_deg) > 1e-3:
-        p.rotate(angle_deg)
-    p.translate(-px, -py)
+    if abs(k) > 1e-4:
+        p.translate(root_x, 0.0)
+        p.shear(0.0, k)
+        p.translate(-root_x, 0.0)
     p.drawPixmap(QPointF(st['dx'] - recess, st['dy']), st['tail'])
     p.restore()
 
@@ -644,17 +828,21 @@ def _body_xform(st: dict, P: dict) -> QTransform:
     if abs(ang) > 1e-4:
         t.rotate(ang)
     t.translate(-wx, -wy)
+    nod = float(P.get('nod_px') or 0.0)
+    if abs(nod) > 1e-4:
+        t.translate(0.0, nod)
     return t
 
 
-def _apply_waist_rigid(p: QPainter, st: dict, ang: float):
-    """Apply the same rigid upper-body rotation used for the head region."""
-    if abs(ang) <= 1e-4:
-        return
+def _apply_waist_rigid(p: QPainter, st: dict, ang: float, nod: float = 0.0):
+    """Apply the same rigid upper-body rotation/nod used for the head region."""
     wx, wy = st['center_x'], st['waist_y']
-    p.translate(wx, wy)
-    p.rotate(ang)
-    p.translate(-wx, -wy)
+    if abs(ang) > 1e-4:
+        p.translate(wx, wy)
+        p.rotate(ang)
+        p.translate(-wx, -wy)
+    if abs(nod) > 1e-4:
+        p.translate(0.0, nod)
 
 
 def _waist_point(st: dict, ang: float, pt):
@@ -665,13 +853,14 @@ def _waist_point(st: dict, ang: float, pt):
     return wx + ca * dx - sa * dy, wy + sa * dx + ca * dy
 
 
-def _warp_body_image(st: dict, ang: float):
+def _warp_body_image(st: dict, ang: float, nod: float = 0.0):
     """Render the body with planted hips + deforming torso + rigid head.
 
     Inverse-warp of the cached scaled body layer: displacement grows smoothly
     from 0 at HIPS_FIXED to a full rigid rotation above UPPER_RIGID, so only
     the torso skin between those rows bends/stretches; the head keeps its
-    exact original silhouette (no shear, squash or stretch).
+    exact original silhouette (no shear, squash or stretch). ``nod`` shifts
+    the rigid upper body straight down by that many window pixels.
     """
     pm = st['body']
     img = pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
@@ -696,6 +885,14 @@ def _warp_body_image(st: dict, ang: float):
         dx, dy = xx - wx, yy - wy
         px = wx + ca * dx - sa * dy
         py = wy + sa * dx + ca * dy
+    if abs(nod) > 1e-4:
+        # Head-only nod weight: the arms/shoulders stay planted while the head
+        # translates down; the narrow neck band absorbs the offset.
+        y_nod_top = _DOZE_NOD_RIGID_SRC_Y * k
+        y_nod_bot = _DOZE_NOD_FIXED_SRC_Y * k
+        tn = np.clip((y_nod_bot - py) / max(1.0, y_nod_bot - y_nod_top), 0.0, 1.0)
+        wn = tn * tn * (3.0 - 2.0 * tn)
+        py = py - float(nod) * wn
     out = cv2.remap(arr, px.astype(np.float32), py.astype(np.float32),
                     cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
                     borderValue=(0, 0, 0, 0))
@@ -728,10 +925,110 @@ def _home_key_target(pet, st: dict, side: str):
     return (w * (0.36 if side == 'left' else 0.60), float(pet.height()) * 0.895)
 
 
+# Fallback keyboard uv (matches props.keyboard config when pet._key_pos is absent).
+_KEY_UV_FALLBACK = {
+    'KeyJ': (0.45584, 0.35), 'KeyK': (0.39391, 0.35),
+    'KeyF': (0.63858, 0.35), 'KeyG': (0.57767, 0.35),
+    'KeyH': (0.51574, 0.35), 'KeyD': (0.70051, 0.35),
+    'Enter': (0.11777, 0.35),
+}
+
+
+def _idle_key_target(pet, st: dict, side: str, code: str):
+    """Logical coords of a real keyboard key for idle typing."""
+    fn = getattr(pet, '_key_pos', None)
+    if callable(fn):
+        try:
+            kp = fn(code)
+            if kp:
+                w = float(pet._content_width()) if hasattr(pet, '_content_width') else float(pet.width())
+                return float(kp['x']) * w, float(kp['y']) * float(pet.height())
+        except Exception:
+            pass
+    code = str(code or '')
+    uv = _KEY_UV_FALLBACK.get(code)
+    if uv is None:
+        code = 'KeyJ' if side == 'left' else 'KeyF'
+        uv = _KEY_UV_FALLBACK[code]
+    w = float(pet._content_width()) if hasattr(pet, '_content_width') else float(pet.width())
+    return ((0.22 + 0.56 * uv[0]) * w, (0.861 + 0.102 * uv[1]) * float(pet.height()))
+
+
 def _rot_vec(v, deg):
     a = math.radians(deg)
     c, sn = math.cos(a), math.sin(a)
     return v[0] * c - v[1] * sn, v[0] * sn + v[1] * c
+
+
+_TYPE_ELBOW_OUT_PX = 16.0   # dizzy hold-head elbow bend (rounded, not typing)
+_TYPE_SKIN_QUALITY = 2
+_TYPE_HAND_SCALE = 0.86     # paw scale kept modest (never enlarged vs body)
+
+
+def _type_arm_pose(S, T, hand_len, angle_deg):
+    """Axi-style continuous limb: fixed shoulder, palm ends exactly at T."""
+    a = math.radians(angle_deg)
+    return {
+        'S': (float(S[0]), float(S[1])),
+        'wrist': (float(T[0] - math.sin(a) * hand_len),
+                  float(T[1] - math.cos(a) * hand_len)),
+        'angle': float(angle_deg),
+    }
+
+
+def _type_finger_index(code, side, n):
+    """Map a real key to one of the n front finger lobes (Axi finger rules)."""
+    try:
+        import hand_animation as ha
+        fi = int(ha.finger_for(str(code or ''), side))
+    except Exception:
+        fi = 1
+    if side == 'right':
+        fi -= 1
+    return max(0, min(n - 1, fi))
+
+
+def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: float,
+                   scale: float, S: tuple, T: tuple, press: float = 0.0,
+                   code: str | None = None, angle_deg: float | None = None,
+                   bend_px: float | None = None, finger_flex: float = 0.20,
+                   hand_scale: float | None = None, pin_root: bool = True) -> None:
+    """Draw the reference typing arm as ONE continuous Axi-skinned mesh.
+
+    Same pipeline as Axi's ``_draw_skinned_arms`` / ``rig.skin_user_limb``:
+    fixed shoulder root, quadratic shoulder->elbow->wrist chain, per-finger
+    flex baked into the hand rows, then a single inverse-resample pass. There
+    are no cut layers, so no joint can tear or leave a seam.
+    """
+    sk = (st.get('type_skin') or {}).get(side)
+    if not sk:
+        return
+    meta = sk['meta']
+    h = int(sk['h'])
+    wr = int(meta['wrist_row'])
+    kx = float(scale)
+    hand_scale = _TYPE_HAND_SCALE if hand_scale is None else float(hand_scale)
+    hand_len = (h - 1 - wr) * kx * hand_scale
+    if angle_deg is None:
+        # Small natural wrist tilt toward the key, clamped like Axi.
+        angle_deg = max(-8.0, min(8.0, (float(T[0]) - float(S[0])) * 0.18))
+    pose = _type_arm_pose(S, T, hand_len, angle_deg)
+    fcs = meta['finger_centers']
+    presses = [0.0] * len(fcs)
+    pr = max(0.0, min(1.0, float(press or 0.0)))
+    if pr > 0.001 and code:
+        presses[_type_finger_index(code, side, len(fcs))] = pr
+    if bend_px is None:
+        bend_px = -_TYPE_ELBOW_OUT_PX
+    side_sign = 1 if side == 'left' else -1
+    out, rect = rig.skin_user_limb(
+        sk['src'], sk['centers'], meta, pose['S'], pose['wrist'], side_sign,
+        presses, kx, hand_scale, float(bend_px), pose['angle'],
+        _TYPE_SKIN_QUALITY, float(finger_flex), 1.0 if pin_root else 0.0)
+    img = _qimage_from_premult(out)
+    rx, ry, rw, rh = rect
+    p.drawImage(QRectF(float(rx), float(ry), float(rw), float(rh)),
+                img, QRectF(img.rect()))
 
 
 def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: float,
@@ -817,13 +1114,17 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     mode = None
     target = None
     press = 0.0
+    type_code = None
+    idle_tinfo = None
     if typing_pose:
         mode = 'type'
         tinfo = (getattr(pet, '_type_targets', None) or {}).get(side)
         if tinfo and tinfo.get('active') and tinfo.get('target'):
             target = tinfo['target']
+            type_code = tinfo.get('code')
         else:
             target = _home_key_target(pet, st, side)
+            type_code = 'KeyJ' if side == 'left' else 'KeyF'
         hp = getattr(pet, 'hand_press', None)
         if isinstance(hp, dict):
             try:
@@ -835,13 +1136,28 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
                 press = max(0.0, min(1.0, float(tinfo.get('press', 0.0) or 0.0)))
             except Exception:
                 press = 0.0
+    elif (P.get('idle_type_targets') or {}).get(side):
+        idle_tinfo = P['idle_type_targets'][side]
+        if idle_tinfo.get('active') and idle_tinfo.get('target'):
+            mode = 'type'
+            target = idle_tinfo['target']
+            type_code = idle_tinfo.get('code')
+            try:
+                press = max(0.0, min(1.0, float(idle_tinfo.get('press', 0.0) or 0.0)))
+            except Exception:
+                press = 0.0
     elif mouse_side == side and mouse_pt is not None and mouse_w > 0.02:
         mode = 'mouse'
         target = mouse_pt
 
     p.save()
-    _apply_waist_rigid(p, st, ang_body)
+    # Arms follow body lean/tilt but never the doze nod: only the head nods.
+    _apply_waist_rigid(p, st, ang_body, 0.0)
     if mode is None:
+        stt = (pet.__dict__.get('_loonbao_arm_state') or {}).get(side)
+        if isinstance(stt, dict):
+            stt['mode'] = None
+            stt['w'] = 0.0
         p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['rest'])
         p.restore()
         return
@@ -870,23 +1186,18 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         p.restore()
         return
 
-    variant = 'type'
-    ext = float(A.get('variants', {}).get(variant, {}).get('extend_src', 0.0))
+    # Typing (real keystrokes or idle think animation): one unbroken Axi-style
+    # skinned arm from the fixed shoulder to the real key target; finger press
+    # flexes the matching front lobe on the same texture. wgt blends the aim
+    # from the resting fingertip so the arm lifts off naturally.
     T = _win_to_local(xf, (state['x'], state['y']))
-    natural_tip = (dx + rest_src[0] * scale, dy + (rest_src[1] + ext) * scale)
-    rvx, rvy = natural_tip[0] - S[0], natural_tip[1] - S[1]
-    tvx, tvy = T[0] - S[0], T[1] - S[1]
-    cross = rvx * tvy - rvy * tvx
-    dot = rvx * tvx + rvy * tvy
-    ang = math.degrees(math.atan2(cross, dot))
-    ang = max(-58.0, min(58.0, ang))
-    dip = 1.4 * press
-    p.translate(S[0], S[1])
-    p.rotate(ang * wgt)
-    if dip > 0.01:
-        p.translate(0.0, dip * wgt)
-    p.translate(-S[0], -S[1])
-    p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side][variant])
+    T = (rest_win[0] + (T[0] - rest_win[0]) * wgt,
+         rest_win[1] + (T[1] - rest_win[1]) * wgt)
+    dip = 1.8 * press * wgt
+    if dip > 0.005:
+        T = (T[0], T[1] + dip)
+    _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=press,
+                   code=type_code)
     p.restore()
 
 
@@ -944,6 +1255,8 @@ def _dizzy_state(pet, now: float) -> tuple[bool, float]:
         state['shake_t'] = state.get('shake_t', 0.0) + dt
         state['last_move'] = now
         if state['shake_t'] >= 3.0:
+            if now >= state.get('hold_until', 0.0):
+                state['hold_start'] = now  # keyframe 0 of the raised-arms hold
             state['hold_until'] = now + 1.6
     elif now - state.get('last_move', now) > 0.30:
         state['shake_t'] = 0.0
@@ -979,6 +1292,32 @@ def _scene_params(pet, st: dict, now: float):
     signing = getattr(pet, 'sign_state', 'hidden') != 'hidden'
     dozing = bool(getattr(pet, 'dozing', False) and not signing)
 
+    # Loonbao-only idle choreography info (hug / look / whistle / think).
+    idle_action = str(getattr(pet, 'idle_action', 'rest') or 'rest')
+    idle_info = getattr(pet, '_loonbao_idle_info', None)
+    if idle_action in lidle.IDLE_ACTIONS and not signing and not dozing:
+        if not isinstance(idle_info, dict) or idle_info.get('action') != idle_action:
+            try:
+                idle_elapsed = max(0.0, float(getattr(pet, '_loonbao_idle_elapsed', 0.0) or 0.0))
+            except Exception:
+                idle_elapsed = 0.0
+            idle_info = lidle.state_for(idle_action, idle_elapsed,
+                                        getattr(pet, '_loonbao_idle_cfg', None))
+            try:
+                pet._loonbao_idle_info = idle_info
+            except Exception:
+                pass
+    else:
+        idle_info = None
+    idle_typing_raw = None
+    if isinstance(idle_info, dict) and idle_info.get('action') == 'think' \
+            and idle_info.get('phase') == 'type':
+        idle_typing_raw = idle_info.get('typing')
+    idle_typing_active = bool(idle_typing_raw and any(
+        (idle_typing_raw.get(s) or {}).get('active') for s in ('left', 'right')))
+    idle_crossed_w = float(idle_info.get('crossed_w') or 0.0) if isinstance(idle_info, dict) else 0.0
+    idle_crossed_w = max(0.0, min(1.0, idle_crossed_w))
+
     targets = getattr(pet, '_type_targets', None) or {}
     typing_pose = bool(typing and any(
         (targets.get(s) or {}).get('active') for s in ('left', 'right')))
@@ -998,17 +1337,35 @@ def _scene_params(pet, st: dict, now: float):
 
     # Sleep progression (dozing only): half-lid -> hold 1.5s -> close -> deep.
     sleep_t, sleep_deep = _sleep_state(pet, now, dozing)
+    nod_px = _doze_nod(st, sleep_t, sleep_deep) if dozing else 0.0
     if dozing:
         sway_deg += _SLEEP_TILT_DEG * sleep_deep
 
     # Reach-to-mouse keyframes: only while mouse moves and hands aren't typing.
     mouse_pt, mouse_side, lean_dir = _mouse_target(pet, st)
-    mouse_ok = bool(mouse and not typing_pose and not signing and not dozing)
+    mouse_ok = bool(mouse and not typing_pose and not idle_typing_active
+                    and idle_crossed_w < 0.5 and not signing and not dozing)
     mouse_w = _mouse_pose(pet, now, mouse_ok)
     lean_px = 0.0
     if mouse_w > 0.01:
         lean_px = lean_dir * mouse_w
     lean_deg = lean_px * _MOUSE_LEAN_DEG
+
+    idle_type_targets = {}
+    if idle_typing_raw:
+        for side in ('left', 'right'):
+            ti = idle_typing_raw.get(side) or {}
+            if not ti.get('active'):
+                continue
+            code = str(ti.get('code') or ('KeyJ' if side == 'left' else 'KeyF'))
+            target = _idle_key_target(pet, st, side, code)
+            try:
+                press = max(0.0, min(1.0, float(ti.get('press', 0.0) or 0.0)))
+            except Exception:
+                press = 0.0
+            idle_type_targets[side] = {'active': True, 'target': target,
+                                       'press': press, 'code': code}
+    idle_type_active = bool(idle_type_targets)
 
     gaze = _gaze_state(pet, st, now, w, h, dozing, signing)
     lid = _lid_cover(pet, now, dozing, sleep_t)
@@ -1020,15 +1377,36 @@ def _scene_params(pet, st: dict, now: float):
         'mouse_active': mouse_ok, 'mouse_w': mouse_w, 'mouse_pt': mouse_pt,
         'mouse_side': mouse_side, 'mouse_lean_dir': lean_dir,
         'music': music, 'signing': signing, 'dozing': dozing,
-        'sleep_t': sleep_t, 'sleep_deep': sleep_deep,
+        'sleep_t': sleep_t, 'sleep_deep': sleep_deep, 'nod_px': nod_px,
         'bob': bob, 'sway_deg': sway_deg, 'lean_px': lean_px, 'lean_deg': lean_deg,
         'gaze': gaze, 'lid': lid, 'tail_angle': tail_angle, 'tail_side': tail_side,
+        'idle_action': idle_action, 'idle_info': idle_info,
+        'idle_crossed_w': idle_crossed_w,
+        'idle_type_targets': idle_type_targets,
+        'idle_type_active': idle_type_active,
+        'mouth_scale': (float(idle_info.get('mouth_scale') or 1.0)
+                        if isinstance(idle_info, dict) else 1.0),
+        'bulb': (idle_info.get('bulb') if isinstance(idle_info, dict) else None),
     }
     dizzy, dizzy_w = _dizzy_state(pet, now)
+    dizzy_raise = 1.0
     if dizzy_w > 0.01 and not dozing:
-        sway_deg += math.sin(now * 7.0) * 2.2 * dizzy_w
+        # Gentle left-right woozy sway; the whole body + head follow together.
+        sway_deg += math.sin(now * 4.2) * 2.8 * dizzy_w
+        if getattr(pet, '_loonbao_force_dizzy', False):
+            dizzy_raise = max(0.0, min(1.0, float(
+                getattr(pet, '_loonbao_force_dizzy_raise', 1.0))))
+        else:
+            stt = pet.__dict__.get('_loonbao_dizzy_state') or {}
+            start = stt.get('hold_start')
+            if start is not None:
+                dizzy_raise = float(rig.smoothstep(max(0.0, min(
+                    1.0, (now - float(start)) / 0.42))))
     P['dizzy'] = dizzy
     P['dizzy_w'] = dizzy_w
+    # Exit fades dw 1->0; fold it into raise so the same keyframe rig lowers
+    # the paws smoothly back to rest instead of freezing then popping.
+    P['dizzy_raise'] = dizzy_raise * dizzy_w
     P['expr'] = _expression_state(pet, st, now, dozing, sleep_deep, speaking, music, dizzy, lid)
     ex = P['expr']
     ex_amp = float(ex.get('sway_amp') or 0.0)
@@ -1049,32 +1427,41 @@ def _body_transform(p: QPainter, st: dict, P: dict):
     if abs(ang) > 1e-4:
         p.rotate(ang)
     p.translate(-gx, -gy)
+    nod = float(P.get('nod_px') or 0.0)
+    if abs(nod) > 1e-4:
+        p.translate(0.0, nod)
 
 
-def _draw_drool(p: QPainter, st: dict, deep: float):
-    """Sleep drool from the right mouth corner, growing once eyes are shut."""
-    if deep <= 0.04:
+def _draw_drool(p: QPainter, st: dict, weight: float, now: float):
+    """Doze drool from the right mouth corner, looping bigger <-> smaller.
+
+    Drawn inside the rigid head transform (painter already in window coords),
+    so the drool follows the dozing head nod and tilt. ``weight`` fades it in
+    as dozing begins; ``now`` drives a smooth 0..1..0 size pulse so the stream
+    and tip droplet continuously swell and shrink.
+    """
+    if weight <= 0.04:
         return
     scale = st['scale']
     dx, dy = st['dx'], st['dy']
-    # Right mouth corner (src coords from the mouth grid of 龙宝坐姿.png).
-    x0 = dx + 832.0 * scale
-    y0 = dy + 853.0 * scale
-    g = float(rig.smoothstep(max(0.0, min(1.0, deep))))
-    length = (46.0 + 30.0 * g) * scale
-    width = max(2.0, 7.0 * scale)
+    pulse = 0.5 - 0.5 * math.cos(now * (2.0 * math.pi / _DOZE_DROOL_PERIOD))
+    length = (18.0 + 58.0 * pulse) * scale
+    width = max(2.0, (4.6 + 4.6 * pulse) * scale)
+    # Right mouth corner of mouth_doze.png (src coords on the 1536 grid).
+    x0 = dx + 812.0 * scale
+    y0 = dy + 867.0 * scale
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
-    p.setOpacity(max(0.0, min(1.0, g)))
+    p.setOpacity(max(0.0, min(1.0, weight)))
     path = QPainterPath()
     path.moveTo(x0, y0)
-    path.cubicTo(x0 + 0.3 * scale, y0 + length * 0.45,
-                 x0 + 2.2 * scale, y0 + length * 0.80,
-                 x0 + 1.6 * scale, y0 + length)
+    path.cubicTo(x0 + 0.6 * scale, y0 + length * 0.42,
+                 x0 + 2.4 * scale, y0 + length * 0.78,
+                 x0 + 1.2 * scale, y0 + length)
     edge = QColor(96, 168, 190, 235)
     body = QColor(188, 232, 240, 240)
     hi = QColor(250, 255, 255, 235)
-    for pen, wd in ((edge, width + 1.2), (body, width), (hi, max(0.7, width * 0.32))):
+    for pen, wd in ((edge, width + 1.6), (body, width), (hi, max(0.7, width * 0.30))):
         pen_obj = QPen(pen)
         pen_obj.setWidthF(wd)
         pen_obj.setCapStyle(Qt.RoundCap)
@@ -1083,21 +1470,21 @@ def _draw_drool(p: QPainter, st: dict, deep: float):
         p.setBrush(Qt.NoBrush)
         if pen is hi:
             hp = QPainterPath()
-            hp.moveTo(x0 - width * 0.22, y0 + length * 0.18)
-            hp.lineTo(x0 + 0.5 * scale - width * 0.22, y0 + length * 0.78)
+            hp.moveTo(x0 - width * 0.20, y0 + length * 0.14)
+            hp.lineTo(x0 + 0.6 * scale - width * 0.20, y0 + length * 0.78)
             p.drawPath(hp)
         else:
             p.drawPath(path)
-    # Droplet at the tip.
-    tipx = x0 + 1.6 * scale
-    tipy = y0 + length + width * 0.25
-    p.setPen(QPen(edge, max(0.8, 0.9)))
+    # Growing / shrinking droplet at the tip.
+    tipx = x0 + 1.2 * scale
+    tipy = y0 + length + width * 0.30
+    p.setPen(QPen(edge, max(0.8, width * 0.24)))
     p.setBrush(body)
-    p.drawEllipse(QPointF(tipx, tipy), width * 0.72, width * 0.86)
+    p.drawEllipse(QPointF(tipx, tipy), width * 0.92, width * 1.05)
     p.setPen(Qt.NoPen)
     p.setBrush(hi)
-    p.drawEllipse(QPointF(tipx - width * 0.18, tipy - width * 0.20),
-                  max(0.4, width * 0.18), max(0.5, width * 0.22))
+    p.drawEllipse(QPointF(tipx - width * 0.22, tipy - width * 0.24),
+                  max(0.4, width * 0.22), max(0.5, width * 0.26))
     p.restore()
 
 
@@ -1284,20 +1671,87 @@ def _draw_expression_fx(p: QPainter, st: dict, ex: dict, now: float):
     p.restore()
 
 
+def _draw_idle_bulb(p: QPainter, st: dict, bulb: dict) -> None:
+    """Pop-in / settle / gentle bob / fade-out for the think-idea lightbulb.
+
+    Called inside the rigid head transform (window coords), so it follows the
+    head rotation but keeps its own elastic pop scale and small bob.
+    """
+    pm = _expr_pm(st, 'idea_bulb')
+    if pm is None or not isinstance(bulb, dict):
+        return
+    try:
+        age = float(bulb.get('age', 0.0))
+        life = float(bulb.get('life', 1.5))
+    except Exception:
+        return
+    if age < 0.0 or age > life:
+        return
+    if age < 0.13:
+        u = max(0.0, age) / 0.13
+        alpha = min(1.0, u * 1.4)
+        sc = 0.45 + 0.55 * rig.smoothstep(u)
+    elif age < 0.26:
+        u = (age - 0.13) / 0.13
+        alpha = 1.0
+        sc = 1.0 + 0.16 * math.sin(math.pi * u)
+    elif age < 0.44:
+        u = (age - 0.26) / 0.18
+        alpha = 1.0
+        sc = 1.0 + 0.035 * (1.0 - rig.smoothstep(u))
+    else:
+        alpha = 1.0
+        sc = 1.0 + 0.016 * math.sin(age * 6.2)
+    if age > life - 0.32:
+        alpha *= max(0.0, min(1.0, (life - age) / 0.32))
+    alpha = max(0.0, min(1.0, alpha))
+    if alpha <= 0.01:
+        return
+    dx, dy, scale = st['dx'], st['dy'], st['scale']
+    cx = dx + 1036.0 * scale
+    bob = 5.0 * math.sin(age * 4.6)
+    cy = dy + (382.0 + bob) * scale
+    wobble = 3.0 * math.sin(age * 3.0)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.translate(cx, cy)
+    p.rotate(wobble)
+    p.scale(sc, sc)
+    p.translate(-cx, -cy)
+    p.setOpacity(alpha)
+    p.drawPixmap(QPointF(dx, dy), pm)
+    p.restore()
+
+
+def _draw_crossed_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
+    """Folded-arms idle layer, following the same waist rigid transform as arms."""
+    a = max(0.0, min(1.0, float(alpha)))
+    if a <= 0.005:
+        return
+    p.save()
+    _apply_waist_rigid(p, st, _lean_angle(st, P), 0.0)
+    p.setOpacity(a)
+    p.drawPixmap(QPointF(st['dx'], st['dy']), st['arm_pix']['crossed'])
+    p.restore()
+
+
 def _render_back(pet, p: QPainter, st: dict, P: dict):
-    _draw_task_board(pet, p, st, P['w'], P['h'])
     ang = _lean_angle(st, P)
-    # Tail and hips stay planted; only the torso/upper body leans.
+    nod = float(P.get('nod_px') or 0.0)
+    # Tail and hips stay planted; only the torso/upper body leans or nods.
     _draw_tail(p, st, P['tail_angle'], P.get('tail_side', 1.0))
-    if abs(ang) > 0.04:
-        warped = _warp_body_image(st, ang)
+    # Hand-held sign (board + raised yellow arm) sits behind the body; the
+    # grip paw is drawn in front after the face layers below.
+    _draw_loonbao_sign(pet, p, st, front=False)
+    if abs(ang) > 0.04 or abs(nod) > 0.05:
+        warped = _warp_body_image(st, ang, nod)
         p.drawImage(QPointF(st['dx'], st['dy']), warped)
     else:
         p.drawPixmap(QPointF(st['dx'], st['dy']), st['body'])
     ex = P.get('expr') or {'eyes': 'eyes_open', 'mouth': 'mouth_neutral', 'stars': None}
-    # Face layers follow the same rigid waist rotation as the undeformed head.
+    # Face layers follow the same rigid waist rotation/nod as the undeformed head.
     p.save()
-    _apply_waist_rigid(p, st, ang)
+    _apply_waist_rigid(p, st, ang, nod)
     eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
     if eyepm is not None:
         eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
@@ -1317,18 +1771,137 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
     mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')
     if mouthpm is not None:
-        p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+        msc = float(P.get('mouth_scale') or 1.0)
+        if abs(msc - 1.0) > 1e-3:
+            mcx = st['dx'] + 778.0 * st['scale']
+            mcy = st['dy'] + 858.0 * st['scale']
+            p.save()
+            p.translate(mcx, mcy)
+            p.scale(msc, msc)
+            p.translate(-mcx, -mcy)
+            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+            p.restore()
+        else:
+            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+    if P.get('dozing'):
+        drool_w = float(rig.smoothstep(min(1.0, max(0.0, float(P.get('sleep_t') or 0.0) / 0.6))))
+        _draw_drool(p, st, drool_w, float(P.get('now') or 0.0))
     starpm = _expr_pm(st, ex['stars']) if ex.get('stars') else None
     if starpm is not None:
         p.drawPixmap(QPointF(st['dx'], st['dy']), starpm)
     _draw_expression_fx(p, st, ex, float(P.get('now') or 0.0))
+    if P.get('bulb'):
+        _draw_idle_bulb(p, st, P['bulb'])
+    p.restore()
+    # Sign grip (yellow paw on the pole) in front of the face/body, fixed in
+    # window coordinates exactly like Axi's front claw-sign layer.
+    _draw_loonbao_sign(pet, p, st, front=True)
+
+
+_DIZZY_TIP_SRC = {'left': (470.0, 596.0), 'right': (1066.0, 596.0)}
+_DIZZY_HAND_ANGLE = {'left': 166.0, 'right': 194.0}
+
+
+def _dizzy_arm_keyframe(side, t):
+    """Wrist path + wrist angle keyframes for raising both paws to the head.
+
+    The wrist swings outward around the shoulder while the palm rotates the
+    SAME direction (left: via outward-left, right: via outward-right), so the
+    palm never folds back over the forearm and the continuous skin mesh cannot
+    crease or streak mid-raise.
+    Returns (wrist_x, wrist_y, angle_deg) in canvas source pixels.
+    """
+    u = max(0.0, min(1.0, float(t)))
+    sign = -1.0 if side == 'left' else 1.0
+    rest_tip = (578.0, 1231.0) if side == 'left' else (965.0, 1230.0)
+    hold_tip = _DIZZY_TIP_SRC[side]
+    tail = 101.0  # sleeve wrist -> middle fingertip, reference canvas px
+    hold_ang = sign * 194.0  # left -194 (=166), right +194
+    ha_rad = math.radians(hold_ang)
+    hold_wrist = (hold_tip[0] - math.sin(ha_rad) * tail,
+                  hold_tip[1] - math.cos(ha_rad) * tail)
+    # Rest: palm hangs down (angle 0), so wrist is tail px above rest tip.
+    rest_wrist = (rest_tip[0], rest_tip[1] - tail)
+    ctrl = ((rest_wrist[0] + hold_wrist[0]) * 0.5 + sign * 28.0,
+            (rest_wrist[1] + hold_wrist[1]) * 0.5 + 15.0)
+    v = 1.0 - u
+    wx = v * v * rest_wrist[0] + 2.0 * v * u * ctrl[0] + u * u * hold_wrist[0]
+    wy = v * v * rest_wrist[1] + 2.0 * v * u * ctrl[1] + u * u * hold_wrist[1]
+    # Palm turns later than the wrist lift (cubic ease), so mid-raise the hand
+    # hangs/trails along the forearm instead of pointing sideways or folding back.
+    ang_u = (u * u * (3.0 - 2.0 * u)) * u
+    return wx, wy, hold_ang * ang_u
+
+
+def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
+    """Both paws cup the dizzy head sides with the SAME continuous skin rig.
+
+    One unbroken arm texture per side runs from the fixed shoulder along the
+    Axi-style elbow arc up to the head; the palm points upward along the head
+    contour. Raise progress (0..1) is keyframed: tips travel along an outward
+    arc while the wrist angle turns inward so the paws cup the head.
+    """
+    a = max(0.0, min(1.0, float(alpha)))
+    if a <= 0.005:
+        return
+    raise_w = max(0.0, min(1.0, float(P.get('dizzy_raise', 1.0))))
+    p.save()
+    _apply_waist_rigid(p, st, _lean_angle(st, P), 0.0)
+    p.setOpacity(a)
+    dx, dy, scale = st['dx'], st['dy'], st['scale']
+    for side in ('left', 'right'):
+        A = st['arms'][side]
+        S = (dx + A['shoulder_src'][0] * scale,
+             dy + A['shoulder_src'][1] * scale)
+        sk = (st.get('type_skin') or {}).get(side) or {}
+        tail = float(sk.get('h', 385) - 1 - int((sk.get('meta') or {}).get('wrist_row', 283)))
+        wx, wy, angle = _dizzy_arm_keyframe(side, raise_w)
+        ar = math.radians(angle)
+        # Fingertip target derived from the keyframed wrist + palm direction.
+        tcx = wx + math.sin(ar) * tail
+        tcy = wy + math.cos(ar) * tail
+        T = (dx + tcx * scale, dy + tcy * scale)
+        _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=0.0,
+                       code=None, angle_deg=angle,
+                       bend_px=-_TYPE_ELBOW_OUT_PX, finger_flex=0.0,
+                       hand_scale=1.0, pin_root=False)
     p.restore()
 
 
 def _render_front(pet, p: QPainter, st: dict, P: dict, now: float):
     # Arms apply the same waist rigid transform themselves; hips stay fixed.
-    for side in ('left', 'right'):
-        _draw_rig_arm(pet, p, st, side, now, P)
+    # While the sign is up, the raised yellow sign-arm replaces the resting
+    # right arm (same rule as Axi's normal_arm_opacity -> 0).
+    signing = (getattr(pet, 'sign_state', 'hidden') != 'hidden'
+               and P.get('signing') and _sign_assets() is not None)
+    cw = float(P.get('idle_crossed_w') or 0.0)
+    dw = float(P.get('dizzy_w') or 0.0)
+    dr = float(P.get('dizzy_raise', 1.0))
+    if signing or P.get('dozing'):
+        cw = 0.0
+        dw = 0.0
+    if dw > 0.005:
+        # The skinned hold-head arms are the one and only arm layer while
+        # dizzy (no old-arm crossfade -> no double outlines / tearing).
+        _draw_dizzy_arms(p, st, 1.0, P)
+        # raise=0 rest pose is the same continuous skin arm used by typing,
+        # so the swap at dw->0 lines up with the normal rest arms.
+    elif cw > 0.005:
+        # Cross-fade: rest arms fade out while folded arms fade in.
+        if cw < 0.995:
+            p.save()
+            p.setOpacity(max(0.0, 1.0 - cw))
+            for side in ('left', 'right'):
+                if side == 'right' and signing:
+                    continue
+                _draw_rig_arm(pet, p, st, side, now, P)
+            p.restore()
+        _draw_crossed_arms(p, st, cw, P)
+    else:
+        for side in ('left', 'right'):
+            if side == 'right' and signing:
+                continue
+            _draw_rig_arm(pet, p, st, side, now, P)
     _draw_notes(pet, p, st, now, P)
 
 

@@ -1,4 +1,11 @@
-# 阿蜥桌寵 V2.6.17 · GitHub 自動跟隨更新（背景下載預載、更新前先問你）／龍寶表情導演
+# 阿蜥桌寵 V2.6.17 · 龍寶 v12（阿蜥同款連續蒙皮手臂／抱頭動畫／語音復述舉牌）／共享核心
+
+> **2026-12-30 更新（龍寶 v12 · 共享核心）：**
+> - **打字手臂改成阿蜥同款連續蒙皮**：整條手臂一張連續紋理（`rig.skin_user_limb`），肩根固定、肘部自然外彎、手掌保持原形並逐指彎曲；左右手依真實鍵盤半區分鍵（KeyJ/KeyF/KeyK/KeyG/KeyH/KeyD/Enter）。
+> - **頭暈雙手抱頭重做**：同一套連續蒙皮手臂，腕部沿外側弧線抬起到頭部兩側、掌心朝內扶頭；不再用分段拼貼，抬手/收手都不會撕裂或出現雙重殘影，頭部隨身體輕微左右晃。
+> - **語音復述上一次舉牌（所有 IP 共用）**：對著阿蜥、龍寶或未來新增 IP 說「剛才舉牌是什麼」「剛才提醒我什麼」「再舉一次牌子」，桌寵會重新把上一次提醒/任務牌舉起約 6 秒，並說出牌面內容；只重播牌面，不會重複確認或刪除原本的通知/鬧鐘。
+> - **Windows 啟動黑框修正**：`launch.py` 完成安裝後改用 `pythonw.exe` 脫離終端啟動桌寵，不再留下 `python.exe` 黑框；套用後雙擊啟動器，桌寵出現後終端視窗即可關閉。
+> - 回歸：龙宝手臂/头晕/共享复述测试通过，`acceptance_loonbao_expr.py` PASS 40/40，`check_package.py` 0 failures。
 
 > **2026-12-29 更新（阿蜥 v11 · GitHub 自動更新）：** 新增 `auto_update.py`：阿蜥背景檢查 GitHub 最新 Release，發現新版本就自動下載 ZIP、解壓到 `updates/staged/<tag>/` 預載完成；**套用前一定跳窗問你**「立即更新並重啟／稍後再說」，選稍後只保留預載、不會先套用。你按立即更新才會替換程式與素材（含龍寶表情／口型更新），**`config.json`、人物設定、記憶、模型（`models/`）、`.venv`、`.git`、通知收件匣與 log 永不覆蓋**；套用前先備份差異檔案、失敗自動回滾，完成後由看門狗重新啟動。設定位置：右鍵選單 →「設定」→「GitHub 自動更新」：可開關自動跟隨、調檢查間隔（1–168 小時）、查看狀態、立即檢查更新；更新前詢問一律強制開啟。預設每 6 小時檢查、啟動後 20 秒先查一次。回歸：`python -m unittest _test_auto_update -v`（13 項）。
 
@@ -17,7 +24,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-29_Loonbao_v11.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_v12.zip`
 
 **Windows（三步）**
 
@@ -27,7 +34,7 @@
 2. 把 ZIP 解壓到一般資料夾（例如 `D:\AXI`），**不要**放在 `C:\Program Files` 這類要管理員權限的位置。
 3. 雙擊 `START_AXI_2617_WINDOWS.bat`（預設 `qwen2.5:1.5b`，首次下載約 1.0GB）；想更省資源或網速不快，就雙擊 `START_AXI_2617_LIGHT_WINDOWS.bat`（`qwen2.5:0.5b`，約 0.4GB）。
 
-首次啟動會自動完成：建立獨立 `.venv` → 安裝依賴 → 拉起 Ollama 並 pull 聊天模型 → 下載 3 套 sherpa 語音模型（約 431MB）→ 開啟桌寵。首次總下載約 1.4GB（輕量版約 0.8GB），這一步需要網路，完成後可完全離線；之後每次只要雙擊同一個 `.bat`。下載期間會看到一個終端機視窗顯示 pull 進度，別關它。
+首次啟動會自動完成：建立獨立 `.venv` → 安裝依賴 → 拉起 Ollama 並 pull 聊天模型 → 下載 3 套 sherpa 語音模型（約 431MB）→ 開啟桌寵。首次總下載約 1.4GB（輕量版約 0.8GB），這一步需要網路，完成後可完全離線；之後每次只要雙擊同一個 `.bat`。下載期間會看到一個終端機視窗顯示 pull 進度，別關它；**桌寵出現後視窗會自動關閉，之後不會再留 python.exe 黑框**。若啟動失敗，視窗會停在錯誤訊息與 `launch_main.log` 路徑方便排查。
 
 **macOS**
 
@@ -259,7 +266,7 @@ MCP：在支持 stdio MCP 的 Agent 客户端添加 `axi` 服务，command 为�
 1. 将压缩包完整解压到自己有写入权限的文件夹。不要直接在压缩包内运行。退出旧版阿蜥。
 2. 安装 64 位 Python 3.11：<https://www.python.org/downloads/>。Windows 安装时可勾选 Add Python to PATH；Mac 选择与处理器匹配的 Python，若 HTTPS 证书出错，运行 Python 文件夹中的 Install Certificates.command。
 3. 免费安装并打开 Ollama：<https://ollama.com/download>。不必注册或登录。若有云端功能开关，可关闭云端功能。Windows 若 Ollama 没有启动，请在开始菜单打开；Mac 请先打开 Applications 中的 Ollama。
-4. Windows 双击 `START_AXI_2617_WINDOWS.bat`；Mac 双击 `START_AXI_2617_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。请不要关闭启动终端。
+4. Windows 双击 `START_AXI_2617_WINDOWS.bat`；Mac 双击 `START_AXI_2617_MAC.command`。首次运行会建立独立 `.venv`、安装依赖、从上游下载本地模型并启动桌宠。须联网且有足够磁盘空间。安装期间请不要关闭启动终端；Windows 桌宠出现后控制台会自动关闭（由 pythonw 无黑框运行）。
 5. Mac 若 Finder 无法执行 `.command`，打开终端，输入 `chmod +x `（末尾空格），将 `START_AXI_2617_MAC.command` 拖入终端，按回车；再双击，或直接在终端输入 `bash ` 后拖入该文件并回车。没有签名/公证的 .app 安装包，本版不会要求你禁用 Gatekeeper。
 6. 允许麦克风权限。Windows：设置 → 隐私和安全性 → 麦克风 → 允许桌面应用访问麦克风。Mac：系统设置 → 隐私与安全性 → 麦克风，为终端/Python（按系统实际显示）授权后重新启动。Mac 外接麦克风/蓝牙耳机可在系统声音中设为默认输入输出。
 

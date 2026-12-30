@@ -32,6 +32,7 @@
     "arm_left_type": "arm_left_type.png",
     "arm_right_mouse": "arm_right_mouse.png",
     "arm_right_type": "arm_right_type.png",
+    "arms_crossed": "arms_crossed.png",
     "cheek": "cheek.png",
     "arm_left_sleeve": "arm_left_sleeve.png",
     "arm_left_hand": "arm_left_hand.png",
@@ -354,7 +355,7 @@
   "arms": {
     "left": {
       "bbox": [
-        511,
+        512,
         935,
         664,
         1235
@@ -376,7 +377,20 @@
         },
         "type": {
           "file": "arm_left_type.png",
-          "extend_src": 250
+          "extend_src": 80,
+          "bbox": [
+            539,
+            935,
+            729,
+            1320
+          ],
+          "wrist_row": 283,
+          "wrist_center": 104.39,
+          "finger_centers": [
+            72.0,
+            122.0,
+            166.0
+          ]
         }
       },
       "hand": {
@@ -415,7 +429,20 @@
         },
         "type": {
           "file": "arm_right_type.png",
-          "extend_src": 250
+          "extend_src": 80,
+          "bbox": [
+            812,
+            935,
+            1002,
+            1320
+          ],
+          "wrist_row": 283,
+          "wrist_center": 84.67,
+          "finger_centers": [
+            23.0,
+            67.0,
+            117.0
+          ]
         }
       },
       "hand": {
@@ -432,9 +459,9 @@
     }
   },
   "style": {
-    "arm_mode": "original illustration arms; rest=original, mouse/type=original sleeve lengthened with original hand pasted intact; rigid shoulder pivot; head rigid, hips fixed, torso deforms",
+    "arm_mode": "original illustration arms; rest=original, mouse=original sleeve lengthened with original hand pasted intact; type=long sleeve shortened to wrist + redrawn 3-front-finger/tucked-thumb hand kept rigid and aimed so fingertips land on keys; folded pose uses arms_crossed.png; rigid shoulder pivot; head rigid, hips fixed, torso deforms",
     "face": "original open eyes + separate original cheek arc; cheek drawn above eyes, below mouth",
-    "tail": "exact original tail layer behind body, random sway ±8° with side switch every 2.4-4.8s around root pivot"
+    "tail": "exact original tail layer behind body, gentle tip sway around the visible root"
   },
-  "version": 9
+  "version": 10
 }

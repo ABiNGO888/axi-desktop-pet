@@ -49,8 +49,9 @@ class VoiceSession:
 
 def caption_content(now,notice,notice_until,voice_active,greeting_until,wake_pending):
     """Only intentional messages; voice-level and transport statuses stay internal."""
+    from wake_greeting import CALL_QUESTION
     if notice and now<notice_until:return notice,"bubble"
     if voice_active:
-        return ("找我吗？","bubble") if now<greeting_until else ("","")
-    if wake_pending:return "？","plain"
+        return (CALL_QUESTION,"bubble") if now<greeting_until else ("","")
+    if wake_pending:return CALL_QUESTION,"plain"
     return "",""

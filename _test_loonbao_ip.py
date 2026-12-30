@@ -9,10 +9,10 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from PIL import Image
+from PIL import Image, ImageDraw
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 import loonbao_ip
@@ -30,6 +30,7 @@ class DummyPet:
         self.music_t = 0.0
         self.dozing = False
         self.sign_state = 'hidden'
+        self.sign_t = 1.0
         self._task_text = ''
         self._task_sub = ''
         self._delete_pose = None
@@ -53,11 +54,12 @@ class LoonbaoTests(unittest.TestCase):
     def test_layers_are_transparent_and_complete(self):
         d = ROOT / 'assets/ips/loonbao'
         meta = loonbao_ip._load_meta()
-        self.assertEqual(meta['version'], 9)
+        self.assertEqual(meta['version'], 10)
         full = {'body': 15000, 'tail': 12000, 'cheek': 2000, 'arm_left': 10000, 'arm_right': 10000}
         self.assertEqual(set(meta['layers'].keys()),
                          {'body', 'tail', 'cheek', 'arm_left', 'arm_right',
                           'arm_left_mouse', 'arm_right_mouse', 'arm_left_type', 'arm_right_type',
+                          'arms_crossed',
                           'arm_left_sleeve', 'arm_left_hand', 'arm_right_sleeve', 'arm_right_hand',
                           'eye_base_left', 'eye_base_right', 'iris_left', 'iris_right',
                           'eyelid_left', 'eyelid_right'})
@@ -186,7 +188,7 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLess(loonbao_ip._mouse_pose(d3, 2.46, False), 0.3)
         self.assertAlmostEqual(loonbao_ip._mouse_pose(d3, 2.60, False), 0.0, places=3)
 
-    def test_locked_face_cheek_and_tail_swap(self):
+    def test_locked_face_cheek_and_tail_root_anchored(self):
         d = ROOT / 'assets/ips/loonbao'
         # Locked open eyes are opaque over both original eye rois; cheek arc is its own layer.
         eyes = np.array(Image.open(d / 'expr/eyes_open.png').convert('RGBA'))
@@ -199,20 +201,37 @@ class LoonbaoTests(unittest.TestCase):
         self.assertGreater(int((tail[..., 3] > 200).sum()), 12000)
         rgb = tail[..., :3].astype(int)
         self.assertGreater(int(((rgb.max(axis=2) < 60) & (tail[..., 3] > 200)).sum()), 400)
-        # Tail state alternates hip sides over time and stays bounded.
+        # Tail stays on its original hip and never swaps/mirrors sides (root planted).
         d0 = DummyPet()
         state = loonbao_ip._loonbao_tail_state = {}
         loonbao_ip.random.seed(3)
         st = loonbao_ip._assets(315, 386, 255)
         sides = []
+        angles = []
         t = 0.1
         while t <= 12.0:
             ang, side = loonbao_ip._tail_state(d0, st, t, False, 0.0)
             sides.append(side)
+            angles.append(ang)
             self.assertLessEqual(abs(ang), 12.0)
             t += 0.1
-        self.assertGreater(max(sides), 0.8)
-        self.assertLess(min(sides), -0.8)
+        self.assertTrue(all(s == 1.0 for s in sides))
+        self.assertGreater(max(angles), 2.0)
+        self.assertLess(min(angles), -2.0)
+        # Tail drawing: root column fixed, only the outer tip sways.
+        def tail_img(angle):
+            pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+            p = QPainter(pm); loonbao_ip._draw_tail(p, st, angle); p.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            return np.frombuffer(img.constBits(), np.uint8,
+                                 count=315 * 386 * 4).reshape(386, 315, 4).copy()
+        ti_minus, ti_plus = tail_img(-10.0), tail_img(10.0)
+        recess = float(st['meta']['tail'].get('recess_src_px', 0.0)) * st['scale']
+        root_x = int(round(st['dx'] - recess + loonbao_ip._TAIL_BEND_ROOT_SRC_X * st['scale']))
+        self.assertEqual(int(np.abs(ti_minus[:, root_x, 3].astype(int)
+                                  - ti_plus[:, root_x, 3].astype(int)).max()), 0)
+        tip_d = np.abs(ti_minus[:, 166:176, 3].astype(int) - ti_plus[:, 166:176, 3].astype(int))
+        self.assertGreater(int((tip_d > 30).sum()), 20)
         # main.py: Loonbao follows the real cursor while in mouse state.
         src = (ROOT / 'main.py').read_text(encoding='utf-8')
         self.assertIn('cur_ip == "loonbao"', src)
@@ -235,8 +254,31 @@ class LoonbaoTests(unittest.TestCase):
         for state in ('star', 'dizzy', 'happy', 'sleep', 'open'):
             self.assertTrue((d / f'expr/eyes_{state}.png').is_file(), state)
         for mouth in ('neutral', 'talk_a', 'talk_b', 'talk_c', 'laugh', 'pout', 'surprise',
-                      'daze', 'sad', 'wink_tongue', 'sleepy', 'sleep_drool', 'dizzy'):
+                      'daze', 'sad', 'wink_tongue', 'sleepy', 'sleep_drool', 'doze', 'dizzy'):
             self.assertTrue((d / f'expr/mouth_{mouth}.png').is_file(), mouth)
+        # Dozing mouth: slightly open dark mouth with both corners drooping down.
+        dozem = np.array(Image.open(d / 'expr/mouth_doze.png').convert('RGBA'))
+        ys, xs = np.where(dozem[..., 3] > 80)
+        self.assertGreater(len(xs), 300)
+        left_corner_y = float(ys[xs <= xs.min() + 3].mean())
+        right_corner_y = float(ys[xs >= xs.max() - 3].mean())
+        self.assertGreater(left_corner_y, 858.0)
+        self.assertGreater(right_corner_y, 858.0)
+        # 打瞌睡張嘴的口腔內部為肉紅色（無另畫舌頭）。
+        mouth_px = dozem[dozem[..., 3] > 120][:, :3].astype(int)
+        flesh = ((mouth_px[:, 0] > 180) & (mouth_px[:, 1] > 70) & (mouth_px[:, 1] < 130)
+                 & (mouth_px[:, 2] > 70) & (mouth_px[:, 2] < 130))
+        self.assertGreater(int(flesh.sum()), 300)
+        # Dozing nod loop: planted start, droops down, snaps back up, repeats.
+        st_fake = {'char_h': 200.0}
+        nod_vals = [loonbao_ip._doze_nod(st_fake, t, 0.0)
+                    for t in (0.0, 0.3, 0.95, 1.02, 1.28, 2.39, 3.3)]
+        self.assertEqual(nod_vals[0], 0.0)
+        self.assertGreater(nod_vals[2], 5.0)
+        self.assertAlmostEqual(nod_vals[2], nod_vals[3], places=2)
+        self.assertLess(nod_vals[4], 0.3)
+        self.assertLess(nod_vals[5], 0.3)
+        self.assertGreater(nod_vals[6], 5.0)
         self.assertEqual(loonbao_ip._EXPR_PRESETS['dazed'], ('eyes_dazed', 'mouth_daze'))
         # Sleep drool = ONE small drop at the right corner (no long vertical bar).
         drool = np.array(Image.open(d / 'expr/mouth_sleep_drool.png').convert('RGBA'))
@@ -256,6 +298,186 @@ class LoonbaoTests(unittest.TestCase):
         self.assertAlmostEqual(touch[1], 0.905 * 386 + 0.16 * 31, places=3)
         self.assertEqual(side, 'left')
         self.assertEqual(loonbao_ip._MOUSE_WRIST_BEND_DEG, 0.0)
+
+    def test_loonbao_sign_sprites_geometry_and_yellow_paw(self):
+        import json as _json
+        import sign_text
+        d = ROOT / 'assets/ips/loonbao/sign'
+        m = _json.loads((d / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(m['frames']), 37)
+        self.assertEqual(len(m['grip_frames']), 37)
+        self.assertNotIn('arm_frames', m)
+        self.assertEqual(len(m['poses']), 37)
+        self.assertEqual(m['canvas'], [280, 350])
+        self.assertEqual(m['pixel_ratio'], 3)
+        self.assertEqual((m['rise_seconds'], m['hold_seconds'], m['fall_seconds']), (.78, 7., .85))
+        self.assertAlmostEqual(m['board_width'], 124.2)
+        self.assertAlmostEqual(m['hand_scale'], .21)  # slightly smaller Axi-shaped palm
+        for name in m['frames'] + m['grip_frames']:
+            with Image.open(d / name) as im:
+                size, mode = im.size, im.mode
+            self.assertEqual(size, (840, 1050), name)
+            self.assertEqual(mode, 'RGBA', name)
+        # Frame 0 / grip 0 are fully transparent (same as Axi).
+        for name in ('frame_00.png', 'grip_00.png'):
+            a = np.array(Image.open(d / name))
+            self.assertEqual(int((a[..., 3] > 4).sum()), 0, name)
+        f36 = np.array(Image.open(d / 'frame_36.png'))
+        self.assertGreater(int((f36[..., 3] > 200).sum()), 100000)
+        opaque = f36[..., 3] > 200
+        rgb = f36[..., :3].astype(int)
+        # Loonbao warm yellow sleeve/paw + dark brown outline (37,31,25).
+        yellow = opaque & (rgb[..., 0] > 220) & (rgb[..., 1] > 165) & \
+            (rgb[..., 2] < 150) & (rgb[..., 0] - rgb[..., 2] > 80)
+        self.assertGreater(int(yellow.sum()), 800)
+        # Flat Loonbao yellow matching the resting arm exactly (253,206,79);
+        # no gradient/highlight sheen that made the raised hand look off-colour.
+        exact_yellow = opaque & (rgb[..., 0] == 253) & (rgb[..., 1] == 206) & (rgb[..., 2] == 79)
+        self.assertGreater(int(exact_yellow.sum()), 3000)
+        self.assertLess(int((opaque & (rgb[..., 2] > 100) & (rgb[..., 2] < 180)
+                             & (rgb[..., 0] > 245) & (rgb[..., 1] > 210)
+                             & (rgb[..., 1] < 240)).sum()), 50)
+        dark = opaque & (rgb[..., 0] < 70) & (rgb[..., 1] < 60) & (rgb[..., 2] < 55)
+        self.assertGreater(int(dark.sum()), 800)
+        # Board frame + pole are deep coffee; Axi's dark-green frame is gone.
+        coffee = opaque & (rgb[..., 0] > 40) & (rgb[..., 0] < 125) & \
+            (rgb[..., 1] > 25) & (rgb[..., 1] < 92) & (rgb[..., 2] > 15) & (rgb[..., 2] < 78) & \
+            (rgb[..., 0] > rgb[..., 1] + 12) & (rgb[..., 1] > rgb[..., 2] + 3)
+        self.assertGreater(int(coffee.sum()), 10000)
+        old_green = opaque & (rgb[..., 0] <= 16) & (rgb[..., 1] >= 66) & \
+            (rgb[..., 1] <= 80) & (rgb[..., 2] >= 28) & (rgb[..., 2] <= 42)
+        self.assertLess(int(old_green.sum()), 50)
+        # Axi approved grip hand recoloured only: exact crop + same wrist trim,
+        # Loonbao flat yellow, coffee pole above the fist.
+        gh = np.array(Image.open(d / 'grip_hand.png'))
+        self.assertEqual(gh.shape[:2], (208, 141))
+        gm = gh[..., 3] > 200
+        grgb = gh[..., :3].astype(int)
+        gcoffee = gm & (grgb[..., 0] > 40) & (grgb[..., 0] < 125) & \
+            (grgb[..., 1] > 25) & (grgb[..., 1] < 92) & (grgb[..., 2] > 15) & \
+            (grgb[..., 2] < 78) & (grgb[..., 0] > grgb[..., 1] + 12) & \
+            (grgb[..., 1] > grgb[..., 2] + 3)
+        self.assertGreater(int(gcoffee[:60].sum()), 300)
+        ref_i = Image.open(ROOT / 'reference/approved_claw_sign.png').convert('RGBA').crop((494, 794, 635, 1002))
+        rm = Image.new('L', ref_i.size, 0)
+        ImageDraw.Draw(rm).polygon([(0, 0), (141, 0), (141, 190), (111, 195),
+                                    (77, 205), (42, 198), (0, 197)], fill=255)
+        ref_h = np.array(ref_i); ref_h[..., 3] = np.minimum(ref_h[..., 3], np.array(rm))
+        ra = ref_h[..., 3] > 128
+        ga = gh[..., 3] > 128
+        iou = float((ra & ga).sum()) / float((ra | ga).sum())
+        self.assertGreater(iou, 0.97)
+        exact_yellow = int((gm & (grgb[..., 0] == 253) & (grgb[..., 1] == 206)
+                            & (grgb[..., 2] == 79)).sum())
+        self.assertGreater(exact_yellow, 5000)
+        green_left = gm & (grgb[..., 1] > grgb[..., 0] + 20) & (grgb[..., 1] > grgb[..., 2] + 10)
+        self.assertLess(int(green_left.sum()), 30)
+        builder = (ROOT / '_build_loonbao_sign_frames.py').read_text(encoding='utf-8')
+        self.assertIn('(14.0, 16.4, OUTLINE + (255,))', builder)
+        self.assertIn('(10.8, 12.7, LOON_YELLOW + (255,))', builder)
+        self.assertIn('_arm_widths(pts, w_wrist, w_root)', builder)
+        self.assertNotIn('def render_arm', builder)
+        self.assertNotIn('layer=\'arm\'', (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8'))
+        self.assertIn('src.crop((494, 794, 635, 1002))', builder)
+        self.assertIn('COFFEE = (76, 48, 34)', builder)
+        self.assertNotIn('cap((49, 87)', builder)
+        self.assertIn('GRIP_MIN_X = 150.0', builder)
+        # Full front paw is kept (Axi's 158 cut would shave off the left fingers
+        # on Loonbao's wider cheek, making the raised hand look skinny).
+        g36 = np.array(Image.open(d / 'grip_36.png'))
+        gop = g36[..., 3] > 128
+        gxs = np.where(gop.any(axis=0))[0]
+        self.assertLess(int(gxs.min()), 158 * 3)
+        self.assertGreater(int(gop.sum()), 2000)
+        # Board uses Axi's face size / trajectory, shifted up by Loonbao's larger grip.
+        axi = _json.loads((ROOT / 'assets/props/claw_sign/manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(m['board_width'], axi['board_width'])
+        self.assertEqual(m['pixel_ratio'], axi['pixel_ratio'])
+        self.assertAlmostEqual(m['poses'][36]['wrist'][0], axi['poses'][36]['wrist'][0], places=5)
+        self.assertAlmostEqual(m['poses'][36]['wrist'][1], axi['poses'][36]['wrist'][1], places=5)
+        face, safe, rad = sign_text.rectangles(m, 36)
+        self.assertLess(face[0], safe[0])
+        self.assertLess(face[1], safe[1])
+        self.assertGreater(safe[0] + safe[2], face[0] + face[2] * 0.5)
+        self.assertLess(safe[1] + safe[3], face[1] + face[3])
+        self.assertGreater(rad, 0)
+        # Hand/pole segment lives in grip_hand.png and pole spans above the fingers.
+        hand = np.array(Image.open(d / 'grip_hand.png'))
+        self.assertEqual(hand.shape[:2], (208, 141))
+        pole = hand[:40, 60, 3]
+        self.assertGreater(int((pole > 200).sum()), 20)
+        self.assertGreater(int(hand[40:190, 30:110, 3].astype(bool).sum()), 2000)
+        # Renderer wiring: sign before body, grip after face, old paper board gone.
+        src = (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8')
+        back = src[src.index('def _render_back('):src.index('def _render_front(')]
+        self.assertLess(back.index('_draw_loonbao_sign(pet, p, st, front=False)'), back.index("st['body']"))
+        self.assertGreater(back.index('_draw_loonbao_sign(pet, p, st, front=True)'), back.index("st['cheek']"))
+        self.assertNotIn("layer='arm'", src)
+        self.assertNotIn('arm_frames', m)
+        self.assertNotIn('_draw_task_board', src)
+
+    def test_loonbao_sign_render_hides_right_arm_and_paints_task_board(self):
+        from unittest.mock import patch
+        import json as _json
+        import sign_text
+        import task_notify
+        pet = DummyPet()
+        pet.sign_state, pet.sign_t = 'hold', 1.0
+        pet._task_active = True
+        pet._task_text = '整理报告'
+        pet._task_sub = '已完成 3 个文件'
+        pet._task_head = '豆包工作 · 任務已完成！'
+        pet._task_frames = {}
+        pet._task_paths = [ROOT / 'task_demo.json']
+        pet._task_event = {'status': 'completed', 'verify_agent': 'WorkBuddy'}
+        pet.isVisible = lambda: True
+        sides, marks = [], []
+        orig_arm = loonbao_ip._draw_rig_arm
+
+        def spy_arm(pet_, painter, st, side, now, P):
+            sides.append(side)
+            return orig_arm(pet_, painter, st, side, now, P)
+
+        with patch.object(loonbao_ip, '_draw_rig_arm', side_effect=spy_arm), \
+                patch.object(task_notify, 'mark_verification_painted',
+                             side_effect=lambda path, ev: marks.append((path, ev))):
+            pm = QPixmap(315, 386)
+            pm.fill(Qt.transparent)
+            painter = QPainter(pm)
+            render_loonbao(pet, painter)
+            painter.end()
+        # Right resting arm is replaced by the raised yellow sign arm; left stays.
+        self.assertEqual(sides, ['left'])
+        self.assertEqual(pet._task_frames, {})  # Axi's cache stays untouched
+        cache = pet._loon_sign_frames
+        keys36 = [k for k in cache if k[0] == 36]
+        self.assertEqual(len(keys36), 1)
+        self.assertEqual(keys36[0][1], '整理报告')
+        m = _json.loads((ROOT / 'assets/ips/loonbao/sign/manifest.json').read_text(encoding='utf-8'))
+        board36 = cache[keys36[0]]
+        self.assertEqual(board36.size().width(), 840)
+        face, safe, _r = sign_text.rectangles(m, 36)
+        im = board36.toImage().convertToFormat(board36.toImage().Format.Format_RGBA8888)
+        w, h = im.width(), im.height()
+        arr = np.frombuffer(im.constBits(), np.uint8, count=w * h * 4).reshape(h, w, 4)
+        x, y, sw, sh = [int(round(v)) for v in safe]
+        roi = arr[y:y + sh, x:x + sw]
+        white = (roi[..., 3] > 200) & (roi[..., 0] > 245) & (roi[..., 1] > 245) & (roi[..., 2] > 245)
+        self.assertGreater(float(white.mean()), 0.5)  # QR covered by white board face
+        # verify_agent marker recorded once the full board was painted.
+        self.assertEqual(len(marks), 1)
+        self.assertEqual(marks[0][1], pet._task_event)
+        self.assertEqual(marks[0][0], pet._task_paths[0].parent)
+        # Idle render draws both normal arms.
+        sides.clear()
+        idle = DummyPet()
+        pm = QPixmap(315, 386)
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        with patch.object(loonbao_ip, '_draw_rig_arm', side_effect=spy_arm):
+            render_loonbao(idle, painter)
+        painter.end()
+        self.assertEqual(sides, ['left', 'right'])
 
     def test_shift_change_round_trip(self):
         reg = CharacterRegistry()
@@ -282,6 +504,71 @@ class LoonbaoTests(unittest.TestCase):
         self.assertIn("win.register_character('loonbao','龍寶',render_loonbao)", src)
         self.assertIn('partial(self._request_character,key)', src)
         self.assertIn("self._shift.current in (\"axi\",\"loonbao\")", src)
+
+
+    def test_doze_nods_head_only_with_z_beside_head_and_untwisted_mouse_hand(self):
+        from unittest.mock import patch
+        def frame(target):
+            pet = DummyPet(); pet.dozing = True
+            def draw(now):
+                with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                    pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+                    painter = QPainter(pm); render_loonbao(pet, painter); painter.end()
+                img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+                return np.frombuffer(img.constBits(), np.uint8,
+                                     count=315 * 386 * 4).reshape(386, 315, 4).copy()
+            draw(200.0)
+            return draw(target)
+        # Deep-sleep nod maximum vs recovered upright: head moves, left arm/hand does not.
+        a, b = frame(205.95), frame(206.35)
+        head_d = np.abs(a[80:210, 55:165, 3].astype(int) - b[80:210, 55:165, 3].astype(int))
+        arm_d = np.abs(a[265:335, 58:95, 3].astype(int) - b[265:335, 58:95, 3].astype(int))
+        self.assertGreater(int((head_d > 20).sum()), 500)
+        self.assertLess(int((arm_d > 20).sum()), 5)
+        st = loonbao_ip._assets(315, 386, 255)
+        ox, oy = loonbao_ip._sleep_z_origin(st)
+        sx = (ox - st['dx']) / st['scale']; sy = (oy - st['dy']) / st['scale']
+        self.assertEqual(loonbao_ip._SLEEP_Z_SRC, (900.0, 350.0))
+        self.assertTrue(433.0 <= sx <= 1084.0 and 235.0 <= sy <= 929.0)
+        # Mouse-paw pose keeps the original rigid-hand-on-mouse implementation
+        # (user asked to restore it and stop changing the paw pose).
+        import inspect
+        sig = inspect.signature(loonbao_ip._draw_mouse_arm)
+        self.assertIn('lean_dir', sig.parameters)
+        self.assertFalse(hasattr(loonbao_ip, '_MOUSE_HAND_SCALE'))
+        arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
+        self.assertIn('p.rotate(theta_h)', arm_src)
+        pet = DummyPet(); pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
+        pet.mouse_prop_size = (33, 31)
+        touch, _, _ = loonbao_ip._mouse_target(pet, st)
+        self.assertAlmostEqual(touch[1], 0.905 * 386 + 0.16 * 31, places=3)
+
+    def test_loonbao_idle_sign_has_own_caption_not_axi_minigame(self):
+        from types import SimpleNamespace
+        import main as _main
+        class _Cap:
+            def __init__(self): self.calls = []
+            def sync(self, text, **kw): self.calls.append((text, kw))
+        class _Gate:
+            def pending(self, now): return False
+        class _Playback:
+            def sample(self, now): return '', None
+        def _run(ip):
+            self_ = SimpleNamespace(
+                _sentence_playback=SimpleNamespace(sample=lambda now, speaking: ''),
+                _ai_voice_level=0.0, sign_state='hold', _wake_gate=_Gate(),
+                _task_active=False, cfg={'sign': {'caption': '无聊可以扫码/玩玩我的小游戏'}},
+                _shift=SimpleNamespace(current=ip), _caption_window=_Cap())
+            _main.PetWindow._sync_chat_caption(self_)
+            return self_._caption_window.calls[-1]
+        c_loon, kw_loon = _run('loonbao')
+        c_axi, kw_axi = _run('axi')
+        self.assertEqual(c_loon.replace('/', '\n'), '无聊可以扫码\n玩玩小游戏哦啊')
+        self.assertNotIn('我的小游戏', c_loon)
+        self.assertEqual(c_axi.replace('/', '\n'), '无聊可以扫码\n玩玩我的小游戏')
+        self.assertTrue(kw_axi.get('fixed_lines'))
+        src = (ROOT / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('Loonbao\'s own sign caption', src)
 
 
 if __name__ == '__main__':

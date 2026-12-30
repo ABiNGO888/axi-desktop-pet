@@ -46,10 +46,11 @@ import alarm_clock
 import auto_update
 from datetime import datetime
 from idle_animation import IdleCycle, curious_wrist
+from loonbao_idle import LoonbaoIdleCycle
 from speech_mouth import MouthMotion, deform as deform_speech_mouth
 from pet_interaction import WakeGate, VoiceSession, caption_content
 from local_wake import LocalWake, MODEL_NAME
-from wake_greeting import choose_greeting
+from wake_greeting import choose_greeting, CALL_QUESTION
 from caption_animation import ReplyCaption
 from playback_sync import PlaybackState
 from caption_window import CaptionWindow
@@ -472,8 +473,14 @@ class PetWindow(QWidget):
         self._sign_frame=None
         self._task_paths=[];self._task_active=False;self._task_poll_at=0.;self._task_pixmap=None;self._task_index=-1
         self._task_event=None;self._task_text="";self._task_sub=None;self._task_head=None;self._task_frames={};self._task_spoken=set();self._task_hold_at=None;self._task_voice=False
+        self._last_sign=None  # shared across all IPs: last board content for voice recall
         ic=self.cfg.get("idle_actions",{})
         self._idle_cycle=IdleCycle(ic.get("wait_seconds",[12.,25.]),ic.get("sleep_seconds",[12.,22.]),ic.get("look_seconds",5.6),curious=ic.get("curious_seconds",6.4),allow_curious=ic.get("curious_enabled",True))
+        lc=ic.get("loonbao",{})
+        self._loonbao_idle=LoonbaoIdleCycle(lc if isinstance(lc,dict) else {})
+        self._loonbao_idle_cfg=self._loonbao_idle.cfg
+        self._loonbao_idle_info=None
+        self._loonbao_idle_elapsed=0.0
         self._idle_tongue_pm=QPixmap(os.path.join(BASE_DIR,ic.get("tongue_tip_file","assets/props/idle_tongue_tip.png")))
         with open(os.path.join(BASE_DIR,"assets/props/idle_pose.json"),encoding="utf-8") as f:
             self._idle_pose_meta=json.load(f)
@@ -2761,15 +2768,21 @@ class PetWindow(QWidget):
         if self._task_active and self.sign_state=='hold':
             if getattr(self,'_task_hold_at',None) is None:self._task_hold_at=mono
             event=getattr(self,'_task_event',None) or {}
-            seconds=0 if event.get('verify_agent') else settings.get('hold_seconds',0) # test sign remains until acknowledged
-            if seconds and mono-self._task_hold_at>=seconds:self._ack_task()
-            elif settings.get('voice',True) and self._task_paths and str(self._task_paths[0]) not in getattr(self,'_task_spoken',set()) and not self._chat_focus() and not getattr(self,'_ai_open',False):
-                self._start_task_voice(settings)
+            if event.get('replay'):
+                # Shared voice recall: show the previous board again briefly,
+                # then lower it automatically without touching real receipts.
+                if mono-self._task_hold_at>=float(settings.get('replay_hold_seconds',6.0)):
+                    self._sign_cycle.release(mono)
+            else:
+                seconds=0 if event.get('verify_agent') else settings.get('hold_seconds',0) # test sign remains until acknowledged
+                if seconds and mono-self._task_hold_at>=seconds:self._ack_task()
+                elif settings.get('voice',True) and self._task_paths and str(self._task_paths[0]) not in getattr(self,'_task_spoken',set()) and not self._chat_focus() and not getattr(self,'_ai_open',False):
+                    self._start_task_voice(settings)
         if mono>=self._task_poll_at:
             self._task_poll_at=mono+.35
             cur=getattr(self,'_task_event',None) or {}
             # 旧任务牌一直没点掉时，新通知会被压住看不到：停留超过 replace_after 秒就先收旧的。
-            stale=(self._task_active and not cur.get('alarm') and not cur.get('verify_agent')
+            stale=(self._task_active and not cur.get('alarm') and not cur.get('verify_agent') and not cur.get('replay')
                    and getattr(self,'_task_hold_at',None) is not None
                    and mono-self._task_hold_at>=float(settings.get('replace_after',15) or 15)
                    and self._sign_cycle.released is None)
@@ -2784,6 +2797,7 @@ class PetWindow(QWidget):
                         parts=task_notify.board_parts(event,settings)
                         self._task_paths=[path];self._task_event=event;self._task_text=parts['title'];self._task_head=parts['head'];self._task_sub=parts['sub'] or None;self._task_frames={};self._task_hold_at=None
                         self._task_active=True;self.sign_state='rise';self.sign_t=0.
+                        if hasattr(self,'_remember_sign'):self._remember_sign('task',parts['title'],parts['head'],parts['sub'],event.get('title') or '')
                         task_notify.receipt(path.parent,'displayed',event)
                         break
 
@@ -2824,6 +2838,14 @@ class PetWindow(QWidget):
     _CANCEL_NO=re.compile(r'^(?:不|不要|不用|别|別|算了|保留|留着|留著|不改|no)$')
     _CANCEL_SUBJECT=re.compile(r'取消|刪除|删除|不要了|不用了|拿掉|關掉|关掉|停止|撤')
     _NOT_ALARM=re.compile(r'音乐|音樂|播放|视频|視頻|网页|網頁|电脑|電腦|窗口|視窗|程序|程式|游戏|遊戲|任务|任務|进程|進程')
+    # Shared across every IP: "刚才举牌是什么 / 刚才提醒我什么 / 再举一次牌子".
+    _SIGN_RECALL=re.compile(
+        r'(?:(?:刚才|剛才|刚刚|剛剛|上次|上一次|上回)[^，。！？,]{0,10}'
+        r'(?:举牌|舉牌|举的牌|舉的牌|牌子|提醒)[^，。！？,]{0,10}'
+        r'(?:什么|什麼|啥|内容|內容|写什么|寫什麼|写的什么|寫的什麼|说什么|說什麼|说的什么|說的什麼|是什么|是什麼|写的是|寫的是|说的|說的))'
+        r'|(?:(?:重复|重複|再说|再說|再念|再讲|再講|再举|再舉|再提醒|重新举|重新舉|重播)'
+        r'[^，。！？,]{0,10}(?:牌子|举牌|舉牌|举的牌|舉的牌|提醒))')
+    _SIGN_RECALL_NEG=re.compile(r'(?:设的|設的|定的|设置|設置|设了|設了|预约|預約|待会|待會|明天|明天早上|明天晚上)')
 
     def _alarm_short_ok(self,text):
         """取消待確認時，「對」「不要」這類單字短答要放進來，不能被靜音過濾掉。"""
@@ -2841,12 +2863,52 @@ class PetWindow(QWidget):
             self._alarm_cancel_pending=None;return None
         return pend
 
+    def _remember_sign(self,kind,text,head=None,sub=None,label=None):
+        """Remember the latest board shown; shared by Axi, Loonbao and future IPs."""
+        txt=str(text or '').strip()
+        if not txt:return
+        self._last_sign={'kind':str(kind or 'task'),'text':txt,
+                         'head':str(head or '').strip(),'sub':str(sub or '').strip(),
+                         'label':str(label or '').strip()}
+
+    def _replay_last_sign(self):
+        """Raise the last board again without re-acknowledging its notification."""
+        last=getattr(self,'_last_sign',None)
+        if not isinstance(last,dict) or not last.get('text'):return None
+        try:
+            if getattr(self,'sign_state','hidden')!='hidden':self._sign_cycle.interrupt()
+            if not self._sign_cycle.trigger(time.monotonic(),persistent=True):return None
+        except Exception:
+            return None
+        self._task_active=True;self._task_paths=[]
+        self._task_event={'replay':True,'kind':last.get('kind') or 'task'}
+        self._task_text=last['text'];self._task_head=last.get('head') or None
+        self._task_sub=last.get('sub') or None
+        self._task_frames={};self._task_pixmap=None;self._task_index=-1;self._task_hold_at=None
+        self.sign_state='rise';self.sign_t=0.
+        return dict(last)
+
+    def _is_sign_recall(self,t):
+        return bool(self._SIGN_RECALL.search(t) and not self._SIGN_RECALL_NEG.search(t))
+
     def _voice_intent(self,text):
         """對話中的鬧鐘意圖（建立/查看/取消）。命中回傳要說的一句，未命中回 None 交給 AI。"""
-        if not self._alarm_enabled():return None
         raw=str(text or '').strip()
         if not raw:return None
         t=re.sub(r'[^0-9a-zA-Z\u4e00-\u9fff]+','',raw).lower()
+        # -1) Shared "刚才举牌/提醒我什么": raise the last board again. Works for
+        # every IP and even when the alarm feature is disabled.
+        if self._is_sign_recall(t):
+            last=self._replay_last_sign()
+            if not last:return '我刚才没有举过牌哦。'
+            if last.get('kind')=='alarm':
+                label=last.get('label') or str(last.get('text') or '').replace('⏰','').strip()
+                return '刚才提醒你的是：%s。'%label
+            head=str(last.get('head') or '').strip()
+            title=str(last.get('text') or '').strip()
+            if head:return '刚才举牌写的是：%s，%s。'%(head,title)
+            return '刚才举牌写的是：%s。'%title
+        if not self._alarm_enabled():return None
         # 0) 取消待確認：先複述過，這裡只等一句「對」；說「不要」就留著。
         pend=self._alarm_cancel_pending_check()
         if pend:
@@ -2991,6 +3053,7 @@ class PetWindow(QWidget):
         if text!=getattr(self,'_task_text',None) or sub!=getattr(self,'_task_sub',None) or getattr(self,'_task_head',None):self._task_frames={}
         self._task_active=True;self._task_paths=[];self._task_event={'alarm':True,'label':label}
         self._task_text=text;self._task_head=None;self._task_sub=sub;self._task_pixmap=None;self._task_index=-1;self._task_hold_at=None
+        if hasattr(self,'_remember_sign'):self._remember_sign('alarm',text,None,sub,label)
         if self.sign_state=='hidden':self.sign_state='rise';self.sign_t=0.
         self.update()
         return True
@@ -3069,7 +3132,8 @@ class PetWindow(QWidget):
         self._alarm_notice('30 秒後測試提醒：收衣服',4.)
 
     def _ack_task(self):
-        if self._alarms.ringing and (getattr(self,'_task_event',None) or {}).get('alarm'):
+        alarms=getattr(self,'_alarms',None)
+        if alarms is not None and alarms.ringing and (getattr(self,'_task_event',None) or {}).get('alarm'):
             return self._dismiss_alarm('click')
         if not self._task_active or self._sign_cycle.released is not None:return False
         if getattr(self,"_task_voice",False) and self._voice_session is not None:self._voice_session.cancel()
@@ -3252,6 +3316,33 @@ class PetWindow(QWidget):
                   and not self._chat_focus() and not self._queued_wake and not getattr(self,"_ai_open",False)
                   and not self.settings.get("paused",False) and getattr(self,"_delete_pose",None) is None and getattr(getattr(self,"_shift",None),"start",None) is None)
         allow_sign=bool(self._sign_texture) and self.cfg.get("sign",{}).get("auto_idle",True)
+        cur_ip=getattr(getattr(self,"_shift",None),"current","axi")
+        use_loon=(cur_ip=="loonbao" and getattr(self,"_loonbao_idle",None) is not None
+                  and bool(self._loonbao_idle.cfg.get("enabled",True)))
+        if use_loon:
+            # Loonbao has its own bag: hug / look / whistle / think / sleep.
+            self._idle_cycle.step(mono,False,True,False)  # park Axi's cycle
+            act=self._loonbao_idle.step(mono,eligible,self.sign_state!="hidden")
+            if act in ("hug","look","whistle","think","sleep"):
+                self.idle_action=act
+            else:
+                self.idle_action="rest"
+            if self.idle_action in ("hug","look","whistle","think"):
+                self._loonbao_idle_info=self._loonbao_idle.state(mono)
+            else:
+                self._loonbao_idle_info=None
+            st=self._loonbao_idle.start
+            self._loonbao_idle_elapsed=(max(0.0,mono-st) if st is not None else 0.0)
+            self._idle_gaze=self._loonbao_idle.gaze(mono)
+            self._curious_weight=0.0
+            self._rest_arm_weight=0.0
+            return
+        if (getattr(self,"_loonbao_idle",None) is not None
+                and (self._loonbao_idle.mode!="rest" or self._loonbao_idle.deadline is not None
+                     or self._loonbao_idle_info is not None)):
+            self._loonbao_idle.step(mono,False,True)  # park Loonbao's cycle
+            self._loonbao_idle_info=None
+            self._loonbao_idle_elapsed=0.0
         self.idle_action=self._idle_cycle.step(mono,eligible,self.sign_state!="hidden",allow_sign)
         if self.idle_action=="sign":
             self._trigger_sign_test()
@@ -3513,6 +3604,9 @@ class PetWindow(QWidget):
         self._wake_gate.reset();self._notice_until=0.
         if self._sign_cycle.trigger(time.monotonic()):
             self._idle_cycle.reset(time.monotonic());self.idle_action="rest";self._idle_gaze=(0.,0.)
+            if getattr(self,"_loonbao_idle",None) is not None:
+                self._loonbao_idle.reset(time.monotonic())
+            self._loonbao_idle_info=None;self._loonbao_idle_elapsed=0.0
             self.sign_state="rise";self.sign_t=0.;self.update()
 
     # ---------- 头部唤醒与字幕 ----------
@@ -4048,17 +4142,21 @@ class PetWindow(QWidget):
         if getattr(self,"_wake_greeting_text","") and self._voice_session is not None and not text:
             text=self._wake_greeting_text
         if self.sign_state != "hidden":
-            if self._wake_gate.pending(now):self._caption_window.sync("？");return
+            if self._wake_gate.pending(now):self._caption_window.sync(CALL_QUESTION);return
             if getattr(self,"_task_active",False):self._caption_window.sync("");return
-            promo=sr.sign_caption(self.sign_state,self.cfg.get("sign",{}))
+            sign_cfg=self.cfg.get("sign",{})
+            if getattr(getattr(self,"_shift",None),"current",self.cfg.get("character_ip"))=="loonbao":
+                # Loonbao's own sign caption (Axi's mini-game is not Loonbao's).
+                sign_cfg={**sign_cfg,"caption":"无聊可以扫码/玩玩小游戏哦啊"}
+            promo=sr.sign_caption(self.sign_state,sign_cfg)
             if promo:self._caption_window.sync(promo, fixed_lines=True)
-            else:self._caption_window.sync("？" if self._wake_gate.pending(now) else "")
+            else:self._caption_window.sync(CALL_QUESTION if self._wake_gate.pending(now) else "")
             return
         # Only the deliberate first-click prompt is allowed besides replies.
         if getattr(self,"_queued_wake",False):
             text="我在！"
         elif self._voice_session is None and self._wake_gate.pending(now):
-            text="？"
+            text=CALL_QUESTION
         elif now<self._notice_until and getattr(self,"_last_local_error",""):
             # Make local startup failures visible even without system tray notifications.
             text=self._last_local_error
@@ -4079,6 +4177,9 @@ class PetWindow(QWidget):
                 self._task_press=e.globalPosition().toPoint();self.drag_pos=self._task_press-self.frameGeometry().topLeft();self._head_press=None;e.accept();return
             lp=e.position();kb_rect=self.keyboard_prop_rect
             self._idle_cycle.reset(time.monotonic());self.idle_action="rest";self._idle_gaze=(0.,0.)
+            if getattr(self,"_loonbao_idle",None) is not None:
+                self._loonbao_idle.reset(time.monotonic())
+            self._loonbao_idle_info=None;self._loonbao_idle_elapsed=0.0
             self._wf_pause_until=time.time()+4.
             if kb_rect is not None and kb_rect.contains(lp):
                 self._head_press=None;self.drag_pos=None

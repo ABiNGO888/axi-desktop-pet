@@ -32,6 +32,7 @@ class DummyPet:
         self.music_t = 0.0
         self.dozing = False
         self.sign_state = 'hidden'
+        self.sign_t = 1.0
         self._task_event = None
         self._task_text = ''
         self._task_sub = ''
@@ -242,7 +243,9 @@ class ExpressionDirectorTests(unittest.TestCase):
         # single wake query
         p = base_pet(now, _wake_gate=SimpleNamespace(pending=lambda t: True))
         ex = resolve(p, now)
-        self.assertEqual((ex['scene'], ex['eyes'], ex['fx']), ('wake_query', 'eyes_confused', 'question'))
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth'], ex['fx']),
+                         ('wake_query', 'eyes_happy', 'mouth_laugh', 'sparkle'))
+        self.assertEqual(ex['mood'], 'happy')
         # music weak/strong
         ex = resolve(base_pet(now), now, music=0.2)
         self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('music', 'eyes_happy', 'mouth_laugh'))
@@ -288,9 +291,9 @@ class ExpressionDirectorTests(unittest.TestCase):
         self.assertTrue(ex['eyes'].startswith('dizzy_eyes_f'))
         self.assertEqual(ex['mouth'], 'mouth_dizzy')
         ex = resolve(p, now, dozing=True, sleep_deep=0.8)
-        self.assertEqual((ex['eyes'], ex['mouth'], ex['scene']), ('eyes_sleep', 'mouth_sleep_drool', 'sleep'))
+        self.assertEqual((ex['eyes'], ex['mouth'], ex['scene']), ('eyes_sleep', 'mouth_doze', 'sleep'))
         ex = resolve(p, now, dozing=True, sleep_deep=0.0)
-        self.assertEqual((ex['eyes'], ex['mouth']), ('eyes_sleepy', 'mouth_sleepy'))
+        self.assertEqual((ex['eyes'], ex['mouth']), ('eyes_sleepy', 'mouth_doze'))
         p = base_pet(now, loonbao_expr='dazed')
         ex = resolve(p, now, speaking=0.9)
         self.assertEqual((ex['scene'], ex['eyes'], ex['mouth'], ex['fx']), ('override', 'eyes_dazed', 'mouth_daze', 'sweat'))
@@ -301,6 +304,48 @@ class ExpressionDirectorTests(unittest.TestCase):
         p = base_pet(now, loonbao_expr='happy')
         ex = resolve(p, now, lid=0.9)
         self.assertEqual(ex['eyes'], 'eyes_happy')  # expressive eyes never collapse to blank lid
+
+    def test_signing_task_voice_drives_mouth_viseme(self):
+        now = 800.0
+        texts = ['太好了，终于完成了！', '已经帮你整理好报告。', '搞定了，请看一下！']
+        for status in ('completed', 'failed', 'needs_confirmation'):
+            p = base_pet(now, sign_state='hold', _task_event={'status': status, 'title': '任务'})
+            quiet = resolve(p, now)
+            self.assertFalse(quiet['talk'], status)
+            self.assertFalse((quiet['mouth'] or '').startswith('mouth_talk_'), status)
+            for txt in texts:
+                cue = SimpleNamespace(text=txt, start=now - 0.1, duration=1.8)
+                p._playback = SimpleNamespace(cue=cue, text='', until=now + 3)
+                p._ai_voice_level = 0.7
+                p._loon_reply_text = ''
+                ex = resolve(p, now + 0.35, speaking=0.7)
+                # Holding the sign keeps the task eyes/fx, but the mouth follows TTS.
+                self.assertEqual(ex['scene'], quiet['scene'], status)
+                self.assertEqual(ex['eyes'], quiet['eyes'], status)
+                self.assertTrue(ex['talk'], status)
+                self.assertTrue((ex['mouth'] or '').startswith('mouth_talk_'), (status, ex['mouth']))
+                self.assertIsNotNone(ex['viseme'])
+                self.assertIn(ex['viseme']['char'], txt)
+            # Voice stops -> static task mouth returns immediately (no stuck open mouth).
+            p._ai_voice_level = 0.0
+            p._playback = SimpleNamespace(cue=None, text='', until=0.0)
+            p._loon_spoken_text = ''
+            p._loon_spoken_at = 0.0
+            p._loon_reply_text = ''
+            p._loon_reply_at = 0.0
+            back = resolve(p, now + 5.0, speaking=0.0)
+            self.assertFalse(back['talk'], status)
+            self.assertEqual(back['mouth'], quiet['mouth'], status)
+        # verify_agent star scene also animates the mouth while the task voice speaks.
+        p = base_pet(now, sign_state='hold',
+                     _task_event={'status': 'completed', 'verify_agent': 'WorkBuddy'})
+        p._ai_voice_level = 0.6
+        p._loon_reply_text = '验证通过，任务已经完成啦！'
+        p._loon_reply_at = now - 0.2
+        ex = resolve(p, now, speaking=0.6)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['fx']), ('verify', 'eyes_star', 'sparkle'))
+        self.assertTrue(ex['talk'])
+        self.assertTrue(ex['mouth'].startswith('mouth_talk_'))
 
     def test_action_cues_success_failure_confirm(self):
         now = 900.0

@@ -36,6 +36,9 @@ EXPR_PRESETS = {
     'cheer': ('eyes_happy', 'mouth_cheer'),
     'sleepy': ('eyes_sleepy', 'mouth_sleepy'),
     'dazed': ('eyes_dazed', 'mouth_daze'),
+    'whistle': ('eyes_sleep', 'mouth_whistle'),
+    'idea': ('eyes_surprised', 'mouth_laugh'),
+    'focus': ('eyes_angry', 'mouth_neutral'),
 }
 
 # Text mood → (eyes, static mouth, default effect, default torso sway amp °).
@@ -51,6 +54,9 @@ TEXT_MOODS = {
     'wink': ('eyes_wink', 'mouth_wink_tongue', 'sparkle', 0.5),
     'sleepy': ('eyes_sleepy', 'mouth_sleepy', None, 0.0),
     'dazed': ('eyes_dazed', 'mouth_daze', 'sweat', 0.0),
+    'whistle': ('eyes_sleep', 'mouth_whistle', None, 0.75),
+    'idea': ('eyes_surprised', 'mouth_laugh', None, 0.55),
+    'focus': ('eyes_angry', 'mouth_neutral', None, 0.0),
 }
 
 MOOD_PRIORITY = ('angry', 'sad', 'surprised', 'confused', 'dazed', 'sleepy',
@@ -592,15 +598,15 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
                     'fx_power': 0.0, 'sway': 0.0, 'sway_rate': 2.0,
                     'ttl': None, 'label': 'closing', 'talk': False}
 
-    # 5) single-wake "？" query state → curious face
+    # 5) single-wake "?" query state → happy greeting; confused is reserved for not understanding
     gate = getattr(pet, '_wake_gate', None)
     try:
         pending = bool(gate.pending(now)) if gate is not None else False
     except Exception:
         pending = False
     if pending:
-        return {'scene': 'wake_query', 'mood': 'confused', 'fx': 'question',
-                'fx_power': 0.8, 'sway': 0.25, 'sway_rate': 2.0,
+        return {'scene': 'wake_query', 'mood': 'happy', 'fx': 'sparkle',
+                'fx_power': 0.8, 'sway': 0.6, 'sway_rate': 2.6,
                 'ttl': None, 'label': 'wake_query', 'talk': False}
 
     # 6) generic notice (voice action / settings / error bubbles)
@@ -647,6 +653,37 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
                 'fx_power': 0.0, 'sway': 0.0, 'sway_rate': 2.0,
                 'ttl': None, 'label': 'mouse', 'talk': False}
 
+    # 10) Loonbao-only idle choreography (hug / look / whistle / think).
+    # Handled after real typing/mouse scenes so real user input always wins.
+    idle_info = getattr(pet, '_loonbao_idle_info', None)
+    if isinstance(idle_info, dict) and idle_info.get('action') in ('hug', 'look',
+                                                                   'whistle', 'think'):
+        ia = idle_info.get('action')
+        if ia == 'hug':
+            return {'scene': 'idle_hug', 'mood': 'neutral', 'fx': None,
+                    'fx_power': 0.0, 'sway': 0.35, 'sway_rate': 2.0,
+                    'ttl': None, 'label': 'idle:hug', 'talk': False}
+        if ia == 'look':
+            return {'scene': 'idle_look', 'mood': 'neutral', 'fx': None,
+                    'fx_power': 0.0, 'sway': 0.28, 'sway_rate': 1.8,
+                    'ttl': None, 'label': 'idle:look', 'talk': False}
+        if ia == 'whistle':
+            return {'scene': 'idle_whistle', 'mood': 'whistle', 'fx': None,
+                    'fx_power': 0.0, 'sway': 0.75, 'sway_rate': 3.2,
+                    'ttl': None, 'label': 'idle:whistle', 'talk': False}
+        phase = idle_info.get('phase')
+        if phase == 'ponder':
+            return {'scene': 'idle_think', 'mood': 'confused', 'fx': 'question',
+                    'fx_power': 0.86, 'sway': 0.35, 'sway_rate': 2.2,
+                    'ttl': None, 'label': 'idle:ponder', 'talk': False}
+        if phase == 'idea':
+            return {'scene': 'idle_idea', 'mood': 'idea', 'fx': None,
+                    'fx_power': 0.0, 'sway': 0.55, 'sway_rate': 3.6,
+                    'ttl': None, 'label': 'idle:idea', 'talk': False}
+        return {'scene': 'idle_type', 'mood': 'focus', 'fx': None,
+                'fx_power': 0.0, 'sway': 0.0, 'sway_rate': 2.0,
+                'ttl': None, 'label': 'idle:type', 'talk': False}
+
     return {'scene': 'idle', 'mood': 'neutral', 'fx': None, 'fx_power': 0.0,
             'sway': 0.0, 'sway_rate': 2.0, 'ttl': None, 'label': 'idle', 'talk': False}
 
@@ -664,11 +701,10 @@ def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
                 'sway_deg': 0.0, 'sway_rate': 2.0, 'scene': 'dizzy',
                 'mood': 'dizzy', 'label': 'dizzy', 'talk': False}
     if dozing:
-        if sleep_deep > 0.05:
-            eyes, mouth = 'eyes_sleep', 'mouth_sleep_drool'
-        else:
-            eyes, mouth = 'eyes_sleepy', 'mouth_sleepy'
-        return {'eyes': eyes, 'mouth': mouth, 'stars': None, 'fx': None,
+        # 打瞌睡：半閉眼 -> 閉眼，但嘴巴一律用「微張、兩嘴角微垂」的嘴型；
+        # 口水與頭部點頭動畫由 loonbao_ip 依 dozing 時間軸程序化疊加。
+        eyes = 'eyes_sleep' if sleep_deep > 0.05 else 'eyes_sleepy'
+        return {'eyes': eyes, 'mouth': 'mouth_doze', 'stars': None, 'fx': None,
                 'fx_power': 0.0, 'eye_scale': 1.0, 'eye_dx': 0.0, 'eye_dy': 0.0,
                 'sway_deg': 0.0, 'sway_rate': 2.0, 'scene': 'sleep',
                 'mood': 'sleep', 'label': 'sleep', 'talk': False}
@@ -690,6 +726,19 @@ def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
     if fx is None and mood != 'neutral' and not pick.get('talk'):
         fx = _default_fx
     talk = bool(pick.get('talk'))
+    # Holding the sign and speaking at the same time: the task/alarm scene keeps
+    # its eyes + fx (cheer / star / exclaim), while the mouth follows the TTS
+    # viseme exactly like Axi's task voice. Without voice this stays closed.
+    if (not talk and pick['scene'] in ('task_done', 'task_failed', 'task_confirm',
+                                       'task', 'verify')):
+        cue_text, cue_start, cue_dur = _spoken_cue(pet, now)
+        if speaking > 0.03 or cue_text:
+            talk = True
+            pick = dict(pick)
+            pick['speak_text'] = cue_text or _reply_text(pet, now)
+            pick['cue_start'] = cue_start
+            pick['cue_dur'] = cue_dur
+            pick['level'] = speaking
 
     # Track when the visible scene/mood/fx combination started for intro
     # animations (eye pop, shake, wink decay, fade-out).

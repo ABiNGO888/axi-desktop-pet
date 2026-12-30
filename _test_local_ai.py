@@ -65,7 +65,10 @@ class LocalTests(unittest.TestCase):
     def test_config_defaults(self):
         c=json.loads((ai.BASE/'config.json').read_text());self.assertTrue(c['local_wake']['enabled']);self.assertFalse(c['local_wake']['single_phrase']);self.assertIn(ai.model_name(c),ai.MODELS);self.assertNotIn('text_api',c)
     def test_greeting(self):
-        from wake_greeting import choose_greeting,GREETINGS
-        for old in GREETINGS:self.assertNotEqual(choose_greeting(old),old)
+        from wake_greeting import choose_greeting,GREETINGS,CALL_QUESTION
+        self.assertEqual(CALL_QUESTION,'你找我啊？有什么好玩的事情？')
+        self.assertEqual(GREETINGS,(CALL_QUESTION,))
+        self.assertEqual(choose_greeting(),CALL_QUESTION)
+        self.assertEqual(choose_greeting(CALL_QUESTION),CALL_QUESTION)
 
 if __name__=='__main__':unittest.main(verbosity=2)

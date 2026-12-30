@@ -11,6 +11,7 @@ Outputs:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import QApplication
 
 import loonbao_expression as lbe
 import loonbao_ip
+import sign_text
 from loonbao_ip import render_loonbao
 
 
@@ -43,6 +45,7 @@ class DummyPet:
         self.music_t = 0.0
         self.dozing = False
         self.sign_state = 'hidden'
+        self.sign_t = 1.0
         self._task_event = None
         self._delete_pose = None
         self.hand_press = {'left': 0.0, 'right': 0.0}
@@ -167,18 +170,42 @@ def build_tiles():
 
     def setup_task_done(p, t):
         p.sign_state = 'hold'
+        p.sign_t = 1.0
         p._task_event = {'status': 'completed', 'title': '整理报告'}
     add('任務完成', setup_task_done, 'cheer + sparkle')
 
     def setup_verify(p, t):
         p.sign_state = 'hold'
+        p.sign_t = 1.0
         p._task_event = {'status': 'completed', 'verify_agent': 'WorkBuddy', 'title': '联动验证'}
     add('任務驗證', setup_verify, 'star eyes + sparkle')
 
     def setup_task_fail(p, t):
         p.sign_state = 'hold'
+        p.sign_t = 1.0
         p._task_event = {'status': 'failed', 'title': '整理报告'}
     add('任務失敗', setup_task_fail, 'sad + tear')
+
+    def setup_sign_task(p, t):
+        p.sign_state = 'hold'
+        p.sign_t = 1.0
+        p._task_active = True
+        p._task_text = '龙宝完成举牌动画移植'
+        p._task_sub = '黄色手掌・37 帧・举牌说话'
+        p._task_head = '豆包工作 · 任务已完成！'
+        p._task_frames = {}
+        p._task_paths = []
+        p._task_event = {'status': 'completed', 'title': '龙宝举牌'}
+
+    add('舉牌・任務完成', setup_sign_task, '白牌任務文字 + 黃色手掌')
+
+    def setup_sign_speak(p, t):
+        setup_sign_task(p, t)
+        p._ai_voice_level = 0.68
+        p._loon_reply_text = '太好了，龙宝的牌子做好啦！'
+        p._loon_reply_at = t - 0.2
+
+    add('舉牌・說話中', setup_sign_speak, '舉牌同時 viseme 口型')
 
     def setup_alarm(p, t):
         p._alarms = SimpleNamespace(ringing=True)
@@ -224,7 +251,7 @@ def make_sheet(tiles, out_path):
     H = top + rows * (th + label_h + pad) + pad
     sheet = Image.new('RGB', (W, H), (248, 244, 235))
     d = ImageDraw.Draw(sheet)
-    d.text((pad + 6, 18), '龍寶 Loonbao · 表情導演驗收 20 場景', font=_font(34, True), fill=(52, 42, 34))
+    d.text((pad + 6, 18), f'龍寶 Loonbao · 表情導演驗收 {len(tiles)} 場景', font=_font(34, True), fill=(52, 42, 34))
     d.text((pad + 6, 58), '依語音文字 + 工作情景自動適配眼睛／嘴巴／特效；同一句「太好了，终于完成了…」口型 A/B/C 隨字元變化',
            font=_font(17), fill=(110, 96, 82))
     for i, (label, pet, note) in enumerate(tiles):
@@ -324,6 +351,88 @@ def run_checks():
     p = DummyPet(); p._delete_pose = {'paper_visible': True}
     ex = _resolve(p, now); check('情景：刪除 → 生氣 + 蒸氣', ex['scene'] == 'delete' and ex['eyes'] == 'eyes_angry' and ex['fx'] == 'steam', ex['scene'])
 
+    # 4b. Loonbao's own hand-held sign (yellow arm/paw), task text + speaking.
+    sign_dir = ROOT / 'assets/ips/loonbao/sign'
+    sm = json.loads((sign_dir / 'manifest.json').read_text(encoding='utf-8'))
+    sprites_ok = (len(sm['frames']) == 37 and len(sm['grip_frames']) == 37
+                  and 'arm_frames' not in sm
+                  and all((sign_dir / n).is_file() for n in sm['frames'] + sm['grip_frames']))
+    check('舉牌素材：龍寶專屬 37 幀＋37 握牌幀（840×1050 RGBA）', sprites_ok)
+    f36 = np.array(Image.open(sign_dir / 'frame_36.png'))
+    rgb = f36[..., :3].astype(int)
+    op = f36[..., 3] > 200
+    yellow = int((op & (rgb[..., 0] > 220) & (rgb[..., 1] > 165)
+                  & (rgb[..., 2] < 150) & (rgb[..., 0] - rgb[..., 2] > 80)).sum())
+    dark = int((op & (rgb[..., 0] < 70) & (rgb[..., 1] < 60) & (rgb[..., 2] < 55)).sum())
+    exact_yellow = int((op & (rgb[..., 0] == 253) & (rgb[..., 1] == 206) & (rgb[..., 2] == 79)).sum())
+    check('舉牌手臂／手掌為龍寶原色平塗 (253,206,79)＋粗描邊、手掌放大 1.2×',
+          yellow > 800 and dark > 800 and exact_yellow > 3000 and abs(sm['hand_scale'] - .21) < 1e-6,
+          f'yellow={yellow} exact={exact_yellow} dark={dark}')
+    coffee = int((op & (rgb[..., 0] > 40) & (rgb[..., 0] < 125) & (rgb[..., 1] > 25)
+                  & (rgb[..., 1] < 92) & (rgb[..., 2] > 15) & (rgb[..., 2] < 78)
+                  & (rgb[..., 0] > rgb[..., 1] + 12) & (rgb[..., 1] > rgb[..., 2] + 3)).sum())
+    old_green = int((op & (rgb[..., 0] <= 16) & (rgb[..., 1] >= 66) & (rgb[..., 1] <= 80)
+                     & (rgb[..., 2] >= 28) & (rgb[..., 2] <= 42)).sum())
+    gh = np.array(Image.open(sign_dir / 'grip_hand.png'))
+    gm = gh[..., 3] > 200
+    grgb = gh[..., :3].astype(int)
+    gcoffee = int((gm & (grgb[..., 0] > 40) & (grgb[..., 0] < 125) & (grgb[..., 1] > 25)
+                   & (grgb[..., 1] < 92) & (grgb[..., 2] > 15) & (grgb[..., 2] < 78)
+                   & (grgb[..., 0] > grgb[..., 1] + 12)
+                   & (grgb[..., 1] > grgb[..., 2] + 3))[:60].sum())
+    ref_i = Image.open(ROOT / 'reference/approved_claw_sign.png').convert('RGBA').crop((494, 794, 635, 1002))
+    from PIL import ImageDraw as _ID
+    rm = Image.new('L', ref_i.size, 0)
+    _ID.Draw(rm).polygon([(0, 0), (141, 0), (141, 190), (111, 195), (77, 205), (42, 198), (0, 197)], fill=255)
+    ref_h = np.array(ref_i); ref_h[..., 3] = np.minimum(ref_h[..., 3], np.array(rm))
+    ra = ref_h[..., 3] > 128; ga = gh[..., 3] > 128
+    iou = float((ra & ga).sum()) / float((ra | ga).sum())
+    gy = gm & (grgb[..., 0] == 253) & (grgb[..., 1] == 206) & (grgb[..., 2] == 79)
+    green_left = int((gm & (grgb[..., 1] > grgb[..., 0] + 20)
+                      & (grgb[..., 1] > grgb[..., 2] + 10)).sum())
+    check('握牌手掌沿用阿蜥原圖手形（IoU>0.97）重塗龍寶黃、牌框牌桿深咖啡色',
+          coffee > 10000 and old_green < 50 and gcoffee > 300
+          and gh.shape[:2] == (208, 141) and iou > 0.97 and int(gy.sum()) > 5000
+          and green_left < 30,
+          f'coffee={coffee} green={old_green} pole={gcoffee} hand_shape={gh.shape[:2]} '
+          f'iou={iou:.4f} yellow={int(gy.sum())} green_hand={green_left}')
+    axi_m = json.loads((ROOT / 'assets/props/claw_sign/manifest.json').read_text(encoding='utf-8'))
+    face, safe, rad = sign_text.rectangles(sm, 36)
+    geo_ok = (sm['board_width'] == axi_m['board_width'] and sm['pixel_ratio'] == axi_m['pixel_ratio']
+              and abs(sm['poses'][36]['wrist'][0] - axi_m['poses'][36]['wrist'][0]) < 1e-4
+              and abs(sm['poses'][36]['wrist'][1] - axi_m['poses'][36]['wrist'][1]) < 1e-4
+              and face[0] < safe[0] and face[1] < safe[1]
+              and safe[1] + safe[3] < face[1] + face[3] and rad > 0)
+    check('牌面幾何沿用阿蜥 sign_text（手腕軌跡相同、安全區在牌面內）', geo_ok)
+    ip_src = (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8')
+    b_src = (ROOT / '_build_loonbao_sign_frames.py').read_text(encoding='utf-8')
+    check('舉牌手臂：恢復原本黑色描線在身體後方，腋下 16.4 往手腕 14.0 漸細、手掌縮小到 0.21×',
+          "_draw_loonbao_sign(pet, p, st, front=False)" in ip_src
+          and "if side == 'right' and signing:" in ip_src and '_draw_task_board' not in ip_src
+          and "layer='arm'" not in ip_src and 'def render_arm' not in b_src
+          and '(14.0, 16.4, OUTLINE + (255,))' in b_src
+          and '(10.8, 12.7, LOON_YELLOW + (255,))' in b_src
+          and abs(sm['hand_scale'] - .21) < 1e-6 and 'arm_frames' not in sm,
+          f"hand_scale={sm['hand_scale']} arm_taper=16.4->14.0 outline")
+    p = DummyPet(); p.sign_state = 'hold'; p._task_event = {'status': 'completed'}
+    quiet = _resolve(p, now)
+    p._ai_voice_level = 0.68
+    p._loon_reply_text = '太好了，龙宝的牌子做好啦！'
+    p._loon_reply_at = now - 0.2
+    talk = _resolve(p, now, speaking=0.68)
+    check('舉牌說話：保留任務場景表情，嘴巴跟隨文字 viseme 口型',
+          quiet['scene'] == 'task_done' and not quiet['talk'] and talk['scene'] == 'task_done'
+          and talk['talk'] and talk['mouth'].startswith('mouth_talk_') and bool(talk.get('viseme')))
+    p = DummyPet(); p.sign_state = 'hold'
+    p._task_event = {'status': 'completed', 'verify_agent': 'WorkBuddy'}
+    p._ai_voice_level = 0.6
+    p._loon_reply_text = '验证通过，任务已经完成啦！'
+    p._loon_reply_at = now - 0.2
+    ex = _resolve(p, now, speaking=0.6)
+    check('舉牌驗證・說話：星星眼＋閃光＋viseme 口型',
+          ex['scene'] == 'verify' and ex['eyes'] == 'eyes_star' and ex['fx'] == 'sparkle'
+          and ex['talk'] and ex['mouth'].startswith('mouth_talk_'))
+
     # 5. Action success/failure/confirm.
     def act(kind, ok, msg, ttl=2.6, dt=0.5):
         p = DummyPet(); p._loon_action = {'ok': ok, 'kind': kind, 'message': msg}; p._loon_action_until = now + ttl
@@ -389,7 +498,7 @@ def run_checks():
         arr = np.array(img)
         if int((arr[..., 3] > 100).sum()) > 8000:
             ok += 1
-    check('20 個場景實際渲染成功（非透明像素 > 8000）', ok == len(tiles), f'{ok}/{len(tiles)}')
+    check(f'{len(tiles)} 個場景實際渲染成功（非透明像素 > 8000）', ok == len(tiles), f'{ok}/{len(tiles)}')
     return results, tiles
 
 
@@ -402,7 +511,7 @@ def write_report(results, report_path, sheet_path, elapsed):
         f'- 時間：{time.strftime("%Y-%m-%d %H:%M:%S")}',
         f'- 結果：**PASS {passed} / FAIL {failed}**（共 {len(results)} 項，耗時 {elapsed:.2f}s）',
         f'- 場景總表：`{sheet_path}`',
-        '- 單元測試：`python -m unittest _test_loonbao_expression`（14 tests）＋既有回歸（129 tests）',
+        '- 單元測試：`python -m unittest _test_loonbao_ip _test_loonbao_expression`（含新增舉牌素材/黃色手掌/舉牌說話口型）',
         '',
         '| # | 結果 | 驗收項目 | 實測 |',
         '|---|------|----------|------|',
@@ -419,9 +528,9 @@ def write_report(results, report_path, sheet_path, elapsed):
         '| 層級 | 觸發 | 眼睛 | 嘴巴 | 特效 |',
         '|------|------|------|------|------|',
         '| 1 | 暈眩（連續搖滑鼠 >3s） | 16 幀暈眩眼 | mouth_dizzy + 環繞星 | — |',
-        '| 2 | 打瞌睡/深睡 | eyes_sleepy / eyes_sleep | sleepy / sleep_drool（嘴角一滴） | — |',
+        '| 2 | 打瞌睡/深睡 | eyes_sleepy / eyes_sleep | mouth_doze（微張、嘴角微垂＋口水循環） | 頭部瞌睡點頭 |',
         '| 3 | 手動 loonbao_expr 覆寫 | 對應預設 | 對應預設 | 預設特效 |',
-        '| 4 | 鬧鐘 / 任務牌（完成、驗證、失敗、待確認） | surprised / happy / star / sad / confused | 對應 | ! / 閃光 / 眼淚 / ? |',
+        '| 4 | 鬧鐘 / 任務牌（完成、驗證、失敗、待確認；舉牌時說話同步 viseme 口型） | surprised / happy / star / sad / confused | 對應（說話中跟隨文字口型） | ! / 閃光 / 眼淚 / ? |',
         '| 5 | 語音操作結果（2.6s；待確認 10s） | 成功 happy、找不到 confused、被拒 angry、失敗 sad | 對應 | 閃光 / ? / 蒸氣 / 眼淚 |',
         '| 6 | TTS 說話中 | 依句意：happy / cheer / star / sad / angry / surprised / confused | **依文字逐字 viseme a/b/c，加法音量包絡** | 依句意 |',
         '| 7 | 說完 1.15s 內 | 保留句意表情 | 靜態對應嘴 | 淡出 |',
