@@ -523,9 +523,10 @@ BONE_ARM_STYLE = {
     # Joint-free single-arc sleeve centreline: ONE smooth cubic Bezier from shoulder
     # to sleeve end (no elbow anchor point on curve, zero S-reversal, inner bend
     # radius always far larger than sleeve half-width so outlines never fold).
-    'arc_R_target_src': 265.0,     # target bend radius (src px): gentle C-bow, never a stick
+    'arc_R_target_src': 600.0,     # target bend radius (src px): gentle slight bow (微微弯曲), never a big arc
     'arc_min_R_src': 155.0,        # hard floor on centreline bend radius (inner clearance >110 src px)
-    'arc_bow_min_src': 30.0,       # minimum outward sagitta target (capped to 0.13*chord)
+    'arc_bow_min_src': 14.0,       # minimum sagitta target (capped to 0.13*chord): keeps a slight bow, never stiff
+    'ink_boost_src': 1.7,          # outline stroke thickening (src px): original 8px ink -> ~11.4px before hand_scale
     'arc_bow_frac_max': 0.19,      # maximum outward sagitta as fraction of chord length
     'arc_psi1_min_in_deg': 18.0,   # wrist tangent tapers inward by >=18 deg vs chord (no cuff hook)
     'arc_psi1_max_in_deg': 34.0,   # wrist tangent tapers inward by <=34 deg vs chord (soft handle)
@@ -628,19 +629,22 @@ def solve_two_bone_centerline(S, E, W_sleeve, finger_deg, style=None):
     return pts, tang, normals, s_arc, kappa
 
 
-def solve_single_arc_centerline(S, W_sleeve, finger_deg, side, style=None):
+def solve_single_arc_centerline(S, W_sleeve, wrist_tangent_deg, side, style=None):
     """Joint-free smooth single-arc sleeve centreline from ``S`` to ``W_sleeve``.
 
-    One cubic Bezier with NO intermediate elbow joint point:
-      * wrist end tangent direction is blended toward the palm axis and clamped to
-        taper inward by 18..34 deg relative to chord ``S -> W_sleeve``;
-      * start tangent angle is searched vectorially over 25 candidates so midpoint
-        sagitta hits a gentle bow derived from ``arc_R_target_src`` while curvature
-        radius stays ``>= arc_min_R_src`` everywhere;
-      * candidates with handle overlap (forward projection sum > 0.90*chord) are
-        proportionally scaled down, and tangent rotation reversal (S-wiggle) is
-        heavily penalised -> the tangent turns monotonically one way from shoulder
-        to wrist (zero visible joint / crease / inner black-line fold).
+    One cubic Bezier with NO intermediate elbow joint point. The wrist end tangent
+    is EXACTLY the paw cuff axis (``wrist_tangent_deg``, angle from straight down)
+    so the sleeve's side ink lines continue the paw's own wrist-band lines with
+    zero kink / zero cuff step (no visible wrist joint).
+      * with t1 fixed the start tangent angle psi0 (relative to the chord
+        S->W_sleeve, positive = outward) and both handle lengths (a0, a1) are
+        searched vectorised over a dense candidate grid;
+      * feasible candidates need zero tangent rotation reversal (no S-hook),
+        curvature radius >= arc_min_R_src everywhere and a non-stick sagitta
+        (>= arc_bow_min_src, capped at 0.13*chord);
+      * outward-bowing candidates are preferred; where the wrist-aligned tangent
+        geometry makes an outward bow impossible, the best smooth convex arc on
+        the other side (or the least-curved smooth solution) is taken instead.
 
     Returns ``(pts, tang, normals, s_arc, kappa)`` with uniform arc-length sampling
     and unsigned curvature magnitude (same contract as ``_cubic_eval``).
@@ -656,85 +660,83 @@ def solve_single_arc_centerline(S, W_sleeve, finger_deg, side, style=None):
     if float(n_out[0]) * out_sign < 0.0:
         n_out = -n_out
 
-    f_tilt = math.radians(float(finger_deg))
-    d_palm = np.array([math.sin(f_tilt), math.cos(f_tilt)], dtype=np.float64)
-    wb = float(st.get('wrist_dir_blend', 0.90))
-    t1_raw = _unit(d_palm * wb + u_c * (1.0 - wb))
-    psi1_nat = math.atan2(float(np.dot(t1_raw, n_out)),
-                         max(1e-9, float(np.dot(t1_raw, u_c))))
-    psi1_max_in = math.radians(float(st.get('arc_psi1_max_in_deg', 34.0)))
-    psi1_min_in = math.radians(float(st.get('arc_psi1_min_in_deg', 18.0)))
-    psi1 = max(-psi1_max_in, min(-psi1_min_in, psi1_nat))
-    t1_c = math.cos(psi1)
-    t1_n = math.sin(psi1)   # negative (inward)
+    th = math.radians(float(wrist_tangent_deg))
+    t1 = np.array([math.sin(th), math.cos(th)], dtype=np.float64)
 
     R_target = float(st.get('arc_R_target_src', 265.0))
     R_floor = float(st.get('arc_min_R_src', 155.0))
-    halfL = 0.5 * L
-    R_for_b = max(R_target, halfL * 1.02)
-    b_from_R = R_for_b - math.sqrt(max(0.0, R_for_b * R_for_b - halfL * halfL))
-    b_frac = float(st.get('arc_bow_frac_max', 0.19)) * L
-    b_min_b = min(float(st.get('arc_bow_min_src', 30.0)), 0.13 * L)
-    b_des = min(max(b_from_R, b_min_b), b_frac, 62.0)
-    if halfL < R_floor:
-        b_cap_R = R_floor - math.sqrt(max(0.0, R_floor * R_floor - halfL * halfL))
-        b_des = min(b_des, max(4.0, b_cap_R * 0.95))
-    b_des = max(0.0, b_des)
-
-    h2 = (4.0 / 3.0) * b_des / max(0.05, -t1_n)
-
-    psi0_degs = np.linspace(20.0, 56.0, 25, dtype=np.float64)
-    psi0s = np.radians(psi0_degs)
-    t0_cs = np.cos(psi0s)
-    t0_ns = np.sin(psi0s)
-    m = len(psi0s)
-    h1s = (4.0 / 3.0) * b_des / t0_ns
-    fwd1 = h1s * t0_cs
-    fwd2 = np.full(m, h2 * t1_c, dtype=np.float64)
-    scales = np.minimum(1.0, (0.90 * L) / np.maximum(1e-6, fwd1 + fwd2))
-    h1s = h1s * scales
-    h2s = h2 * scales
-
-    P0 = np.broadcast_to(S, (m, 2))
-    P3 = np.broadcast_to(Ws, (m, 2))
-    P1 = S[None, :] + (h1s[:, None]) * (u_c[None, :] * t0_cs[:, None] + n_out[None, :] * t0_ns[:, None])
-    P2 = Ws[None, :] - (h2s[:, None]) * (u_c[None, :] * t1_c + n_out[None, :] * t1_n)
-
-    t = np.linspace(0.0, 1.0, 96, dtype=np.float64)[None, :, None]
-    u = 1.0 - t
-    pts_b = (u ** 3) * P0[:, None, :] + 3.0 * (u * u) * t * P1[:, None, :] \
-        + 3.0 * u * (t * t) * P2[:, None, :] + (t ** 3) * P3[:, None, :]
-    d1 = 3.0 * (u * u) * (P1 - P0)[:, None, :] + 6.0 * u * t * (P2 - P1)[:, None, :] \
-        + 3.0 * (t * t) * (P3 - P2)[:, None, :]
-    d2 = 6.0 * u * (P2 - 2.0 * P1 + P0)[:, None, :] + 6.0 * t * (P3 - 2.0 * P2 + P1)[:, None, :]
-    speed = np.hypot(d1[:, :, 0], d1[:, :, 1])
-    cross = d1[:, :, 0] * d2[:, :, 1] - d1[:, :, 1] * d2[:, :, 0]
-    kabs = np.abs(cross) / np.maximum(1e-12, speed ** 3)
-    kmax = kabs.max(axis=1)
-
-    tang_b = d1 / np.maximum(1e-9, speed)[:, :, None]
-    angs = np.degrees(np.unwrap(np.arctan2(tang_b[:, :, 0], tang_b[:, :, 1]), axis=1))
-    da = np.diff(angs, axis=1)
-    net = angs[:, -1] - angs[:, 0]
-    rev_deg = np.where(np.abs(net) > 1e-4,
-                       np.sum(np.maximum(0.0, -da * np.sign(net)[:, None]), axis=1),
-                       np.sum(np.abs(da), axis=1))
-
     k_target = 1.0 / R_target
-    score = -np.abs(kmax - k_target) * 80000.0 - rev_deg * 6.0 \
-        - np.abs(scales - 1.0) * 50.0 - np.abs(psi0_degs - 36.0) * 0.02
-    valid = kmax <= (1.0 / R_floor)
-    if np.any(valid):
-        score = np.where(valid, score, -1e18)
-    else:
-        # Degenerate ultra-short target: pick minimum-curvature candidate safely.
-        score = -kmax * 1e6 - rev_deg * 10.0
-    best_i = int(np.argmax(score))
+    k_floor = 1.0 / R_floor
+    bow_min = min(float(st.get('arc_bow_min_src', 30.0)), 0.13 * L)
 
-    t0u = u_c * t0_cs[best_i] + n_out * t0_ns[best_i]
-    t1u = u_c * t1_c + n_out * t1_n
-    p1 = S + t0u * h1s[best_i]
-    p2 = Ws - t1u * h2s[best_i]
+    psi_degs = np.linspace(-85.0, 89.0, 36)
+    a_vals = np.linspace(0.10, 0.70, 8)
+    f32 = np.float32
+    psi = np.radians(psi_degs).astype(np.float64)
+    t0c = np.cos(psi)[:, None].astype(f32)
+    t0n = np.sin(psi)[:, None].astype(f32)
+    uc32 = u_c.astype(f32); no32 = n_out.astype(f32); S32 = S.astype(f32); Ws32 = Ws.astype(f32)
+    t132 = t1.astype(f32)
+    dir_c = uc32[None, :] * t0c + no32[None, :] * t0n                   # (P, 2)
+    A0 = (a_vals * L).astype(f32)[None, :, None]
+    A1 = (a_vals * L).astype(f32)[None, None, :]
+    P1 = S32[None, None, None, :] + dir_c[:, None, None, :] * A0[..., None]   # (P, A, 1, 2)
+    P2 = Ws32[None, None, None, :] - t132[None, None, None, :] * A1[..., None]  # (1, 1, A, 2)
+
+    n_t = 33
+    tt = np.linspace(0.0, 1.0, n_t, dtype=f32)[None, None, None, :, None]
+    uu = 1.0 - tt
+    pts_b = (uu ** 3) * S32[None, None, None, None, :] \
+        + 3.0 * (uu * uu) * tt * P1[:, :, :, None, :] \
+        + 3.0 * uu * (tt * tt) * P2[:, :, :, None, :] \
+        + (tt ** 3) * Ws32[None, None, None, None, :]
+    d1 = 3.0 * (uu * uu) * (P1 - S32[None, None, None, :])[:, :, :, None, :] \
+        + 6.0 * uu * tt * (P2 - P1)[:, :, :, None, :] \
+        + 3.0 * (tt * tt) * (Ws32[None, None, None, :] - P2)[:, :, :, None, :]
+    d2 = 6.0 * uu * (P2 - 2.0 * P1 + S32[None, None, None, :])[:, :, :, None, :] \
+        + 6.0 * tt * (Ws32[None, None, None, :] - 2.0 * P2 + P1)[:, :, :, None, :]
+    speed = np.hypot(d1[..., 0], d1[..., 1])
+    cross = d1[..., 0] * d2[..., 1] - d1[..., 1] * d2[..., 0]
+    kabs = np.abs(cross) / np.maximum(1e-12, speed ** 3)
+    kmax = kabs.max(axis=3).astype(np.float64)                        # (P, A, A)
+
+    tang_b = d1 / np.maximum(1e-9, speed)[..., None]
+    angs = np.degrees(np.unwrap(np.arctan2(tang_b[..., 0], tang_b[..., 1]), axis=3))
+    da = np.diff(angs, axis=3)
+    net = angs[..., -1] - angs[..., 0]
+    rev = np.where(np.abs(net) > 1e-4,
+                   np.sum(np.maximum(0.0, -da * np.sign(net)[..., None]), axis=3),
+                   np.sum(np.abs(da), axis=3)).astype(np.float64)      # (P, A, A)
+    seg = np.hypot(np.diff(pts_b[..., 0], axis=3), np.diff(pts_b[..., 1], axis=3))
+    ext = (seg.sum(axis=3) / L).astype(np.float64)
+    bowv = (pts_b - S32[None, None, None, None, :]) @ no32
+    bow = bowv.max(axis=3).astype(np.float64)
+    babs = np.abs(bowv).max(axis=3).astype(np.float64)
+
+    k_valid = kmax <= k_floor
+    smooth = k_valid & (rev < 0.5)
+    good = smooth & (babs >= 0.9 * bow_min)
+    out = good & (bow > 0.5 * bow_min)
+    if np.any(out):
+        pool = out
+    elif np.any(good):
+        pool = good
+    elif np.any(smooth):
+        pool = smooth
+    elif np.any(k_valid):
+        pool = k_valid
+    else:
+        pool = np.ones_like(k_valid)
+    if np.any(k_valid):
+        score = -np.abs(kmax - k_target) * 80000.0 - rev * 300.0 - np.abs(ext - 1.12) * 30.0
+    else:
+        score = -kmax * 1e6 - rev * 10.0
+    score = np.where(pool, score, -1e18)
+    bi = int(np.argmax(score))
+    pi, a0i, a1i = np.unravel_index(bi, kmax.shape)
+
+    p1 = S + dir_c[pi].astype(np.float64) * (a_vals[a0i] * L)
+    p2 = Ws - t1 * (a_vals[a1i] * L)
     pts, tang, s_arc, kappa = _cubic_eval(S, p1, p2, Ws, step=float(st['sample_step_src']))
     normals = np.column_stack((tang[:, 1], -tang[:, 0]))
     return pts, tang, normals, s_arc, kappa
@@ -822,7 +824,7 @@ def solve_bone_chain(shoulder, target, side, wrist_to_tip, style=None,
 # Curved hold-head / dizzy arm preset (shared by all IPs; derived from meta.skeleton).
 HUG_ARM_STYLE = {
     'hand_scale': 0.80,            # matches mouse hand scale: original paw never enlarged
-    'sleeve_scale': 0.88,          # same sleeve thickness as typing (length stretches, never thickens)
+    'sleeve_scale': 0.80,          # EXACTLY the paw scale so cuff width/ink matches the paw wrist band (no step)
     'handle_ratio': 0.42,
     'wrist_dir_blend': 0.90,
     'cuff_overlap_src': 6.0,
@@ -840,7 +842,7 @@ MOUSE_ARM_STYLE = {
     'hand_scale': 0.80,
     'min_elbow_bow_src': 56.0,
     'max_elbow_bow_src': 140.0,
-    'sleeve_scale': 0.88,
+    'sleeve_scale': 0.80,          # EXACTLY the paw scale so cuff width/ink matches the paw wrist band (no step)
     'handle_ratio': 0.30,
     'wrist_dir_blend': 0.90,
     'cuff_overlap_src': 6.0,
@@ -980,6 +982,122 @@ def merge_root_behind_torso(out, rect, cover_mask, dx, dy, kx,
     return np.ascontiguousarray(res)
 
 
+def clip_root_outside_silhouette(out, rect, sil, dx, dy, kx, shoulder,
+                                 center_pts, fade_px=16.0, root_len_src=120.0):
+    """Keep the sleeve root inside the body silhouette (肩部不要出身体, 位置固定).
+
+    The fixed shoulder anchor S sits inside the torso, but the sleeve's finite
+    half width makes its root cap spill past the neck / shoulder contour into the
+    background. Here, for centreline travel ``proj`` (px from S along S->sleeve
+    end) up to where the centreline first leaves the body silhouette (capped at
+    ``root_len_src``), sleeve pixels that lie OUTSIDE the silhouette are hidden
+    (soft, released over ``fade_px`` before the exit), so the root disappears
+    behind the body contour instead of poking out. Shoulder S itself never moves.
+
+    ``sil`` is a float32 0..1 silhouette (body alpha) in source-canvas coords;
+    ``dx, dy, kx`` map ``rect`` space to source coords; ``out`` is premultiplied
+    RGBA uint8.
+    """
+    if sil is None or center_pts is None:
+        return out
+    cp = np.asarray(center_pts, dtype=np.float64)
+    if cp.ndim != 2 or cp.shape[0] < 3:
+        return out
+    sx, sy = float(shoulder[0]), float(shoulder[1])
+    v = cp[-1] - cp[0]
+    vl = float(np.hypot(v[0], v[1]))
+    if vl < 1e-3:
+        return out
+    ux, uy = float(v[0] / vl), float(v[1] / vl)
+    mh, mw = sil.shape[:2]
+    inv_kx = 1.0 / max(1e-5, float(kx))
+    # Arc length where the centreline first leaves the body silhouette.
+    seg = np.hypot(np.diff(cp[:, 0]), np.diff(cp[:, 1]))
+    arc = np.concatenate([[0.0], np.cumsum(seg)])
+    cxs = np.clip(np.rint((cp[:, 0] - dx) * inv_kx).astype(np.int32), 0, mw - 1)
+    cys = np.clip(np.rint((cp[:, 1] - dy) * inv_kx).astype(np.int32), 0, mh - 1)
+    outside = sil[cys, cxs] < 0.5
+    if bool(outside.any()):
+        i = int(np.argmax(outside))
+        t_exit = float(arc[i])
+    else:
+        t_exit = 1e9
+    clip_end = min(t_exit, float(root_len_src))
+    if clip_end <= 1.0:
+        return out
+    rx, ry, rw, rh = [float(q) for q in rect]
+    oh, ow = out.shape[:2]
+    qx = max(1e-5, float(ow) / max(1e-5, rw))
+    qy = max(1e-5, float(oh) / max(1e-5, rh))
+    xs = (np.arange(ow, dtype=np.float32) + np.float32(0.5)) / np.float32(qx)
+    ys = (np.arange(oh, dtype=np.float32) + np.float32(0.5)) / np.float32(qy)
+    wx1 = (np.float32(rx) + xs).astype(np.float32)
+    wy1 = (np.float32(ry) + ys).astype(np.float32)
+    # Only rows whose projection range can still fall inside the clip zone.
+    px_min = float(np.min((wx1 - np.float32(sx)) * np.float32(ux)))
+    row_proj = (wy1 - np.float32(sy)) * np.float32(uy) + np.float32(px_min)
+    active = np.nonzero(row_proj < clip_end + 0.5)[0]
+    if active.size == 0:
+        return out
+    y0, y1 = int(active[0]), int(active[-1]) + 1
+    res = out.copy()
+    wx = wx1[None, :]
+    wy = wy1[y0:y1][:, None]
+    proj = (wx - np.float32(sx)) * np.float32(ux) + (wy - np.float32(sy)) * np.float32(uy)
+    t = np.clip((np.float32(clip_end) - proj) / np.float32(max(1e-3, float(fade_px))), 0.0, 1.0)
+    w = (t * t * (np.float32(3.0) - np.float32(2.0) * t)).astype(np.float32)
+    # Bilinear sample of the silhouette mask at pixel source coords.
+    fx = (wx - np.float32(dx)) * np.float32(inv_kx)
+    fy = (wy - np.float32(dy)) * np.float32(inv_kx)
+    fx = np.broadcast_to(fx, (y1 - y0, ow)).astype(np.float32)
+    fy = np.broadcast_to(fy, (y1 - y0, ow)).astype(np.float32)
+    x0i = np.floor(fx).astype(np.int32); y0i = np.floor(fy).astype(np.int32)
+    ax = (fx - x0i).astype(np.float32); ay = (fy - y0i).astype(np.float32)
+    x0c = np.clip(x0i, 0, mw - 1); x1c = np.clip(x0i + 1, 0, mw - 1)
+    y0c = np.clip(y0i, 0, mh - 1); y1c = np.clip(y0i + 1, 0, mh - 1)
+    s00 = sil[y0c, x0c]; s01 = sil[y0c, x1c]; s10 = sil[y1c, x0c]; s11 = sil[y1c, x1c]
+    silv = (s00 * (1 - ax) + s01 * ax) * (1 - ay) + (s10 * (1 - ax) + s11 * ax) * ay
+    keep = (1.0 - w * (1.0 - silv)).astype(np.float32)
+    sub = out[y0:y1].astype(np.float32) * keep[:, :, None]
+    res[y0:y1] = np.clip(np.rint(sub), 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(res)
+
+
+def thicken_ink_stroke(arr, k):
+    """Thicken the dark outline stroke of original art by ``k`` source px.
+
+    Grows the dark ink mask symmetrically (inward over the fill, outward over the
+    background) with an antialiased outer rim, so the black outline weight can be
+    tuned independently of the fill / sleeve width. Returns a new uint8 RGBA array.
+    """
+    arr = np.asarray(arr, dtype=np.uint8)
+    k = float(k)
+    if k <= 0.01:
+        return arr
+    a = arr[..., 3].astype(np.float32) / 255.0
+    rgb = arr[..., :3].astype(np.float32)
+    lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ink = (lum < 105.0) & (a > 0.5)
+    if not ink.any():
+        return arr
+    dist = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 5)
+    grow = (dist <= k) & (~ink)
+    if not grow.any():
+        return arr
+    ink_col = np.median(rgb[ink], axis=0)
+    out = arr.copy()
+    out[grow, 0] = int(round(float(ink_col[0])))
+    out[grow, 1] = int(round(float(ink_col[1])))
+    out[grow, 2] = int(round(float(ink_col[2])))
+    core = grow & (dist <= k - 0.5)
+    edge = grow & (~core)
+    out[core, 3] = 255
+    if edge.any():
+        al = np.clip(k + 0.5 - dist, 0.0, 1.0) * 255.0
+        out[edge, 3] = np.maximum(arr[edge, 3], al[edge].astype(np.uint8))
+    return out
+
+
 def _bilinear_premult(arr, xs, ys, border_mode=cv2.BORDER_CONSTANT):
     """SIMD bilinear sample of premultiplied (..., 4) via cv2.remap (chunked < SHRT_MAX)."""
     shape = np.shape(xs)
@@ -1010,6 +1128,10 @@ class BoneArmTemplate:
     def __init__(self, rgba, wrist_row, wrist_center, style=None):
         st = _bstyle(style)
         arr = np.asarray(rgba, dtype=np.uint8)
+        # Optional outline-stroke thickening (黑描线适中加粗) before any measurement:
+        # band widths, strip rectification and paw tip are all derived from the
+        # thickened art so cuff width matching stays exact automatically.
+        arr = thicken_ink_stroke(arr, float(st.get('ink_boost_src', 0.0) or 0.0))
         self.h, self.w = int(arr.shape[0]), int(arr.shape[1])
         self.wr = int(wrist_row)
         self.wc = float(wrist_center)
@@ -1092,6 +1214,27 @@ class BoneArmTemplate:
         self.wrist_to_tip_src = np.array(
             [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
             dtype=np.float64)
+        # Wrist cuff axis (angle from straight down) measured from the original
+        # band rows hy0..wr: the sleeve end tangent follows THIS axis (not the raw
+        # finger direction) so sleeve ink lines continue the paw cuff lines
+        # without a kink/step at the wrist.
+        band_rows = np.arange(self.hy0, self.wr, dtype=np.float64)
+        band_c = []
+        band_w = []
+        for r in range(self.hy0, self.wr):
+            xs_b = np.where(mask[r])[0]
+            band_c.append((float(xs_b.min()) + float(xs_b.max())) * 0.5 if len(xs_b) else self.wc)
+            band_w.append((float(xs_b.max()) - float(xs_b.min())) * 0.5 if len(xs_b) else 49.5)
+        band_slope = float(np.polyfit(band_rows, np.asarray(band_c, dtype=np.float64), 1)[0])
+        self.wrist_band_deg = math.degrees(math.atan(band_slope))
+        self.wrist_axis_off_deg = self.wrist_band_deg - angle_from_down_deg(self.wrist_to_tip_src)
+        # Cuff width match: the drawn sleeve ink half width MUST equal the paw's
+        # own wrist-band half width at hand_scale (original band rows hy0..wr),
+        # otherwise the cuff outline is 0.5-1px wider than the paw band and the
+        # junction shows a dark step / blip on the outer ink line.
+        self.wrist_band_half_src = float(np.mean(band_w)) if band_w else 49.5
+        if st.get('sleeve_match_band', True):
+            self.sleeve_scale = float(self.hand_scale) * self.wrist_band_half_src / float(self.strip_hw)
 
     def solve(self, shoulder, target_src, side, press=0.0, style=None,
               finger_deg=None, elbow_offset=None):
@@ -1105,12 +1248,19 @@ class BoneArmTemplate:
             K = K + np.array([0.0, dip], dtype=np.float64)
         b = solve_bone_chain(shoulder, K, side, off, st,
                              finger_deg=finger_deg, elbow_offset=elbow_offset)
-        W_sleeve = b['W_sleeve']
+        # Sleeve end tangent follows the paw cuff axis (wrist band direction in
+        # canvas space) instead of the raw finger angle: zero wrist kink/step.
+        wrist_deg = b['finger_deg'] + self.wrist_axis_off_deg
+        wd = np.array([math.sin(math.radians(wrist_deg)),
+                       math.cos(math.radians(wrist_deg))], dtype=np.float64)
+        W_sleeve = b['W'] + wd * float(st['cuff_overlap_src'])
+        b['W_sleeve'] = W_sleeve
+        b['wrist_axis_deg'] = wrist_deg
         # Joint-free single smooth arc S -> W_sleeve (no elbow bend point on curve).
         # Tip accuracy, shoulder anchor, wrist W and rigid paw rotation are all
         # unchanged because they come from solve_bone_chain above.
         pts, tang, normals, s_arc, kappa = solve_single_arc_centerline(
-            b['S'], W_sleeve, b['finger_deg'], side, st)
+            b['S'], W_sleeve, wrist_deg, side, st)
         b.update({'pts': pts, 'tangents': tang, 'normals': normals,
                   's_arc': s_arc, 'kappa': kappa, 'target_effective': K})
         return b

@@ -1160,6 +1160,24 @@ def _body_yellow_mask() -> np.ndarray:
     return _BODY_YELLOW_CACHE
 
 
+_BODY_SILHOUETTE_CACHE = None
+
+
+def _body_silhouette() -> np.ndarray:
+    """Soft 0..1 body silhouette (alpha incl. outline) in source-canvas coords.
+
+    Used to keep the sleeve root inside the shoulder/neck contour: arm pixels
+    outside this silhouette near the shoulder are clipped (shoulder S stays put).
+    """
+    global _BODY_SILHOUETTE_CACHE
+    if _BODY_SILHOUETTE_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA'))
+        a = arr[..., 3].astype(np.float32) / 255.0
+        _BODY_SILHOUETTE_CACHE = cv2.GaussianBlur(a, (0, 0), 1.0)
+    return _BODY_SILHOUETTE_CACHE
+
+
 def _type_arm_pose(S, T, hand_len, angle_deg):
     """Axi-style continuous limb: fixed shoulder, palm ends exactly at T."""
     a = math.radians(angle_deg)
@@ -1298,6 +1316,9 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         tuple(float(v) for v in bones['W_sleeve']), _body_yellow_mask(),
         0.0, 0.0, 1.0, _TYPE_SHOULDER_FADE_PX)
+    arr_u8 = rig.clip_root_outside_silhouette(
+        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), 0.0, 0.0, 1.0,
+        tuple(float(v) for v in S_src), bones.get('pts'))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -1459,6 +1480,9 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         tuple(float(v) for v in bones['W_sleeve']), _body_yellow_mask(),
         0.0, 0.0, 1.0, _TYPE_SHOULDER_FADE_PX)
+    arr_u8 = rig.clip_root_outside_silhouette(
+        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), 0.0, 0.0, 1.0,
+        tuple(float(v) for v in S_src), bones.get('pts'))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)

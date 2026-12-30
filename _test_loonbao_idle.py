@@ -426,9 +426,14 @@ class IdleSceneTests(unittest.TestCase):
                 self.assertEqual(stt.get('mode'), 'type')
                 self.assertEqual(stt.get('last_pose_node'), code)
                 arr = np.frombuffer(im.constBits(), dtype=np.uint8).reshape(386, 315, 4).copy()
-                # Sleeve exists further down along the upper arm
-                x1, y1 = int(S[0] - 26), int(S[1] + 22)
-                mid = arr[y1:y1 + 28, x1:x1 + 52, 3]
+                # Sleeve exists down along the mid forearm (root zone near the fixed
+                # shoulder is clipped to the body silhouette, so probe mid-arm).
+                br = stt.get('last_bone_rig') or {}
+                Wsrc = br.get('W') or (A['rest_tip_src'][0], A['rest_tip_src'][1])
+                Wwin = (dx + float(Wsrc[0]) * scale, dy + float(Wsrc[1]) * scale)
+                mx, my = (S[0] + Wwin[0]) * 0.5, (S[1] + Wwin[1]) * 0.5
+                x1, y1 = int(mx) - 14, int(my) - 14
+                mid = arr[y1:y1 + 28, x1:x1 + 28, 3]
                 self.assertGreater(int((mid > 50).sum()), 60, (side, code))
             self.assertTrue(all(a == anchors[0] for a in anchors), side)
         self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)

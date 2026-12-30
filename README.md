@@ -2,7 +2,8 @@
 
 > **2026-12-30 最新更新（龍寶統一骨骼圓曲度骨骼模板，跨 IP 共用核心 `animation_rig.py`）：**
 > - **所有手臂動作共用同一套固定肩錨點**：全部讀 `meta.skeleton`（`rig.skeleton_arm` 左右肩 `[591,946]`／`[948,946]`），休息、打字、摸滑鼠、頭暈抱頭的肩膀在任何動作下都不漂移、不脫離身體。
-> - **打字改為運行時 `BoneArmTemplate`（取代舊預烘焙節點切幀）**：固定肩 S → 圓曲度肘錨 E（兩段三次 Bézier 組成 C1 連續平滑曲線，有自然曲度但無尖角關節，最大曲率 <1/40）→ 腕錨 W 剛性反解。袖管沿曲線法線等寬採樣（`sleeve_scale=0.88`）只變長不變粗；手掌原圖零修改、固定 `hand_scale=0.88` 剛性不放大，指尖精確落在鍵帽上（60 鍵規範手落點誤差 0.000px，含刻意壓鍵下沉 `press_dip_src=8` ≈ 窗口 1.32px）。手腕方向按手指方向切線對齊（`wrist_dir_blend=0.85`），掌部裁片零刪行、不重塗黑線，手腕原畫黑線順滑貫通無缺口。
+> - **打字改為運行時 `BoneArmTemplate`（取代舊預烘焙節點切幀）**：固定肩 S → 袖端 `W_sleeve` **一條無中間肘點的單條三次 Bézier 微弧**（`solve_single_arc_centerline`，`arc_R_target_src=600`、最小外弓 `arc_bow_min_src=14`）→ 腕錨 W 剛性反解。袖管沿曲線法線等寬採樣，寬度自動對齊掌腕帶半寬（打字 `sleeve_scale≈0.86`、滑鼠／抱頭 `≈0.78`）只變長不變粗，袖端切線自動對齊掌腕帶軸（`wrist_band_deg` 左 +17.4°／右 −17.4°）；原畫描線統一適中加粗（`ink_boost_src=1.7`，渲染≈10px）。手掌原圖零修改、固定 `hand_scale=0.88` 剛性不放大，指尖精確落在鍵帽上（60 鍵規範手落點誤差 0.000px，含刻意壓鍵下沉 `press_dip_src=8` ≈ 窗口 1.32px）。掌部裁片零刪行、不重塗黑線，手腕原畫黑線順滑貫通無缺口。
+> - **肩部不出身體、肩點固定**：打字／摸滑鼠袖根加 `clip_root_outside_silhouette`（`loonbao_ip._body_silhouette()`＝body.png alpha 高斯 σ1.0）：肩點 S 位置寫死（`meta.skeleton`），沿中心線弧長 0~120 源像素內按身體輪廓 smoothstep 裁剪（fade 16px），袖根溢出輪廓的尖角被藏掉且身體輪廓線保持連續；抱頭手臂沿身體外側上繞，維持 `merge_root_behind_torso` 深度融合（不按輪廓裁）。
 > - **單鍵單手、滑鼠鎖手分工**：一鍵只出一隻手（PrintScreen／F5 等未映射鍵也回退到單一可見鍵）；滑鼠移動或按住滑鼠鍵時左手穩定控鼠、右手單手跨全鍵盤，不會雙手搶鍵；`think` 假打字在真打字／滑鼠時自動抑制。肩根經優化後的 `hide_limb_root_in_mask` 融入身體（整幀打字＋滑鼠約 54 FPS）。
 > - **滑鼠手精準按左鍵、朝下微微朝外**：觸點 `_MOUSE_TOUCH_UV=(0.29, 0.30)` 落在滑鼠左鍵按鍵面中心（避開 v≥0.48 的滾輪），並完全對齊 `main.py` 繪製矩形（整數 `//2` 原點與按下時 +2px 下沉同步跟手）；`_MOUSE_HAND_OUT_DEG=24` 補償身體左傾後窗口手指方向約 -14.5°（向下微微朝外）。實測指尖骨點與左鍵觸點偏差 0.00–0.05px。手掌固定 0.80 不放大、袖子等寬不變粗、肩根無黑線。
 > - **頭暈抱頭曲度外繞＋肩根深度融合**：改用同一個 `BoneArmTemplate`＋共享 `hug_bone_params`（`HUG_ARM_STYLE`），手臂帶曲度從身體外側繞到太陽穴兩側 `head_sides`（`[482,594]`／`[1054,594]`），手掌朝內不外展；肩根用共享 `merge_root_behind_torso` 融進身體（逐像素 bit 級等價並已加速），不再脫肩、不橫跨臉／胸黑線。手掌 0.80 不放大。
@@ -58,9 +59,9 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_joint_free.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_arm_final.zip`
 
-> 2026-12-30 龍寶手臂去關節單弧修正：打字、摸滑鼠、抱頭的袖管中心線統一換成共享核心 `solve_single_arc_centerline`（**一條無中間肘點的三次 Bézier 大弧線**從固定肩 S 畫到袖端 `W_sleeve`，不再兩段過肘急轉），切線從肩到腕單向平滑轉動（251 組全方向掃描反向回勾 `0.00°`），最小內圈淨空半徑 `>100` 源像素（遠大於袖寬半徑 44，內側黑線不再折回起褶），同時保留目標曲率半徑外弓（非直棍）、剛體原畫三指小爪（打字 0.88／滑鼠與抱頭 0.80）與指尖零誤差落點；吹口哨「3」字嘴不變。
+> 2026-12-30 龍寶手臂定稿（第 6 輪）：打字、摸滑鼠、抱頭共用**單條三次 Bézier 微弧**（`solve_single_arc_centerline`，`R_target=600`、最小外弓 14 源像素，251 組掃描反向回勾最大 0.41°、內圈淨空 ≥117 源像素）；袖端切線＝掌腕帶軸、袖寬＝掌腕帶半寬（無台階）；原畫描線 `ink_boost_src=1.7` 適中加粗（≈10px）；打字／滑鼠袖根按身體輪廓裁剪不外溢（肩點固定 `meta.skeleton`）；剛體原畫三指小爪（打字 0.88／滑鼠與抱頭 0.80）、指尖零誤差落點、吹口哨「3」字嘴不變。
 
 **Windows（三步）**
 

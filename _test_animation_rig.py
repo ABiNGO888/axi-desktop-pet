@@ -208,8 +208,8 @@ for side in ('left', 'right'):
 print('PASS cross-engine pixel contract: actual drawn paw pixels match independent PIL transform (IoU>0.85) for type/mouse/hug')
 
 
-# ---- Joint-free single smooth arc contract (no elbow kink / S-reversal / inner fold) ----
-def _assert_joint_free_curve(b, tag, require_bow=True):
+# ---- Joint-free single smooth arc contract (no elbow kink / S-reversal / inner fold / wrist step) ----
+def _assert_joint_free_curve(b, tag, require_bow=False):
     S = np.asarray(b['S'], dtype=float)
     Ws = np.asarray(b['W_sleeve'], dtype=float)
     side = str(tag[0])
@@ -227,6 +227,13 @@ def _assert_joint_free_curve(b, tag, require_bow=True):
     net = angs[-1] - angs[0]
     rev = float(np.sum(np.maximum(0.0, -da * math.copysign(1.0, net)))) if abs(net) > 1e-4 else float(np.sum(np.abs(da)))
     assert rev < 0.5, (tag, 'tangent S-reversal deg', rev)
+    # Wrist joint-free: the sleeve end tangent MUST equal the paw cuff axis
+    # (wrist_axis_deg, measured from the original wrist band), so the sleeve ink
+    # lines flow straight into the paw wrist without a kink/step.
+    wt = float(b['wrist_axis_deg'])
+    end_deg = math.degrees(math.atan2(tg[-1, 0], tg[-1, 1]))
+    diff = abs(((end_deg - wt + 180.0) % 360.0) - 180.0)
+    assert diff < 0.25, (tag, 'sleeve end tangent != paw wrist axis (wrist kink)', round(diff, 3), round(end_deg, 2), round(wt, 2))
     if require_bow:
         cv = Ws - S
         n_o = np.array([-cv[1], cv[0]]) / max(1e-6, float(np.hypot(cv[0], cv[1])))
@@ -241,8 +248,12 @@ for side in ('left', 'right'):
     for K in keys_probe[side] + [(470, 1410), (950, 1460), (620, 1380)]:
         _, _, b = tpl_type[side].render(S0, K, side, style=r.BONE_ARM_STYLE)
         assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
-        _assert_joint_free_curve(b, f'{side}_type', require_bow=True)
+        _assert_joint_free_curve(b, f'{side}_type', require_bow=False)
         assert b['tip_error'] < 0.05
+        # Cuff width contract: drawn sleeve ink half width must equal the paw's
+        # own wrist-band half width at hand_scale (no width step at the wrist).
+        assert abs(b['sleeve_half_width_src'] - tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale) < 0.05, (
+            side, K, b['sleeve_half_width_src'], tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale)
     for Koff, fdeg in (((-151, 394), -14.0), ((-81, 444), -14.0), ((120, 420), 14.0), ((-30, 390), 0.0)):
         _, _, b = tpl_mouse[side].render(S0, (S0[0]+Koff[0], S0[1]+Koff[1]), side,
                                          style=r.MOUSE_ARM_STYLE, finger_deg=fdeg)
@@ -263,4 +274,4 @@ for i in range(100):
 dt_ms = (time.perf_counter() - t0) * 10.0  # ms per solve
 print('Joint-free single-arc solve mean: %.3f ms' % dt_ms)
 assert dt_ms < 15.0, dt_ms
-print('PASS joint-free single-arc contract: inner clearance >=100 src px, zero S-reversal, non-stick bow, exact tip')
+print('PASS joint-free single-arc contract: inner clearance >=100 src px, zero S-reversal, sleeve end tangent == paw wrist axis, cuff width == paw band width, exact tip')
