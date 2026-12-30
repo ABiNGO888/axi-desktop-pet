@@ -54,7 +54,7 @@ class LoonbaoTests(unittest.TestCase):
     def test_layers_are_transparent_and_complete(self):
         d = ROOT / 'assets/ips/loonbao'
         meta = loonbao_ip._load_meta()
-        self.assertEqual(meta['version'], 10)
+        self.assertEqual(meta['version'], 11)
         full = {'body': 15000, 'tail': 12000, 'cheek': 2000, 'arm_left': 10000, 'arm_right': 10000}
         self.assertEqual(set(meta['layers'].keys()),
                          {'body', 'tail', 'cheek', 'arm_left', 'arm_right',
@@ -92,6 +92,48 @@ class LoonbaoTests(unittest.TestCase):
             self.assertIn('opening_polygon', meta['eyes'][side])
             self.assertIn('iris_bbox', meta['eyes'][side])
             self.assertIn('shoulder', meta['arms'][side])
+
+    def test_unified_rest_pose_skeleton_single_source(self):
+        """Every arm animation reads one canonical shoulder/rest-tip skeleton.
+
+        The rest-pose art is the only authority: the top-center of each
+        resting arm is the shoulder joint, and anchors, arms.* fields, sign
+        pivot and dynamic skin all mirror ``meta['skeleton']`` so shoulders
+        never drift between rest, typing, mouse, hold-head and sign.
+        """
+        d = ROOT / 'assets/ips/loonbao'
+        meta = loonbao_ip._load_meta()
+        sk = meta.get('skeleton') or {}
+        self.assertEqual(sk.get('source'), 'rest_pose')
+        self.assertIn('head_sides', sk)
+        self.assertIn('spine', sk)
+        st = loonbao_ip._assets(315, 386, 255)
+        for side in ('left', 'right'):
+            arm = sk['arms'][side]
+            self.assertEqual(arm['shoulder'], meta['arms'][side]['shoulder'])
+            self.assertEqual(arm['shoulder'], meta['anchors']['arm_' + side + '_pivot'])
+            self.assertEqual(arm['rest_tip'], meta['arms'][side]['rest_tip'])
+            self.assertEqual(loonbao_ip.rig.skeleton_arm(meta, side)['shoulder'],
+                             arm['shoulder'])
+            self.assertEqual(st['arms'][side]['shoulder_src'], arm['shoulder'])
+            self.assertEqual(st['arms'][side]['rest_tip_src'], arm['rest_tip'])
+            # Sign pivot / skin shoulders are derived from the same values.
+            self.assertEqual(st['arm_' + side + '_pivot'],
+                             (st['dx'] + arm['shoulder'][0] * st['scale'],
+                              st['dy'] + arm['shoulder'][1] * st['scale']))
+            # Rest arm top center must land on the canonical shoulder (<=3px).
+            arr = np.array(Image.open(d / f'arm_{side}.png').convert('RGBA'))
+            ys, xs = np.where(arr[..., 3] > 20)
+            row = int(ys.min()) + 10
+            cx = (float(xs[ys == row].min()) + float(xs[ys == row].max())) * 0.5
+            cy = float(ys.min()) + 10.0
+            self.assertLessEqual(abs(cx - arm['shoulder'][0]), 3.0, (side, cx))
+            self.assertLessEqual(abs(cy - arm['shoulder'][1]), 4.0, (side, cy))
+        # Head-side hold targets are part of the same skeleton contract.
+        self.assertEqual(loonbao_ip.rig.skeleton_head_sides(meta),
+                         {'left': (482.0, 594.0), 'right': (1054.0, 594.0)})
+        self.assertEqual(loonbao_ip.rig.skeleton_spine(meta),
+                         (1125.0, 1000.0, 1190.0))
 
     def test_v4_hands_and_blank_body(self):
         d = ROOT / 'assets/ips/loonbao'
@@ -288,16 +330,16 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLess(int(ys.max() - ys.min()) + 1, 60)
         self.assertLess(int(xs.max() - xs.min()) + 1, 45)
         self.assertGreater(int(xs.min()), 760)   # right mouth corner only
-        # Middle fingertip target is the centre/scroll button zone so all three
-        # front fingers land on the buttons instead of the mouse's right rim.
+        # Fingertips land on the top-left mouse button (not the lower scroll wheel).
         pet = DummyPet()
         pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
         pet.mouse_prop_size = (33, 31)
         touch, side, lean = loonbao_ip._mouse_target(pet, loonbao_ip._assets(315, 386, 255))
-        self.assertAlmostEqual(touch[0], 0.152 * 255 - 0.06 * 33, places=3)
-        self.assertAlmostEqual(touch[1], 0.905 * 386 + 0.16 * 31, places=3)
+        u, v = loonbao_ip._MOUSE_TOUCH_UV
+        self.assertAlmostEqual(touch[0], 0.152 * 255 + (u - 0.5) * 33, places=3)
+        self.assertAlmostEqual(touch[1], 0.905 * 386 + (v - 0.5) * 31, places=3)
         self.assertEqual(side, 'left')
-        self.assertEqual(loonbao_ip._MOUSE_WRIST_BEND_DEG, 0.0)
+        self.assertEqual(loonbao_ip._MOUSE_HAND_SCALE, 0.80)
 
     def test_loonbao_sign_sprites_geometry_and_yellow_paw(self):
         import json as _json
@@ -530,28 +572,41 @@ class LoonbaoTests(unittest.TestCase):
         sx = (ox - st['dx']) / st['scale']; sy = (oy - st['dy']) / st['scale']
         self.assertEqual(loonbao_ip._SLEEP_Z_SRC, (900.0, 350.0))
         self.assertTrue(433.0 <= sx <= 1084.0 and 235.0 <= sy <= 929.0)
-        # Mouse-paw pose now uses the same shared straight-bone keyframe rig
-        # as typing (fixed shoulder, constant sleeve width, rigid original hand,
-        # seamless torso root), never the old separate rotate/scale hack.
+        # Mouse hand uses the same shared straight-bone keyframe rig as typing
+        # (fixed shoulder, constant sleeve width, rigid original hand, seamless
+        # torso root), with fingers pressing the top mouse button, pointing
+        # downward and slightly outward; never the old rotate/scale hack.
         import inspect
         sig = inspect.signature(loonbao_ip._draw_mouse_arm)
         self.assertIn('lean_dir', sig.parameters)
-        self.assertFalse(hasattr(loonbao_ip, '_MOUSE_HAND_SCALE'))
+        self.assertIn('reach', sig.parameters)
+        self.assertEqual(loonbao_ip._MOUSE_HAND_SCALE, 0.80)
+        u, v = loonbao_ip._MOUSE_TOUCH_UV
+        self.assertTrue(0.20 <= u <= 0.45 and 0.25 <= v <= 0.50, (u, v))
+        self.assertGreater(loonbao_ip._MOUSE_HAND_OUT_DEG, 20.0)
         arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
         self.assertIn('rig.keyframe_bone_limb', arm_src)
         self.assertIn('hide_limb_root_in_mask', arm_src)
         self.assertIn('mouse_skin', arm_src)
         self.assertNotIn('p.rotate(theta_h)', arm_src)
         st = loonbao_ip._assets(315, 386, 255)
-        for side in ('left', 'right'):
+        for side, lean_dir in (('left', -1.0), ('right', 1.0)):
             self.assertIn(side, st['mouse_skin'])
             ms = st['mouse_skin'][side]
             self.assertIn('wrist_row', ms['meta'])
             self.assertEqual(len(ms['meta']['finger_centers']), 3)
+            # Window-space finger direction = local hand angle minus body lean;
+            # both hands must point down and slightly outward (|angle| 10..30°).
+            window_ang = (float(ms['hand_angle'])
+                          + lean_dir * loonbao_ip._MOUSE_HAND_OUT_DEG
+                          - lean_dir * loonbao_ip._MOUSE_LEAN_DEG)
+            self.assertEqual(1 if window_ang > 0 else -1, int(lean_dir))
+            self.assertTrue(10.0 <= abs(window_ang) <= 30.0, window_ang)
         pet = DummyPet(); pet.mouse_prop_pos = {'x': 0.152, 'y': 0.905}
-        pet.mouse_prop_size = (33, 31)
+        pet.mouse_prop_size = (34, 32)
         touch, _, _ = loonbao_ip._mouse_target(pet, st)
-        self.assertAlmostEqual(touch[1], 0.905 * 386 + 0.16 * 31, places=3)
+        self.assertAlmostEqual(touch[0], 0.152 * 255 + (u - 0.5) * 34, places=3)
+        self.assertAlmostEqual(touch[1], 0.905 * 386 + (v - 0.5) * 32, places=3)
 
     def test_loonbao_idle_sign_has_own_caption_not_axi_minigame(self):
         from types import SimpleNamespace

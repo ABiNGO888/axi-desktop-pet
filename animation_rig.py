@@ -16,6 +16,45 @@ def smoothstep(t):
     return t*t*(3.-2.*t)
 
 
+def skeleton_arm(meta, side):
+    """Canonical rest-pose arm skeleton for an IP (single source of truth).
+
+    ``meta['skeleton']['arms'][side]`` stores the fixed shoulder pivot and the
+    resting fingertip measured on the original standing/sitting art. Every
+    animation (typing, mouse, hold-head, later poses) must read the shoulder
+    from here instead of defining its own; legacy ``arms[side]`` values are
+    only a fallback for older meta files.
+    """
+    sk = ((meta.get('skeleton') or {}).get('arms') or {}).get(side) or {}
+    legacy = (meta.get('arms') or {}).get(side) or {}
+    sh = sk.get('shoulder') or legacy.get('shoulder')
+    tip = sk.get('rest_tip') or legacy.get('rest_tip')
+    if sh is None:
+        raise ValueError('missing canonical shoulder for arm %r' % (side,))
+    out = {'shoulder': [float(sh[0]), float(sh[1])]}
+    if tip is not None:
+        out['rest_tip'] = [float(tip[0]), float(tip[1])]
+    return out
+
+
+def skeleton_head_sides(meta):
+    """Canonical palm targets at the two sides of the fixed head."""
+    raw = (meta.get('skeleton') or {}).get('head_sides') or {}
+    out = {}
+    for side in ('left', 'right'):
+        if side in raw:
+            out[side] = (float(raw[side][0]), float(raw[side][1]))
+    return out
+
+
+def skeleton_spine(meta, waist_y=1125.0, upper_rigid_y=1000.0, hips_fixed_y=1190.0):
+    """Canonical waist/upper-body/hips rows; hips stay planted, head rigid."""
+    sp = (meta.get('skeleton') or {}).get('spine') or {}
+    return (float(sp.get('waist_y', waist_y)),
+            float(sp.get('upper_rigid_y', upper_rigid_y)),
+            float(sp.get('hips_fixed_y', hips_fixed_y)))
+
+
 def body_weight(y, bh, neck=.43, seat=.79):
     return smoothstep((seat - np.asarray(y)/max(1., bh))/(seat-neck))
 

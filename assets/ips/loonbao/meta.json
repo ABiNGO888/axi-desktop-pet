@@ -361,8 +361,8 @@
         1235
       ],
       "shoulder": [
-        613,
-        985
+        591,
+        946
       ],
       "rest_tip": [
         578,
@@ -430,8 +430,8 @@
         1234
       ],
       "shoulder": [
-        926,
-        985
+        948,
+        946
       ],
       "rest_tip": [
         965,
@@ -497,5 +497,47 @@
     "face": "original open eyes + separate original cheek arc; cheek drawn above eyes, below mouth",
     "tail": "exact original tail layer behind body, gentle tip sway around the visible root"
   },
-  "version": 10
+  "version": 11,
+  "skeleton": {
+    "version": 1,
+    "space": "source_canvas",
+    "source": "rest_pose",
+    "arms": {
+      "left": {
+        "shoulder": [
+          591,
+          946
+        ],
+        "rest_tip": [
+          578,
+          1231
+        ]
+      },
+      "right": {
+        "shoulder": [
+          948,
+          946
+        ],
+        "rest_tip": [
+          965,
+          1230
+        ]
+      }
+    },
+    "head_sides": {
+      "left": [
+        482,
+        594
+      ],
+      "right": [
+        1054,
+        594
+      ]
+    },
+    "spine": {
+      "waist_y": 1125,
+      "upper_rigid_y": 1000,
+      "hips_fixed_y": 1190
+    }
+  }
 }

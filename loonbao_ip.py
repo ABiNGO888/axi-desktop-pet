@@ -62,7 +62,15 @@ _WAIST_SRC_Y = 1125.0
 _UPPER_RIGID_SRC_Y = 1000.0
 _HIPS_FIXED_SRC_Y = 1190.0
 _MOUSE_LEAN_DEG = 12.0  # slight lean left around the waist, butt planted
-_MOUSE_WRIST_BEND_DEG = 0.0  # keep fingertips level across the mouse buttons (no diagonal twist)
+# Mouse hand placement: the bottom-most fingertip lands on the upper-left
+# mouse button (normalized top-left UV inside the mouse prop), the original
+# hand is scaled to the same 0.80 as the typing hand so it fits the mouse
+# silhouette, and fingers point downward, slightly outward. The hand is drawn
+# inside the body-lean frame, so the local outward offset includes the 12°
+# waist lean; the resulting window-space finger direction is about 18° outward.
+_MOUSE_TOUCH_UV = (0.38, 0.46)
+_MOUSE_HAND_SCALE = 0.80
+_MOUSE_HAND_OUT_DEG = 28.0
 _MOUSE_ENTER_KEYS = ((0.0, 0.0), (0.10, -0.06), (0.34, 1.06), (0.46, 1.0))
 _MOUSE_EXIT_KEYS = ((0.0, 1.0), (0.16, 0.98), (0.46, 0.0))
 
@@ -199,6 +207,7 @@ def _build_arm_texture(meta: dict, side: str) -> dict:
     wr = int(info.get('wrist_row', int(round(h * 0.78))))
     rows = np.concatenate((np.linspace(0, wr, _RIG_N + 1),
                            np.linspace(wr, h - 1, _RIG_PALM_N + 1)[1:]))
+    canon = rig.skeleton_arm(meta, side)
     return {
         'src': src,
         'centers': centers,
@@ -207,8 +216,8 @@ def _build_arm_texture(meta: dict, side: str) -> dict:
         'wrist_row': wr,
         'hand_len_src': float(info.get('hand_len_src', h - 1 - wr)),
         'rows': rows,
-        'shoulder_src': info['shoulder'],
-        'rest_tip_src': info['rest_tip'],
+        'shoulder_src': canon['shoulder'],
+        'rest_tip_src': canon.get('rest_tip', info['rest_tip']),
         'hand': info.get('hand'),
     }
 
@@ -255,7 +264,8 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
             'iris': raw_pm('iris_' + side),
             'lid': raw_pm('eyelid_' + side),
         }
-    anchors = meta['anchors']
+    canon_left = rig.skeleton_arm(meta, 'left')['shoulder']
+    canon_right = rig.skeleton_arm(meta, 'right')['shoulder']
     tail_pivot_src = meta['tail']['pivot']
     eye_meta = meta['eyes']
     ex_list = [(eye_meta[s]['opening_bbox'][0] + eye_meta[s]['opening_bbox'][2]) * 0.5
@@ -263,6 +273,7 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
     ey_list = [(eye_meta[s]['opening_bbox'][1] + eye_meta[s]['opening_bbox'][3]) * 0.5
                for s in ('left', 'right')]
 
+    spine = rig.skeleton_spine(meta, _WAIST_SRC_Y, _UPPER_RIGID_SRC_Y, _HIPS_FIXED_SRC_Y)
     st = {
         'meta': meta,
         'scale': scale,
@@ -271,17 +282,17 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
         'dy': dy,
         'center_x': char_cx,
         'ground_y': window_h * _GROUND_FRAC,
-        'waist_y': dy + _WAIST_SRC_Y * scale,
+        'waist_y': dy + spine[0] * scale,
         'body': full_pm('body'),
         'tail': full_pm('tail'),
         'cheek': full_pm('cheek'),
         'char_h': ch * scale,
         'tail_pivot': (dx + tail_pivot_src[0] * scale,
                        dy + tail_pivot_src[1] * scale),
-        'arm_left_pivot': (dx + anchors['arm_left_pivot'][0] * scale,
-                           dy + anchors['arm_left_pivot'][1] * scale),
-        'arm_right_pivot': (dx + anchors['arm_right_pivot'][0] * scale,
-                            dy + anchors['arm_right_pivot'][1] * scale),
+        'arm_left_pivot': (dx + canon_left[0] * scale,
+                           dy + canon_left[1] * scale),
+        'arm_right_pivot': (dx + canon_right[0] * scale,
+                            dy + canon_right[1] * scale),
         'eyes': eye_pms,
         'arms': {'left': _build_arm_texture(meta, 'left'),
                  'right': _build_arm_texture(meta, 'right')},
@@ -723,12 +734,16 @@ def _mouse_target(pet, st: dict):
         mh = h * 0.0825
     if not mw:
         mw = mh * 30.0 / 28.0
-    # middle fingertip lands on the centre/scroll button zone so the three front
-    # fingers straddle the left button, scroll and right button (not the right rim)
-    touch = (mx + (0.44 - 0.5) * mw, my + (0.66 - 0.5) * mh)
+    # bottom-most fingertip lands on the top-left mouse button zone (not the
+    # lower scroll wheel / palm rest); left hand uses the upper-left button,
+    # mirrored if the mouse ever sits to the right of the body.
     center = st['center_x']
     side = 'left' if mx < center else 'right'
     lean_dir = -1.0 if mx < center else 1.0   # screen-left mouse = Loonbao's right side
+    u, v = _MOUSE_TOUCH_UV
+    if side == 'right':
+        u = 1.0 - u
+    touch = (mx + (u - 0.5) * mw, my + (v - 0.5) * mh)
     return touch, side, lean_dir
 
 
@@ -928,10 +943,12 @@ def _warp_body_image(st: dict, ang: float, nod: float = 0.0):
     arr = buf.reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).copy()
     canvas = float(st['meta']['canvas'][0])
     k = w / canvas
+    waist_src, upper_rigid_src, hips_fixed_src = rig.skeleton_spine(
+        st['meta'], _WAIST_SRC_Y, _UPPER_RIGID_SRC_Y, _HIPS_FIXED_SRC_Y)
     wx = ((st['center_x'] - st['dx']) / st['scale']) * k
-    wy = _WAIST_SRC_Y * k
-    y_rigid = _UPPER_RIGID_SRC_Y * k
-    y_fixed = _HIPS_FIXED_SRC_Y * k
+    wy = waist_src * k
+    y_rigid = upper_rigid_src * k
+    y_fixed = hips_fixed_src * k
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     px, py = xx.copy(), yy.copy()
     a0 = -math.radians(ang)
@@ -1156,29 +1173,37 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
 
 
 def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: float,
-                    scale: float, S: tuple, T: tuple, lean_dir: float) -> None:
+                    scale: float, S: tuple, T: tuple, lean_dir: float,
+                    reach: float = 1.0) -> None:
     """Reach the mouse with the shared straight-bone keyframe rig.
 
     Same skeleton rules as typing: fixed shoulder on the chest, one straight
     arm bone shoulder->wrist (no elbow/middle joint) whose sleeve only changes
-    length (never thickens), a rigid original four-finger hand bone placed on
-    the mouse, and the root merged into the torso fill. ``T`` is the mouse touch
-    point (hand tip target); the wrist is solved back from the hand bone.
+    length (never thickens), a rigid original hand bone (scaled 0.80, never
+    enlarged) whose fingertips land on the top-left mouse button, and the root
+    merged into the torso fill. ``T`` is the fingertip target; the wrist is
+    solved back from the hand bone. ``reach`` eases the outward finger angle
+    in/out so entering or leaving the mouse never snaps the wrist.
     """
     sk = (st.get('mouse_skin') or {}).get(side)
     if not sk:
         return
     meta = sk['meta']
     kx = float(scale)
-    hand_len = (int(sk['h']) - 1 - int(meta['wrist_row'])) * kx
-    ang = float(sk.get('hand_angle', 0.0))
+    hk = kx * float(_MOUSE_HAND_SCALE)
+    hand_len = (int(sk['h']) - 1 - int(meta['wrist_row'])) * hk
+    # Fingers point down; the lean-side offset tips them slightly outward
+    # (screen-left for the left mouse hand). It lives in the body-lean frame,
+    # hence the larger local value; eased by reach during enter/exit.
+    r = max(0.0, min(1.0, float(reach)))
+    ang = float(sk.get('hand_angle', 0.0)) + float(lean_dir) * float(_MOUSE_HAND_OUT_DEG) * r
     rad = math.radians(ang)
     W = (float(T[0]) - hand_len * math.sin(rad),
          float(T[1]) - hand_len * math.cos(rad))
     presses = [0.0] * len(meta['finger_centers'])
     out, rect = rig.keyframe_bone_limb(
         sk['src'], sk['centers'], meta, S, W,
-        1 if side == 'left' else -1, presses, kx, 1.0, ang,
+        1 if side == 'left' else -1, presses, kx, float(_MOUSE_HAND_SCALE), ang,
         _TYPE_SKIN_QUALITY, 0.0, sleeve_scale=1.0)
     if _TYPE_SHOULDER_FADE_PX > 0.01:
         out = rig.hide_limb_root_in_mask(
@@ -1285,7 +1310,7 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         # blend target from natural fingertip toward mouse until the reach settles
         nat = (dx + rest_src[0] * scale, dy + rest_src[1] * scale)
         T = (nat[0] + (T[0] - nat[0]) * wgt, nat[1] + (T[1] - nat[1]) * wgt)
-        _draw_mouse_arm(p, st, A, side, dx, dy, scale, S, T, lean_dir)
+        _draw_mouse_arm(p, st, A, side, dx, dy, scale, S, T, lean_dir, wgt)
         p.restore()
         return
 
@@ -1936,20 +1961,23 @@ _DIZZY_INWARD_DEG = 22.0
 _DIZZY_PALM_TAIL = 67.0
 
 
-def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL):
+def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL,
+                        rest_tip=None, hold_tip=None, shoulder=None):
     """Wrist path + wrist angle keyframes for raising both paws to the head.
 
-    The wrist swings outward around the shoulder while the palm rotates the
-    SAME direction (left: via outward-left, right: via outward-right), so the
-    palm never folds back over the forearm and the continuous skin mesh cannot
-    crease or streak mid-raise. At hold the wrists turn inward so the compact
-    little palms cup the head sides, palms facing inward.
+    The wrist swings outward around the FIXED canonical shoulder while the
+    palm rotates the SAME direction, so the continuous skin mesh cannot crease
+    mid-raise. At hold the wrists turn inward so the compact little palms cup
+    the head sides. ``rest_tip`` / ``hold_tip`` come from the IP's unified
+    skeleton metadata, not from per-animation anchors.
     Returns (wrist_x, wrist_y, angle_deg) in canvas source pixels.
     """
     u = max(0.0, min(1.0, float(t)))
     sign = -1.0 if side == 'left' else 1.0
-    rest_tip = (578.0, 1231.0) if side == 'left' else (965.0, 1230.0)
-    hold_tip = _DIZZY_TIP_SRC[side]
+    if rest_tip is None:
+        rest_tip = (578.0, 1231.0) if side == 'left' else (965.0, 1230.0)
+    if hold_tip is None:
+        hold_tip = _DIZZY_TIP_SRC[side]
     tail = float(tail)  # sleeve wrist -> palm tip, reference canvas px
     hold_ang = sign * (180.0 + _DIZZY_INWARD_DEG)
     ha_rad = math.radians(hold_ang)
@@ -1957,24 +1985,48 @@ def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL):
                   hold_tip[1] - math.cos(ha_rad) * tail)
     # Rest: palm hangs down (angle 0), so wrist is tail px above rest tip.
     rest_wrist = (rest_tip[0], rest_tip[1] - tail)
-    ctrl = ((rest_wrist[0] + hold_wrist[0]) * 0.5 + sign * 28.0,
-            (rest_wrist[1] + hold_wrist[1]) * 0.5 + 15.0)
-    v = 1.0 - u
-    wx = v * v * rest_wrist[0] + 2.0 * v * u * ctrl[0] + u * u * hold_wrist[0]
-    wy = v * v * rest_wrist[1] + 2.0 * v * u * ctrl[1] + u * u * hold_wrist[1]
+    # Sweep the wrist around the FIXED canonical shoulder in polar coordinates
+    # (down -> outward side -> up to the head side). Radius only grows
+    # (arm stretches, never shortens or thickens), so mid-raise frames keep a
+    # full straight arm instead of collapsing into a stub near the shoulder.
+    if shoulder is None:
+        shoulder = rig.skeleton_arm(_load_meta(), side)['shoulder']
+    S = (float(shoulder[0]), float(shoulder[1]))
+    rest_wrist = (rest_tip[0], rest_tip[1] - tail)
+    rv = (rest_wrist[0] - S[0], rest_wrist[1] - S[1])
+    hv = (hold_wrist[0] - S[0], hold_wrist[1] - S[1])
+    r0 = max(1.0, math.hypot(rv[0], rv[1]))
+    r1 = max(r0, math.hypot(hv[0], hv[1]))
+    p0 = math.atan2(rv[0], rv[1])
+    p1 = math.atan2(hv[0], hv[1])
+    # Pick the wrap that sweeps outward on this side (never across the belly).
+    while p1 - p0 > math.pi:
+        p1 -= 2.0 * math.pi
+    while p1 - p0 < -math.pi:
+        p1 += 2.0 * math.pi
+    if side == 'left' and p1 > p0:
+        p1 -= 2.0 * math.pi
+    if side == 'right' and p1 < p0:
+        p1 += 2.0 * math.pi
+    us = u * u * (3.0 - 2.0 * u)
+    phi = p0 + (p1 - p0) * us
+    rad = r0 + (r1 - r0) * us
+    wx = S[0] + rad * math.sin(phi)
+    wy = S[1] + rad * math.cos(phi)
     # Palm turns later than the wrist lift (cubic ease), so mid-raise the hand
-    # hangs/trails along the forearm instead of pointing sideways or folding back.
-    ang_u = (u * u * (3.0 - 2.0 * u)) * u
+    # hangs/trails along the forearm instead of pointing sideways or folding.
+    ang_u = us * u
     return wx, wy, hold_ang * ang_u
 
 
 def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
-    """Both paws cup the dizzy head sides with the SAME continuous skin rig.
+    """Both paws cup the dizzy head sides with the shared straight-bone rig.
 
-    One unbroken arm texture per side runs from the fixed shoulder along the
-    Axi-style elbow arc up to the head; the palm points upward along the head
-    contour. Raise progress (0..1) is keyframed: tips travel along an outward
-    arc while the wrist angle turns inward so the paws cup the head.
+    One unbroken arm per side pivots at the canonical rest-pose shoulder
+    (same skeleton as rest, typing, mouse and sign) and sweeps outward in
+    polar coordinates so the arm only stretches, never shortens, twists or
+    thickens. Raise progress (0..1) is keyframed: the wrist travels around
+    the fixed shoulder to the head side while the palm turns inward to cup it.
     """
     a = max(0.0, min(1.0, float(alpha)))
     if a <= 0.005:
@@ -1984,16 +2036,21 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     _apply_waist_rigid(p, st, _lean_angle(st, P), float(P.get('nod_px') or 0.0))
     p.setOpacity(a)
     dx, dy, scale = st['dx'], st['dy'], st['scale']
+    head_sides = rig.skeleton_head_sides(st['meta'])
     for side in ('left', 'right'):
         A = st['arms'][side]
+        # Same canonical shoulder pivot as rest, typing, mouse and sign; the
+        # shoulders NEVER move for the dizzy / hold-head animation.
         S = (dx + A['shoulder_src'][0] * scale,
              dy + A['shoulder_src'][1] * scale)
-        # Inner-facing mirrored paw: fingers curl toward the head (palm in),
-        # not splayed outward like a raised "hands up" pose.
         inner = st.get('type_skin_inner') or {}
         sk = inner.get(side) or (st.get('type_skin') or {}).get(side) or {}
         tail = float(sk.get('h', 385) - 1 - int((sk.get('meta') or {}).get('wrist_row', 283)))
-        wx, wy, angle = _dizzy_arm_keyframe(side, raise_w, tail=tail)
+        hold_tip = head_sides.get(side, _DIZZY_TIP_SRC[side])
+        wx, wy, angle = _dizzy_arm_keyframe(
+            side, raise_w, tail=tail,
+            rest_tip=A.get('rest_tip_src'), hold_tip=hold_tip,
+            shoulder=A['shoulder_src'])
         ar = math.radians(angle)
         # Fingertip target derived from the keyframed wrist + palm direction.
         tcx = wx + math.sin(ar) * tail
@@ -2001,9 +2058,8 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         T = (dx + tcx * scale, dy + tcy * scale)
         _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=0.0,
                        code=None, angle_deg=angle,
-                       bend_px=-_TYPE_ELBOW_OUT_PX, finger_flex=0.0,
-                       hand_scale=1.0, pin_root=False, skin=sk,
-                       keyframe_bone=False)
+                       finger_flex=0.0, hand_scale=1.0, skin=sk,
+                       keyframe_bone=True)
     p.restore()
 
 

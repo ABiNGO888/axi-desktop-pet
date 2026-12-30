@@ -351,7 +351,14 @@ def _warp_rgba_premult(src: Image.Image, scale: float, tx: float, ty: float) -> 
 
 
 def build_crossed_arms():
-    """Folded arms from the approved reference, fitted to Loonbao's waist."""
+    """Folded arms from the approved reference, fitted to Loonbao's waist.
+
+    The reference art is slightly more orange than Loonbao's butter-yellow
+    body fill (median 253/193/56 vs body 252/203/79). Lift only the yellow
+    fill channels (G +11, B +25) weighted by yellowness/brightness so ink
+    lines, shading and antialias stay intact; the finished pose then matches
+    the body palette instead of looking dark.
+    """
     body = Image.open(IP / 'body.png').convert('RGBA')
     ext = _extract_crossed_ref()
     scale = 1.32
@@ -359,6 +366,14 @@ def build_crossed_arms():
     layer = _warp_rgba_premult(ext, scale, 768.0 - w2 / 2.0, 930.0)
     hm = _head_alpha_mask(body)
     arr = np.array(layer)
+    rgb = arr[..., :3].astype(np.float32)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    w = (np.clip((r - b - 50.0) / 40.0, 0.0, 1.0)
+         * np.clip((r - 150.0) / 60.0, 0.0, 1.0))
+    w *= (arr[..., 3] > 0).astype(np.float32)
+    rgb[..., 1] = np.clip(g + 11.0 * w, 0.0, 255.0)
+    rgb[..., 2] = np.clip(b + 25.0 * w, 0.0, 255.0)
+    arr[..., :3] = np.round(rgb).astype(np.uint8)
     arr[..., 3] = (arr[..., 3].astype(np.float32) * (1.0 - hm)).astype(np.uint8)
     Image.fromarray(arr, 'RGBA').save(IP / 'arms_crossed.png')
 

@@ -192,14 +192,17 @@ class IdleLogicTests(unittest.TestCase):
             self.assertEqual(sum(1 for x in presses if x > 0.79), 1)
             self.assertAlmostEqual(ang, angle, places=5)
             self.assertAlmostEqual(kx, scale)
-        # Shoulder stays natural (not sinking to the white belly at y=1035):
-        # seated at the yellow side band so the root merges into torso fill.
+        # Unified rest-pose skeleton: shoulders sit at the resting arm top
+        # centers (under the head, the natural shoulder joint), shared by
+        # rest, typing, mouse, hold-head and sign layers.
         for side in ('left', 'right'):
             sh = meta['arms'][side]['shoulder']
-            self.assertGreaterEqual(sh[1], 975)
-            self.assertLessEqual(sh[1], 1010)
-        self.assertEqual(meta['arms']['left']['shoulder'][0], 613)
-        self.assertEqual(meta['arms']['right']['shoulder'][0], 926)
+            self.assertEqual(sh, meta['skeleton']['arms'][side]['shoulder'])
+            self.assertEqual(sh, st['arms'][side]['shoulder_src'])
+            self.assertGreaterEqual(sh[1], 935)
+            self.assertLessEqual(sh[1], 955)
+        self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 946])
+        self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 946])
 
     def test_assets_exist_with_three_finger_hand_and_thumb(self):
         base = ROOT / 'assets/ips/loonbao'
@@ -241,6 +244,19 @@ class IdleLogicTests(unittest.TestCase):
         self.assertLess(int(xs.min()), 700)
         self.assertGreater(int(xs.max()), 850)
         self.assertGreater(int(ys.min()), 850)
+        # Folded arms use the same butter-yellow fill as the body (not darker
+        # orange reference tone).
+        ca = np.array(crossed)
+        cm = ((ca[..., 3] > 128) & (ca[..., 0] > 200)
+              & (ca[..., 0].astype(int) - ca[..., 2].astype(int) > 80))
+        body_arr = np.array(Image.open(base / 'body.png').convert('RGBA'))
+        bm = ((body_arr[..., 3] > 128) & (body_arr[..., 0] > 200)
+              & (body_arr[..., 0].astype(int) - body_arr[..., 2].astype(int) > 80))
+        cmed = np.median(ca[cm][:, :3], axis=0)
+        bmed = np.median(body_arr[bm][:, :3], axis=0)
+        for ch in range(3):
+            self.assertLessEqual(abs(float(cmed[ch]) - float(bmed[ch])), 6.0,
+                                 (ch, cmed, bmed))
         for name in ('mouth_whistle.png', 'idea_bulb.png'):
             p = base / 'expr' / name
             self.assertTrue(p.is_file(), name)
@@ -424,6 +440,34 @@ class IdleSceneTests(unittest.TestCase):
         self.assertEqual(a0, 0.0)
         self.assertAlmostEqual(abs(ah), 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
         self.assertAlmostEqual(rh, 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
+
+    def test_dizzy_arms_share_canonical_shoulder_and_straight_rig(self):
+        """Hold-head arms use the same rest-pose shoulder and straight bone rig."""
+        from unittest.mock import patch
+        st = loonbao_ip._assets(315, 386, 255)
+        meta = loonbao_ip._load_meta()
+        dx, dy, scale = st['dx'], st['dy'], st['scale']
+        for u in (0.0, 0.25, 0.5, 0.75, 1.0):
+            seen = []
+            def fake(p, st_, A, side, dx_, dy_, sc_, S, T, **kw):
+                seen.append((side, tuple(S), tuple(T), kw.get('keyframe_bone')))
+            with patch.object(loonbao_ip, '_draw_type_arm', side_effect=fake), \
+                 patch.object(loonbao_ip, '_apply_waist_rigid'):
+                pm = QPixmap(315, 386)
+                p = QPainter(pm)
+                loonbao_ip._draw_dizzy_arms(p, st, 1.0, {'dizzy_raise': u})
+                p.end()
+            self.assertEqual(len(seen), 2)
+            for side, S, T, kb in seen:
+                sh = meta['skeleton']['arms'][side]['shoulder']
+                self.assertEqual(S, (dx + sh[0] * scale, dy + sh[1] * scale))
+                self.assertTrue(kb)  # same shared straight-bone rig as typing/mouse
+            # Outer tip never jumps inward / collapses: sweeping radius grows.
+            for side in ('left', 'right'):
+                S = (dx + meta['skeleton']['arms'][side]['shoulder'][0] * scale,
+                     dy + meta['skeleton']['arms'][side]['shoulder'][1] * scale)
+                T = next(t for s, _, t, _ in seen if s == side)
+                self.assertGreater(math.hypot(T[0] - S[0], T[1] - S[1]), 10.0)
 
     def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
         st = loonbao_ip._assets(315, 386, 255)
