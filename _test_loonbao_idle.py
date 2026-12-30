@@ -359,6 +359,25 @@ class IdleSceneTests(unittest.TestCase):
             self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
             self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
 
+    def test_dizzy_inner_skin_mirrors_paws_toward_head(self):
+        st = loonbao_ip._assets(315, 386, 255)
+        for side in ('left', 'right'):
+            outer = st['type_skin'][side]
+            inner = st['type_skin_inner'][side]
+            self.assertEqual(inner['src'].shape, outer['src'].shape)
+            self.assertTrue(np.array_equal(inner['src'][:, ::-1], outer['src']))
+            w = outer['w']
+            self.assertAlmostEqual(inner['meta']['wrist_center'],
+                                   w - 1 - outer['meta']['wrist_center'], places=4)
+            self.assertEqual(len(inner['meta']['finger_centers']), 3)
+        # Hold angles turn inward: left 158 deg (+22 past up), right 202 deg.
+        _, _, a0 = loonbao_ip._dizzy_arm_keyframe('left', 0.0)
+        _, _, ah = loonbao_ip._dizzy_arm_keyframe('left', 1.0)
+        _, _, rh = loonbao_ip._dizzy_arm_keyframe('right', 1.0)
+        self.assertEqual(a0, 0.0)
+        self.assertAlmostEqual(abs(ah), 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
+        self.assertAlmostEqual(rh, 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
+
     def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
         st = loonbao_ip._assets(315, 386, 255)
         sx0, sy0, sx1, sy1 = 420, 520, 1120, 880

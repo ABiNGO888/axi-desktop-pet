@@ -103,21 +103,29 @@ def _qimage_from_premult(arr: np.ndarray) -> QImage:
                   QImage.Format_RGBA8888_Premultiplied).copy()
 
 
-def _build_type_skin(meta: dict, side: str) -> dict:
+def _build_type_skin(meta: dict, side: str, mirror: bool = False) -> dict:
     """Load the unbroken typing-arm reference texture for Axi-style skinning.
 
     One RGBA texture from shoulder to paw; no cut layers. ``centers`` are the
     measured row centers used to straighten the reference arm along its bone
-    chain at runtime.
+    chain at runtime. ``mirror`` builds the inner-facing hold-head variant:
+    the same paw flipped so the palm curls toward the head instead of outward.
     """
     tv = meta['arms'][side]['variants']['type']
     full = np.array(Image.open(_IP_DIR / tv['file']).convert('RGBA'))
     bx0, by0, bx1, by1 = tv['bbox']
     arr = full[by0:by1, bx0:bx1].copy()
+    if mirror:
+        arr = np.ascontiguousarray(arr[:, ::-1])
     src = rig.premultiply(arr)
     centers = rig.row_centers(src)
     h, w = src.shape[:2]
     wr = int(tv['wrist_row'])
+    wc = float(tv['wrist_center'])
+    fingers = [float(v) for v in tv['finger_centers']]
+    if mirror:
+        wc = (w - 1.0) - wc
+        fingers = sorted((w - 1.0) - v for v in fingers)
     return {
         'src': src,
         'centers': centers,
@@ -127,8 +135,8 @@ def _build_type_skin(meta: dict, side: str) -> dict:
             'w': w,
             'h': h,
             'wrist_row': wr,
-            'wrist_center': float(tv['wrist_center']),
-            'finger_centers': [float(v) for v in tv['finger_centers']],
+            'wrist_center': wc,
+            'finger_centers': fingers,
         },
     }
 
@@ -233,6 +241,8 @@ def _assets(window_w: int, window_h: int, content_w: float) -> dict:
                  'right': _build_arm_texture(meta, 'right')},
         'type_skin': {'left': _build_type_skin(meta, 'left'),
                       'right': _build_type_skin(meta, 'right')},
+        'type_skin_inner': {'left': _build_type_skin(meta, 'left', mirror=True),
+                            'right': _build_type_skin(meta, 'right', mirror=True)},
         'arm_pix': {
             'left': {'rest': full_pm('arm_left'),
                      'mouse': full_pm('arm_left_mouse'),
@@ -992,7 +1002,8 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
                    scale: float, S: tuple, T: tuple, press: float = 0.0,
                    code: str | None = None, angle_deg: float | None = None,
                    bend_px: float | None = None, finger_flex: float = 0.20,
-                   hand_scale: float | None = None, pin_root: bool = True) -> None:
+                   hand_scale: float | None = None, pin_root: bool = True,
+                   skin: dict | None = None) -> None:
     """Draw the reference typing arm as ONE continuous Axi-skinned mesh.
 
     Same pipeline as Axi's ``_draw_skinned_arms`` / ``rig.skin_user_limb``:
@@ -1000,7 +1011,7 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
     flex baked into the hand rows, then a single inverse-resample pass. There
     are no cut layers, so no joint can tear or leave a seam.
     """
-    sk = (st.get('type_skin') or {}).get(side)
+    sk = skin if skin is not None else (st.get('type_skin') or {}).get(side)
     if not sk:
         return
     meta = sk['meta']
@@ -1798,8 +1809,8 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     _draw_loonbao_sign(pet, p, st, front=True)
 
 
-_DIZZY_TIP_SRC = {'left': (470.0, 596.0), 'right': (1066.0, 596.0)}
-_DIZZY_HAND_ANGLE = {'left': 166.0, 'right': 194.0}
+_DIZZY_TIP_SRC = {'left': (482.0, 594.0), 'right': (1054.0, 594.0)}
+_DIZZY_INWARD_DEG = 22.0
 
 
 def _dizzy_arm_keyframe(side, t):
@@ -1808,7 +1819,8 @@ def _dizzy_arm_keyframe(side, t):
     The wrist swings outward around the shoulder while the palm rotates the
     SAME direction (left: via outward-left, right: via outward-right), so the
     palm never folds back over the forearm and the continuous skin mesh cannot
-    crease or streak mid-raise.
+    crease or streak mid-raise. At hold the wrists turn inward so the paws
+    cup the head sides, palms facing inward.
     Returns (wrist_x, wrist_y, angle_deg) in canvas source pixels.
     """
     u = max(0.0, min(1.0, float(t)))
@@ -1816,7 +1828,7 @@ def _dizzy_arm_keyframe(side, t):
     rest_tip = (578.0, 1231.0) if side == 'left' else (965.0, 1230.0)
     hold_tip = _DIZZY_TIP_SRC[side]
     tail = 101.0  # sleeve wrist -> middle fingertip, reference canvas px
-    hold_ang = sign * 194.0  # left -194 (=166), right +194
+    hold_ang = sign * (180.0 + _DIZZY_INWARD_DEG)
     ha_rad = math.radians(hold_ang)
     hold_wrist = (hold_tip[0] - math.sin(ha_rad) * tail,
                   hold_tip[1] - math.cos(ha_rad) * tail)
@@ -1853,7 +1865,10 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         A = st['arms'][side]
         S = (dx + A['shoulder_src'][0] * scale,
              dy + A['shoulder_src'][1] * scale)
-        sk = (st.get('type_skin') or {}).get(side) or {}
+        # Inner-facing mirrored paw: fingers curl toward the head (palm in),
+        # not splayed outward like a raised "hands up" pose.
+        inner = st.get('type_skin_inner') or {}
+        sk = inner.get(side) or (st.get('type_skin') or {}).get(side) or {}
         tail = float(sk.get('h', 385) - 1 - int((sk.get('meta') or {}).get('wrist_row', 283)))
         wx, wy, angle = _dizzy_arm_keyframe(side, raise_w)
         ar = math.radians(angle)
@@ -1864,7 +1879,7 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
         _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=0.0,
                        code=None, angle_deg=angle,
                        bend_px=-_TYPE_ELBOW_OUT_PX, finger_flex=0.0,
-                       hand_scale=1.0, pin_root=False)
+                       hand_scale=1.0, pin_root=False, skin=sk)
     p.restore()
 
 
