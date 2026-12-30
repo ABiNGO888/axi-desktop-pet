@@ -27,6 +27,7 @@ from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QImage,
                            QPainter, QPainterPath, QPen, QPixmap)
 
 import animation_rig as rig
+import arm_keyframe_poses as akp
 import delete_visual
 import loonbao_expression as lbe
 import loonbao_idle as lidle
@@ -1041,6 +1042,16 @@ _TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
 _TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
 _TYPE_SHOULDER_FADE_PX = 9.0  # hide arm root inside yellow torso, fade into view
 
+_TYPE_POSE_LIB = None
+
+
+def _type_pose_library():
+    """Pre-baked smooth-curve whole-arm keyframe node library (shared runtime)."""
+    global _TYPE_POSE_LIB
+    if _TYPE_POSE_LIB is None:
+        _TYPE_POSE_LIB = akp.KeyframePoseLibrary(_IP_DIR / 'poses_type')
+    return _TYPE_POSE_LIB
+
 _BODY_YELLOW_CACHE = None
 
 
@@ -1120,13 +1131,11 @@ def _draw_type_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: flo
                    bend_px: float | None = None, finger_flex: float = 0.20,
                    hand_scale: float | None = None, pin_root: bool = True,
                    skin: dict | None = None, keyframe_bone: bool = True) -> None:
-    """Draw the reference typing arm as one skinned bone chain.
+    """Draw a reference sleeve arm on the shared bone rig (non-keyboard poses).
 
-    Typing (default) uses the shared keyframe two-bone deformation
-    (``rig.keyframe_bone_limb``): straight fixed-shoulder arm bone with no
-    elbow/middle joint, rigid un-enlarged hand bone, finger press flex baked
-    into the hand texture. ``keyframe_bone=False`` keeps the curved rig for
-    the dizzy hold-head pose.
+    Keyboard typing does NOT call this anymore: it draws pre-baked smooth-curve
+    whole-arm nodes from ``poses_type`` (see ``_type_pose_library``). This helper
+    is kept for curved hold-head/dizzy arm poses that need continuous angles.
     """
     sk = skin if skin is not None else (st.get('type_skin') or {}).get(side)
     if not sk:
@@ -1223,8 +1232,9 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     * Mouse: body leans slightly from the waist (hips planted, head rigid);
       the original four-finger hand is kept intact and laid on the moving mouse
       top, only the plain sleeve tube adjusts length between shoulder and wrist.
-    * Typing: original hand reattached to a longer sleeve variant, aimed at
-      the real key target (pet._type_targets) / home-row key.
+    * Typing: pre-baked smooth-curve whole-arm keyframe nodes (poses_type),
+      selected directly by (side, code) and drawn rigidly around the fixed
+      canonical shoulder -- no runtime skinning, crossfade or target chase.
     """
     A = st['arms'][side]
     scale = st['scale']
@@ -1304,6 +1314,10 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     wgt = max(0.0, min(1.0, state.get('w', 0.0)))
 
     if mode == 'mouse':
+        state['x'] += (float(target[0]) - state['x']) * kp
+        state['y'] += (float(target[1]) - state['y']) * kp
+        state['w'] = state.get('w', 0.0) + (1.0 - state.get('w', 0.0)) * rig.ease(20.0, dt)
+        wgt = max(0.0, min(1.0, state.get('w', 0.0)))
         wgt *= max(0.0, min(1.0, mouse_w))
         # target is fixed window coords; undo the rigid upper-body lean
         T = _win_to_local(xf, (state['x'], state['y']))
@@ -1314,21 +1328,18 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         p.restore()
         return
 
-    # Typing (real keystrokes or idle think animation): one unbroken Axi-style
-    # skinned arm from the fixed shoulder to the real key target; finger press
-    # flexes the matching front lobe on the same texture. wgt blends the aim
-    # from the resting fingertip so the arm lifts off naturally.
-    K = _win_to_local(xf, (state['x'], state['y']))
-    K = (rest_win[0] + (K[0] - rest_win[0]) * wgt,
-         rest_win[1] + (K[1] - rest_win[1]) * wgt)
-    dip = 1.8 * press * wgt
-    if dip > 0.005:
-        K = (K[0], K[1] + dip)
-    ang = max(-8.0, min(8.0, (K[0] - S[0]) * 0.18))
-    ox, oy = _type_contact_offset(st, side, type_code, ang, scale)
-    T = (K[0] - ox, K[1] - oy)
-    _draw_type_arm(p, st, A, side, dx, dy, scale, S, T, press=press,
-                   code=type_code, angle_deg=ang)
+    # Typing: pre-baked whole-arm node keyframes (smooth curved elbow, zero
+    # wrist kink, fixed-size paw). Runtime ONLY selects the node for
+    # (hand side, key code) and rigidly rotates that finished image around the
+    # fixed canonical shoulder so the tip meets the live key (compensating body
+    # lean). No real-time skinning, no crossfade, no target-position chase.
+    K_local = _win_to_local(xf, (float(target[0]), float(target[1])))
+    code_use = type_code
+    if not code_use:
+        code_use = 'KeyJ' if side == 'left' else 'KeyF'
+    lib = _type_pose_library()
+    pose = lib.draw(p, side, code_use, dx, dy, scale, K_local, rotation_deg=None)
+    state['last_pose_node'] = (pose or {}).get('code')
     p.restore()
 
 

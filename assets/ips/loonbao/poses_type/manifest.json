@@ -1,0 +1,4340 @@
+{
+ "format": "axi-arm-keyframe-poses-v1",
+ "ip": "loonbao",
+ "sleeve_scale": 0.82,
+ "hand_scale": 0.8,
+ "shoulders": {
+  "left": [
+   591,
+   946
+  ],
+  "right": [
+   948,
+   946
+  ]
+ },
+ "ref_key_src": {
+  "ControlRight": [
+   566.09,
+   1351.04
+  ],
+  "MetaRight": [
+   608.34,
+   1351.04
+  ],
+  "AltRight": [
+   654.81,
+   1351.04
+  ],
+  "Space": [
+   946.32,
+   1351.04
+  ],
+  "AltLeft": [
+   1115.32,
+   1351.04
+  ],
+  "MetaLeft": [
+   1170.24,
+   1351.04
+  ],
+  "ControlLeft": [
+   1229.39,
+   1351.04
+  ],
+  "ShiftRight": [
+   599.89,
+   1381.68
+  ],
+  "Slash": [
+   689.46,
+   1381.68
+  ],
+  "Period": [
+   741.0,
+   1381.68
+  ],
+  "Comma": [
+   790.01,
+   1381.68
+  ],
+  "KeyM": [
+   839.01,
+   1381.68
+  ],
+  "KeyN": [
+   888.02,
+   1381.68
+  ],
+  "KeyB": [
+   937.03,
+   1381.68
+  ],
+  "KeyV": [
+   986.88,
+   1381.68
+  ],
+  "KeyC": [
+   1035.89,
+   1381.68
+  ],
+  "KeyX": [
+   1084.9,
+   1381.68
+  ],
+  "KeyZ": [
+   1134.75,
+   1381.68
+  ],
+  "ShiftLeft": [
+   1214.18,
+   1381.68
+  ],
+  "Enter": [
+   579.61,
+   1414.59
+  ],
+  "Quote": [
+   654.81,
+   1414.59
+  ],
+  "Semicolon": [
+   707.2,
+   1414.59
+  ],
+  "KeyL": [
+   758.74,
+   1414.59
+  ],
+  "KeyK": [
+   809.44,
+   1414.59
+  ],
+  "KeyJ": [
+   860.98,
+   1414.59
+  ],
+  "KeyH": [
+   910.84,
+   1414.59
+  ],
+  "KeyG": [
+   962.38,
+   1414.59
+  ],
+  "KeyF": [
+   1013.08,
+   1414.59
+  ],
+  "KeyD": [
+   1064.62,
+   1414.59
+  ],
+  "KeyS": [
+   1113.63,
+   1414.59
+  ],
+  "KeyA": [
+   1164.33,
+   1414.59
+  ],
+  "CapsLock": [
+   1224.32,
+   1414.59
+  ],
+  "Backslash": [
+   557.64,
+   1445.24
+  ],
+  "BracketRight": [
+   621.86,
+   1445.24
+  ],
+  "BracketLeft": [
+   678.47,
+   1445.24
+  ],
+  "KeyP": [
+   731.7,
+   1445.24
+  ],
+  "KeyO": [
+   786.63,
+   1445.24
+  ],
+  "KeyI": [
+   840.7,
+   1445.24
+  ],
+  "KeyU": [
+   893.09,
+   1445.24
+  ],
+  "KeyY": [
+   947.17,
+   1445.24
+  ],
+  "KeyT": [
+   1000.4,
+   1445.24
+  ],
+  "KeyR": [
+   1052.79,
+   1445.24
+  ],
+  "KeyE": [
+   1105.18,
+   1445.24
+  ],
+  "KeyW": [
+   1159.26,
+   1445.24
+  ],
+  "KeyQ": [
+   1206.57,
+   1445.24
+  ],
+  "Tab": [
+   1255.58,
+   1445.24
+  ],
+  "Backspace": [
+   557.64,
+   1482.69
+  ],
+  "Equal": [
+   632.0,
+   1482.69
+  ],
+  "Minus": [
+   683.54,
+   1482.69
+  ],
+  "Digit0": [
+   736.77,
+   1482.69
+  ],
+  "Digit9": [
+   790.01,
+   1482.69
+  ],
+  "Digit8": [
+   842.39,
+   1482.69
+  ],
+  "Digit7": [
+   897.32,
+   1482.69
+  ],
+  "Digit6": [
+   950.55,
+   1482.69
+  ],
+  "Digit5": [
+   1002.94,
+   1482.69
+  ],
+  "Digit4": [
+   1057.02,
+   1482.69
+  ],
+  "Digit3": [
+   1108.56,
+   1482.69
+  ],
+  "Digit2": [
+   1161.79,
+   1482.69
+  ],
+  "Digit1": [
+   1215.02,
+   1482.69
+  ],
+  "Backquote": [
+   1265.72,
+   1482.69
+  ]
+ },
+ "poses": {
+  "left:AltLeft": {
+   "code": "AltLeft",
+   "side": "left",
+   "file": "arm_left_AltLeft.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    682.0,
+    513.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1124.87,
+    1268.26
+   ],
+   "tip_src": [
+    1115.32,
+    1351.04
+   ],
+   "key_src": [
+    1115.32,
+    1351.04
+   ],
+   "angle_deg": 11.535,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.010123,
+   "end_tangent_deg": 11.535,
+   "wrist_kink_deg": 0.0
+  },
+  "left:AltRight": {
+   "code": "AltRight",
+   "side": "left",
+   "file": "arm_left_AltRight.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    229.0,
+    520.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    678.77,
+    1271.23
+   ],
+   "tip_src": [
+    654.81,
+    1351.04
+   ],
+   "key_src": [
+    654.81,
+    1351.04
+   ],
+   "angle_deg": 1.404,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004286,
+   "end_tangent_deg": 1.404,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Backquote": {
+   "code": "Backquote",
+   "side": "left",
+   "file": "arm_left_Backquote.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    831.0,
+    644.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1271.7,
+    1399.57
+   ],
+   "tip_src": [
+    1265.72,
+    1482.69
+   ],
+   "key_src": [
+    1265.72,
+    1482.69
+   ],
+   "angle_deg": 14.0,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007216,
+   "end_tangent_deg": 14.0,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Backslash": {
+   "code": "Backslash",
+   "side": "left",
+   "file": "arm_left_Backslash.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    134.0,
+    615.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    584.56,
+    1366.38
+   ],
+   "tip_src": [
+    557.64,
+    1445.24
+   ],
+   "key_src": [
+    557.64,
+    1445.24
+   ],
+   "angle_deg": -0.734,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.000726,
+   "end_tangent_deg": -0.734,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Backspace": {
+   "code": "Backspace",
+   "side": "left",
+   "file": "arm_left_Backspace.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    134.0,
+    653.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    584.56,
+    1403.83
+   ],
+   "tip_src": [
+    557.64,
+    1482.69
+   ],
+   "key_src": [
+    557.64,
+    1482.69
+   ],
+   "angle_deg": -0.734,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.000679,
+   "end_tangent_deg": -0.734,
+   "wrist_kink_deg": 0.0
+  },
+  "left:BracketLeft": {
+   "code": "BracketLeft",
+   "side": "left",
+   "file": "arm_left_BracketLeft.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    252.0,
+    614.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    701.71,
+    1365.21
+   ],
+   "tip_src": [
+    678.47,
+    1445.24
+   ],
+   "key_src": [
+    678.47,
+    1445.24
+   ],
+   "angle_deg": 1.924,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003292,
+   "end_tangent_deg": 1.924,
+   "wrist_kink_deg": 0.0
+  },
+  "left:BracketRight": {
+   "code": "BracketRight",
+   "side": "left",
+   "file": "arm_left_BracketRight.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    197.0,
+    614.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    646.83,
+    1365.74
+   ],
+   "tip_src": [
+    621.86,
+    1445.24
+   ],
+   "key_src": [
+    621.86,
+    1445.24
+   ],
+   "angle_deg": 0.679,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002109,
+   "end_tangent_deg": 0.679,
+   "wrist_kink_deg": 0.0
+  },
+  "left:CapsLock": {
+   "code": "CapsLock",
+   "side": "left",
+   "file": "arm_left_CapsLock.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    790.0,
+    576.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1230.4,
+    1331.48
+   ],
+   "tip_src": [
+    1224.32,
+    1414.59
+   ],
+   "key_src": [
+    1224.32,
+    1414.59
+   ],
+   "angle_deg": 13.933,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00848,
+   "end_tangent_deg": 13.933,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Comma": {
+   "code": "Comma",
+   "side": "left",
+   "file": "arm_left_Comma.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    362.0,
+    549.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    809.8,
+    1300.73
+   ],
+   "tip_src": [
+    790.01,
+    1381.68
+   ],
+   "key_src": [
+    790.01,
+    1381.68
+   ],
+   "angle_deg": 4.378,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00686,
+   "end_tangent_deg": 4.378,
+   "wrist_kink_deg": 0.0
+  },
+  "left:ControlLeft": {
+   "code": "ControlLeft",
+   "side": "left",
+   "file": "arm_left_ControlLeft.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    795.0,
+    512.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1235.37,
+    1267.92
+   ],
+   "tip_src": [
+    1229.39,
+    1351.04
+   ],
+   "key_src": [
+    1229.39,
+    1351.04
+   ],
+   "angle_deg": 14.0,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009963,
+   "end_tangent_deg": 14.0,
+   "wrist_kink_deg": 0.0
+  },
+  "left:ControlRight": {
+   "code": "ControlRight",
+   "side": "left",
+   "file": "arm_left_ControlRight.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    142.0,
+    521.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    592.76,
+    1272.09
+   ],
+   "tip_src": [
+    566.09,
+    1351.04
+   ],
+   "key_src": [
+    566.09,
+    1351.04
+   ],
+   "angle_deg": -0.548,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001168,
+   "end_tangent_deg": -0.548,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit0": {
+   "code": "Digit0",
+   "side": "left",
+   "file": "arm_left_Digit0.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    310.0,
+    650.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    758.21,
+    1402.16
+   ],
+   "tip_src": [
+    736.77,
+    1482.69
+   ],
+   "key_src": [
+    736.77,
+    1482.69
+   ],
+   "angle_deg": 3.207,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003803,
+   "end_tangent_deg": 3.207,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit1": {
+   "code": "Digit1",
+   "side": "left",
+   "file": "arm_left_Digit1.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    780.0,
+    644.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1221.4,
+    1399.6
+   ],
+   "tip_src": [
+    1215.02,
+    1482.69
+   ],
+   "key_src": [
+    1215.02,
+    1482.69
+   ],
+   "angle_deg": 13.728,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007165,
+   "end_tangent_deg": 13.728,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit2": {
+   "code": "Digit2",
+   "side": "left",
+   "file": "arm_left_Digit2.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    728.0,
+    645.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1169.86,
+    1399.75
+   ],
+   "tip_src": [
+    1161.79,
+    1482.69
+   ],
+   "key_src": [
+    1161.79,
+    1482.69
+   ],
+   "angle_deg": 12.557,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007089,
+   "end_tangent_deg": 12.557,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit3": {
+   "code": "Digit3",
+   "side": "left",
+   "file": "arm_left_Digit3.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    676.0,
+    645.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1118.33,
+    1399.93
+   ],
+   "tip_src": [
+    1108.56,
+    1482.69
+   ],
+   "key_src": [
+    1108.56,
+    1482.69
+   ],
+   "angle_deg": 11.386,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006966,
+   "end_tangent_deg": 11.386,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit4": {
+   "code": "Digit4",
+   "side": "left",
+   "file": "arm_left_Digit4.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    625.0,
+    646.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1068.42,
+    1400.14
+   ],
+   "tip_src": [
+    1057.02,
+    1482.69
+   ],
+   "key_src": [
+    1057.02,
+    1482.69
+   ],
+   "angle_deg": 10.252,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006792,
+   "end_tangent_deg": 10.252,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit5": {
+   "code": "Digit5",
+   "side": "left",
+   "file": "arm_left_Digit5.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    572.0,
+    647.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1016.05,
+    1400.4
+   ],
+   "tip_src": [
+    1002.94,
+    1482.69
+   ],
+   "key_src": [
+    1002.94,
+    1482.69
+   ],
+   "angle_deg": 9.063,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00654,
+   "end_tangent_deg": 9.063,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit6": {
+   "code": "Digit6",
+   "side": "left",
+   "file": "arm_left_Digit6.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    445.0,
+    658.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    890.83,
+    1411.03
+   ],
+   "tip_src": [
+    950.55,
+    1482.69
+   ],
+   "key_src": [
+    950.55,
+    1482.69
+   ],
+   "angle_deg": 7.91,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005297,
+   "end_tangent_deg": 7.91,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit7": {
+   "code": "Digit7",
+   "side": "left",
+   "file": "arm_left_Digit7.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    392.0,
+    657.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    839.08,
+    1409.82
+   ],
+   "tip_src": [
+    897.32,
+    1482.69
+   ],
+   "key_src": [
+    897.32,
+    1482.69
+   ],
+   "angle_deg": 6.739,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004738,
+   "end_tangent_deg": 6.739,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit8": {
+   "code": "Digit8",
+   "side": "left",
+   "file": "arm_left_Digit8.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    373.0,
+    653.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    820.73,
+    1405.22
+   ],
+   "tip_src": [
+    842.39,
+    1482.69
+   ],
+   "key_src": [
+    842.39,
+    1482.69
+   ],
+   "angle_deg": 5.531,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004619,
+   "end_tangent_deg": 5.531,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Digit9": {
+   "code": "Digit9",
+   "side": "left",
+   "file": "arm_left_Digit9.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    322.0,
+    653.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    769.92,
+    1404.8
+   ],
+   "tip_src": [
+    790.01,
+    1482.69
+   ],
+   "key_src": [
+    790.01,
+    1482.69
+   ],
+   "angle_deg": 4.378,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003904,
+   "end_tangent_deg": 4.378,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Enter": {
+   "code": "Enter",
+   "side": "left",
+   "file": "arm_left_Enter.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    155.0,
+    584.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    605.87,
+    1335.5
+   ],
+   "tip_src": [
+    579.61,
+    1414.59
+   ],
+   "key_src": [
+    579.61,
+    1414.59
+   ],
+   "angle_deg": -0.251,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001313,
+   "end_tangent_deg": -0.251,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Equal": {
+   "code": "Equal",
+   "side": "left",
+   "file": "arm_left_Equal.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    207.0,
+    652.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    656.66,
+    1403.09
+   ],
+   "tip_src": [
+    632.0,
+    1482.69
+   ],
+   "key_src": [
+    632.0,
+    1482.69
+   ],
+   "angle_deg": 0.902,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002029,
+   "end_tangent_deg": 0.902,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyA": {
+   "code": "KeyA",
+   "side": "left",
+   "file": "arm_left_KeyA.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    731.0,
+    576.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1172.32,
+    1331.64
+   ],
+   "tip_src": [
+    1164.33,
+    1414.59
+   ],
+   "key_src": [
+    1164.33,
+    1414.59
+   ],
+   "angle_deg": 12.613,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008474,
+   "end_tangent_deg": 12.613,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyB": {
+   "code": "KeyB",
+   "side": "left",
+   "file": "arm_left_KeyB.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    506.0,
+    547.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    952.22,
+    1299.75
+   ],
+   "tip_src": [
+    937.03,
+    1381.68
+   ],
+   "key_src": [
+    937.03,
+    1381.68
+   ],
+   "angle_deg": 7.613,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008631,
+   "end_tangent_deg": 7.613,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyC": {
+   "code": "KeyC",
+   "side": "left",
+   "file": "arm_left_KeyC.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    604.0,
+    545.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1047.96,
+    1299.23
+   ],
+   "tip_src": [
+    1035.89,
+    1381.68
+   ],
+   "key_src": [
+    1035.89,
+    1381.68
+   ],
+   "angle_deg": 9.788,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009116,
+   "end_tangent_deg": 9.788,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyD": {
+   "code": "KeyD",
+   "side": "left",
+   "file": "arm_left_KeyD.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    633.0,
+    578.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1075.78,
+    1332.01
+   ],
+   "tip_src": [
+    1064.62,
+    1414.59
+   ],
+   "key_src": [
+    1064.62,
+    1414.59
+   ],
+   "angle_deg": 10.42,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008312,
+   "end_tangent_deg": 10.42,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyE": {
+   "code": "KeyE",
+   "side": "left",
+   "file": "arm_left_KeyE.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    673.0,
+    608.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1115.05,
+    1362.5
+   ],
+   "tip_src": [
+    1105.18,
+    1445.24
+   ],
+   "key_src": [
+    1105.18,
+    1445.24
+   ],
+   "angle_deg": 11.312,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007709,
+   "end_tangent_deg": 11.312,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyF": {
+   "code": "KeyF",
+   "side": "left",
+   "file": "arm_left_KeyF.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    582.0,
+    578.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1025.87,
+    1332.25
+   ],
+   "tip_src": [
+    1013.08,
+    1414.59
+   ],
+   "key_src": [
+    1013.08,
+    1414.59
+   ],
+   "angle_deg": 9.286,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008127,
+   "end_tangent_deg": 9.286,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyG": {
+   "code": "KeyG",
+   "side": "left",
+   "file": "arm_left_KeyG.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    531.0,
+    579.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    976.77,
+    1332.51
+   ],
+   "tip_src": [
+    962.38,
+    1414.59
+   ],
+   "key_src": [
+    962.38,
+    1414.59
+   ],
+   "angle_deg": 8.17,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007854,
+   "end_tangent_deg": 8.17,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyH": {
+   "code": "KeyH",
+   "side": "left",
+   "file": "arm_left_KeyH.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    406.0,
+    589.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    852.22,
+    1342.02
+   ],
+   "tip_src": [
+    910.84,
+    1414.59
+   ],
+   "key_src": [
+    910.84,
+    1414.59
+   ],
+   "angle_deg": 7.036,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006309,
+   "end_tangent_deg": 7.036,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyI": {
+   "code": "KeyI",
+   "side": "left",
+   "file": "arm_left_KeyI.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    372.0,
+    615.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    819.09,
+    1367.75
+   ],
+   "tip_src": [
+    840.7,
+    1445.24
+   ],
+   "key_src": [
+    840.7,
+    1445.24
+   ],
+   "angle_deg": 5.493,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005291,
+   "end_tangent_deg": 5.493,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyJ": {
+   "code": "KeyJ",
+   "side": "left",
+   "file": "arm_left_KeyJ.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    356.0,
+    588.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    803.76,
+    1340.92
+   ],
+   "tip_src": [
+    860.98,
+    1414.59
+   ],
+   "key_src": [
+    860.98,
+    1414.59
+   ],
+   "angle_deg": 5.94,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005595,
+   "end_tangent_deg": 5.94,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyK": {
+   "code": "KeyK",
+   "side": "left",
+   "file": "arm_left_KeyK.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    341.0,
+    585.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    788.77,
+    1336.85
+   ],
+   "tip_src": [
+    809.44,
+    1414.59
+   ],
+   "key_src": [
+    809.44,
+    1414.59
+   ],
+   "angle_deg": 4.806,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005468,
+   "end_tangent_deg": 4.806,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyL": {
+   "code": "KeyL",
+   "side": "left",
+   "file": "arm_left_KeyL.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    291.0,
+    584.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    739.58,
+    1336.46
+   ],
+   "tip_src": [
+    758.74,
+    1414.59
+   ],
+   "key_src": [
+    758.74,
+    1414.59
+   ],
+   "angle_deg": 3.69,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004508,
+   "end_tangent_deg": 3.69,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyM": {
+   "code": "KeyM",
+   "side": "left",
+   "file": "arm_left_KeyM.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    335.0,
+    555.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    782.41,
+    1307.53
+   ],
+   "tip_src": [
+    839.01,
+    1381.68
+   ],
+   "key_src": [
+    839.01,
+    1381.68
+   ],
+   "angle_deg": 5.456,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006039,
+   "end_tangent_deg": 5.456,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyN": {
+   "code": "KeyN",
+   "side": "left",
+   "file": "arm_left_KeyN.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    383.0,
+    556.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    830.04,
+    1308.6
+   ],
+   "tip_src": [
+    888.02,
+    1381.68
+   ],
+   "key_src": [
+    888.02,
+    1381.68
+   ],
+   "angle_deg": 6.534,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006885,
+   "end_tangent_deg": 6.534,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyO": {
+   "code": "KeyO",
+   "side": "left",
+   "file": "arm_left_KeyO.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    319.0,
+    615.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    766.64,
+    1367.32
+   ],
+   "tip_src": [
+    786.63,
+    1445.24
+   ],
+   "key_src": [
+    786.63,
+    1445.24
+   ],
+   "angle_deg": 4.304,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004454,
+   "end_tangent_deg": 4.304,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyP": {
+   "code": "KeyP",
+   "side": "left",
+   "file": "arm_left_KeyP.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    305.0,
+    613.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    753.3,
+    1364.76
+   ],
+   "tip_src": [
+    731.7,
+    1445.24
+   ],
+   "key_src": [
+    731.7,
+    1445.24
+   ],
+   "angle_deg": 3.095,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004306,
+   "end_tangent_deg": 3.095,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyQ": {
+   "code": "KeyQ",
+   "side": "left",
+   "file": "arm_left_KeyQ.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    772.0,
+    606.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1213.22,
+    1362.17
+   ],
+   "tip_src": [
+    1206.57,
+    1445.24
+   ],
+   "key_src": [
+    1206.57,
+    1445.24
+   ],
+   "angle_deg": 13.543,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007851,
+   "end_tangent_deg": 13.543,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyR": {
+   "code": "KeyR",
+   "side": "left",
+   "file": "arm_left_KeyR.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    621.0,
+    608.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1064.33,
+    1362.71
+   ],
+   "tip_src": [
+    1052.79,
+    1445.24
+   ],
+   "key_src": [
+    1052.79,
+    1445.24
+   ],
+   "angle_deg": 10.159,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007552,
+   "end_tangent_deg": 10.159,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyS": {
+   "code": "KeyS",
+   "side": "left",
+   "file": "arm_left_KeyS.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    681.0,
+    577.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1123.23,
+    1331.81
+   ],
+   "tip_src": [
+    1113.63,
+    1414.59
+   ],
+   "key_src": [
+    1113.63,
+    1414.59
+   ],
+   "angle_deg": 11.498,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00842,
+   "end_tangent_deg": 11.498,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyT": {
+   "code": "KeyT",
+   "side": "left",
+   "file": "arm_left_KeyT.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    569.0,
+    609.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1013.59,
+    1362.96
+   ],
+   "tip_src": [
+    1000.4,
+    1445.24
+   ],
+   "key_src": [
+    1000.4,
+    1445.24
+   ],
+   "angle_deg": 9.007,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007319,
+   "end_tangent_deg": 9.007,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyU": {
+   "code": "KeyU",
+   "side": "left",
+   "file": "arm_left_KeyU.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    388.0,
+    619.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    834.97,
+    1372.28
+   ],
+   "tip_src": [
+    893.09,
+    1445.24
+   ],
+   "key_src": [
+    893.09,
+    1445.24
+   ],
+   "angle_deg": 6.646,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005385,
+   "end_tangent_deg": 6.646,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyV": {
+   "code": "KeyV",
+   "side": "left",
+   "file": "arm_left_KeyV.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    555.0,
+    546.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1000.5,
+    1299.47
+   ],
+   "tip_src": [
+    986.88,
+    1381.68
+   ],
+   "key_src": [
+    986.88,
+    1381.68
+   ],
+   "angle_deg": 8.709,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008929,
+   "end_tangent_deg": 8.709,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyW": {
+   "code": "KeyW",
+   "side": "left",
+   "file": "arm_left_KeyW.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    726.0,
+    607.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1167.41,
+    1362.31
+   ],
+   "tip_src": [
+    1159.26,
+    1445.24
+   ],
+   "key_src": [
+    1159.26,
+    1445.24
+   ],
+   "angle_deg": 12.502,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007807,
+   "end_tangent_deg": 12.502,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyX": {
+   "code": "KeyX",
+   "side": "left",
+   "file": "arm_left_KeyX.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    653.0,
+    544.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1095.42,
+    1299.02
+   ],
+   "tip_src": [
+    1084.9,
+    1381.68
+   ],
+   "key_src": [
+    1084.9,
+    1381.68
+   ],
+   "angle_deg": 10.866,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009222,
+   "end_tangent_deg": 10.866,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyY": {
+   "code": "KeyY",
+   "side": "left",
+   "file": "arm_left_KeyY.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    441.0,
+    620.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    887.54,
+    1373.5
+   ],
+   "tip_src": [
+    947.17,
+    1445.24
+   ],
+   "key_src": [
+    947.17,
+    1445.24
+   ],
+   "angle_deg": 7.836,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006009,
+   "end_tangent_deg": 7.836,
+   "wrist_kink_deg": 0.0
+  },
+  "left:KeyZ": {
+   "code": "KeyZ",
+   "side": "left",
+   "file": "arm_left_KeyZ.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    702.0,
+    544.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1143.68,
+    1298.83
+   ],
+   "tip_src": [
+    1134.75,
+    1381.68
+   ],
+   "key_src": [
+    1134.75,
+    1381.68
+   ],
+   "angle_deg": 11.962,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009263,
+   "end_tangent_deg": 11.962,
+   "wrist_kink_deg": 0.0
+  },
+  "left:MetaLeft": {
+   "code": "MetaLeft",
+   "side": "left",
+   "file": "arm_left_MetaLeft.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    736.0,
+    513.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1178.04,
+    1268.08
+   ],
+   "tip_src": [
+    1170.24,
+    1351.04
+   ],
+   "key_src": [
+    1170.24,
+    1351.04
+   ],
+   "angle_deg": 12.743,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.010071,
+   "end_tangent_deg": 12.743,
+   "wrist_kink_deg": 0.0
+  },
+  "left:MetaRight": {
+   "code": "MetaRight",
+   "side": "left",
+   "file": "arm_left_MetaRight.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    184.0,
+    520.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    633.72,
+    1271.67
+   ],
+   "tip_src": [
+    608.34,
+    1351.04
+   ],
+   "key_src": [
+    608.34,
+    1351.04
+   ],
+   "angle_deg": 0.381,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002679,
+   "end_tangent_deg": 0.381,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Minus": {
+   "code": "Minus",
+   "side": "left",
+   "file": "arm_left_Minus.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    257.0,
+    651.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    706.62,
+    1402.62
+   ],
+   "tip_src": [
+    683.54,
+    1482.69
+   ],
+   "key_src": [
+    683.54,
+    1482.69
+   ],
+   "angle_deg": 2.036,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002937,
+   "end_tangent_deg": 2.036,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Period": {
+   "code": "Period",
+   "side": "left",
+   "file": "arm_left_Period.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    314.0,
+    549.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    762.31,
+    1301.12
+   ],
+   "tip_src": [
+    741.0,
+    1381.68
+   ],
+   "key_src": [
+    741.0,
+    1381.68
+   ],
+   "angle_deg": 3.3,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005877,
+   "end_tangent_deg": 3.3,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Quote": {
+   "code": "Quote",
+   "side": "left",
+   "file": "arm_left_Quote.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    229.0,
+    583.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    678.77,
+    1334.78
+   ],
+   "tip_src": [
+    654.81,
+    1414.59
+   ],
+   "key_src": [
+    654.81,
+    1414.59
+   ],
+   "angle_deg": 1.404,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003185,
+   "end_tangent_deg": 1.404,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Semicolon": {
+   "code": "Semicolon",
+   "side": "left",
+   "file": "arm_left_Semicolon.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    281.0,
+    583.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    729.55,
+    1334.31
+   ],
+   "tip_src": [
+    707.2,
+    1414.59
+   ],
+   "key_src": [
+    707.2,
+    1414.59
+   ],
+   "angle_deg": 2.556,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004382,
+   "end_tangent_deg": 2.556,
+   "wrist_kink_deg": 0.0
+  },
+  "left:ShiftLeft": {
+   "code": "ShiftLeft",
+   "side": "left",
+   "file": "arm_left_ShiftLeft.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    780.0,
+    543.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1220.58,
+    1298.6
+   ],
+   "tip_src": [
+    1214.18,
+    1381.68
+   ],
+   "key_src": [
+    1214.18,
+    1381.68
+   ],
+   "angle_deg": 13.71,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009229,
+   "end_tangent_deg": 13.71,
+   "wrist_kink_deg": 0.0
+  },
+  "left:ShiftRight": {
+   "code": "ShiftRight",
+   "side": "left",
+   "file": "arm_left_ShiftRight.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    175.0,
+    551.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    625.53,
+    1302.39
+   ],
+   "tip_src": [
+    599.89,
+    1381.68
+   ],
+   "key_src": [
+    599.89,
+    1381.68
+   ],
+   "angle_deg": 0.196,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002079,
+   "end_tangent_deg": 0.196,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Slash": {
+   "code": "Slash",
+   "side": "left",
+   "file": "arm_left_Slash.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    263.0,
+    550.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    712.36,
+    1301.56
+   ],
+   "tip_src": [
+    689.46,
+    1381.68
+   ],
+   "key_src": [
+    689.46,
+    1381.68
+   ],
+   "angle_deg": 2.166,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004632,
+   "end_tangent_deg": 2.166,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Space": {
+   "code": "Space",
+   "side": "left",
+   "file": "arm_left_Space.png",
+   "rect_src": [
+    522.0,
+    836.0,
+    441.0,
+    526.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    886.72,
+    1279.28
+   ],
+   "tip_src": [
+    946.32,
+    1351.04
+   ],
+   "key_src": [
+    946.32,
+    1351.04
+   ],
+   "angle_deg": 7.817,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008657,
+   "end_tangent_deg": 7.817,
+   "wrist_kink_deg": 0.0
+  },
+  "left:Tab": {
+   "code": "Tab",
+   "side": "left",
+   "file": "arm_left_Tab.png",
+   "rect_src": [
+    521.0,
+    836.0,
+    821.0,
+    606.0
+   ],
+   "shoulder_src": [
+    591.0,
+    946.0
+   ],
+   "wrist_src": [
+    1261.56,
+    1362.12
+   ],
+   "tip_src": [
+    1255.58,
+    1445.24
+   ],
+   "key_src": [
+    1255.58,
+    1445.24
+   ],
+   "angle_deg": 14.0,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007871,
+   "end_tangent_deg": 14.0,
+   "wrist_kink_deg": 0.0
+  },
+  "right:AltLeft": {
+   "code": "AltLeft",
+   "side": "right",
+   "file": "arm_right_AltLeft.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    230.0,
+    524.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1084.42,
+    1273.66
+   ],
+   "tip_src": [
+    1115.32,
+    1351.04
+   ],
+   "key_src": [
+    1115.32,
+    1351.04
+   ],
+   "angle_deg": 3.681,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003709,
+   "end_tangent_deg": 3.681,
+   "wrist_kink_deg": 0.0
+  },
+  "right:AltRight": {
+   "code": "AltRight",
+   "side": "right",
+   "file": "arm_right_AltRight.png",
+   "rect_src": [
+    563.0,
+    836.0,
+    454.0,
+    517.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    638.01,
+    1269.44
+   ],
+   "tip_src": [
+    654.81,
+    1351.04
+   ],
+   "key_src": [
+    654.81,
+    1351.04
+   ],
+   "angle_deg": -6.45,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00923,
+   "end_tangent_deg": -6.45,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Backquote": {
+   "code": "Backquote",
+   "side": "right",
+   "file": "arm_right_Backquote.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    378.0,
+    658.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1230.41,
+    1407.23
+   ],
+   "tip_src": [
+    1265.72,
+    1482.69
+   ],
+   "key_src": [
+    1265.72,
+    1482.69
+   ],
+   "angle_deg": 6.99,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003482,
+   "end_tangent_deg": 6.99,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Backslash": {
+   "code": "Backslash",
+   "side": "right",
+   "file": "arm_right_Backslash.png",
+   "rect_src": [
+    467.0,
+    836.0,
+    550.0,
+    609.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    543.89,
+    1363.07
+   ],
+   "tip_src": [
+    557.64,
+    1445.24
+   ],
+   "key_src": [
+    557.64,
+    1445.24
+   ],
+   "angle_deg": -8.588,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007212,
+   "end_tangent_deg": -8.588,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Backspace": {
+   "code": "Backspace",
+   "side": "right",
+   "file": "arm_right_Backspace.png",
+   "rect_src": [
+    467.0,
+    836.0,
+    550.0,
+    647.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    543.89,
+    1400.52
+   ],
+   "tip_src": [
+    557.64,
+    1482.69
+   ],
+   "key_src": [
+    557.64,
+    1482.69
+   ],
+   "angle_deg": -8.588,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006417,
+   "end_tangent_deg": -8.588,
+   "wrist_kink_deg": 0.0
+  },
+  "right:BracketLeft": {
+   "code": "BracketLeft",
+   "side": "right",
+   "file": "arm_right_BracketLeft.png",
+   "rect_src": [
+    586.0,
+    836.0,
+    431.0,
+    611.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    660.93,
+    1363.79
+   ],
+   "tip_src": [
+    678.47,
+    1445.24
+   ],
+   "key_src": [
+    678.47,
+    1445.24
+   ],
+   "angle_deg": -5.93,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006195,
+   "end_tangent_deg": -5.93,
+   "wrist_kink_deg": 0.0
+  },
+  "right:BracketRight": {
+   "code": "BracketRight",
+   "side": "right",
+   "file": "arm_right_BracketRight.png",
+   "rect_src": [
+    531.0,
+    836.0,
+    486.0,
+    610.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    606.09,
+    1363.43
+   ],
+   "tip_src": [
+    621.86,
+    1445.24
+   ],
+   "key_src": [
+    621.86,
+    1445.24
+   ],
+   "angle_deg": -7.175,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006756,
+   "end_tangent_deg": -7.175,
+   "wrist_kink_deg": 0.0
+  },
+  "right:CapsLock": {
+   "code": "CapsLock",
+   "side": "right",
+   "file": "arm_right_CapsLock.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    337.0,
+    589.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1190.21,
+    1338.57
+   ],
+   "tip_src": [
+    1224.32,
+    1414.59
+   ],
+   "key_src": [
+    1224.32,
+    1414.59
+   ],
+   "angle_deg": 6.079,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004192,
+   "end_tangent_deg": 6.079,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Comma": {
+   "code": "Comma",
+   "side": "right",
+   "file": "arm_right_Comma.png",
+   "rect_src": [
+    695.0,
+    836.0,
+    322.0,
+    549.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    769.0,
+    1301.06
+   ],
+   "tip_src": [
+    790.01,
+    1381.68
+   ],
+   "key_src": [
+    790.01,
+    1381.68
+   ],
+   "angle_deg": -3.476,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00605,
+   "end_tangent_deg": -3.476,
+   "wrist_kink_deg": 0.0
+  },
+  "right:ControlLeft": {
+   "code": "ControlLeft",
+   "side": "right",
+   "file": "arm_right_ControlLeft.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    342.0,
+    526.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1195.14,
+    1275.09
+   ],
+   "tip_src": [
+    1229.39,
+    1351.04
+   ],
+   "key_src": [
+    1229.39,
+    1351.04
+   ],
+   "angle_deg": 6.191,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005683,
+   "end_tangent_deg": 6.191,
+   "wrist_kink_deg": 0.0
+  },
+  "right:ControlRight": {
+   "code": "ControlRight",
+   "side": "right",
+   "file": "arm_right_ControlRight.png",
+   "rect_src": [
+    476.0,
+    836.0,
+    541.0,
+    515.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    552.08,
+    1268.91
+   ],
+   "tip_src": [
+    566.09,
+    1351.04
+   ],
+   "key_src": [
+    566.09,
+    1351.04
+   ],
+   "angle_deg": -8.402,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009868,
+   "end_tangent_deg": -8.402,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit0": {
+   "code": "Digit0",
+   "side": "right",
+   "file": "arm_right_Digit0.png",
+   "rect_src": [
+    643.0,
+    836.0,
+    374.0,
+    649.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    717.41,
+    1401.65
+   ],
+   "tip_src": [
+    736.77,
+    1482.69
+   ],
+   "key_src": [
+    736.77,
+    1482.69
+   ],
+   "angle_deg": -4.647,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004732,
+   "end_tangent_deg": -4.647,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit1": {
+   "code": "Digit1",
+   "side": "right",
+   "file": "arm_right_Digit1.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    328.0,
+    657.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1181.19,
+    1406.55
+   ],
+   "tip_src": [
+    1215.02,
+    1482.69
+   ],
+   "key_src": [
+    1215.02,
+    1482.69
+   ],
+   "angle_deg": 5.874,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003031,
+   "end_tangent_deg": 5.874,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit2": {
+   "code": "Digit2",
+   "side": "right",
+   "file": "arm_right_Digit2.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    315.0,
+    653.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1169.38,
+    1402.6
+   ],
+   "tip_src": [
+    1161.79,
+    1482.69
+   ],
+   "key_src": [
+    1161.79,
+    1482.69
+   ],
+   "angle_deg": 4.703,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003053,
+   "end_tangent_deg": 4.703,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit3": {
+   "code": "Digit3",
+   "side": "right",
+   "file": "arm_right_Digit3.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    262.0,
+    653.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1117.79,
+    1402.77
+   ],
+   "tip_src": [
+    1108.56,
+    1482.69
+   ],
+   "key_src": [
+    1108.56,
+    1482.69
+   ],
+   "angle_deg": 3.532,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002415,
+   "end_tangent_deg": 3.532,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit4": {
+   "code": "Digit4",
+   "side": "right",
+   "file": "arm_right_Digit4.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    248.0,
+    651.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1103.0,
+    1401.49
+   ],
+   "tip_src": [
+    1057.02,
+    1482.69
+   ],
+   "key_src": [
+    1057.02,
+    1482.69
+   ],
+   "angle_deg": 2.398,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00231,
+   "end_tangent_deg": 2.398,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit5": {
+   "code": "Digit5",
+   "side": "right",
+   "file": "arm_right_Digit5.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    194.0,
+    652.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1050.59,
+    1402.47
+   ],
+   "tip_src": [
+    1002.94,
+    1482.69
+   ],
+   "key_src": [
+    1002.94,
+    1482.69
+   ],
+   "angle_deg": 1.209,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001507,
+   "end_tangent_deg": 1.209,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit6": {
+   "code": "Digit6",
+   "side": "right",
+   "file": "arm_right_Digit6.png",
+   "rect_src": [
+    853.0,
+    836.0,
+    164.0,
+    652.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    924.61,
+    1403.52
+   ],
+   "tip_src": [
+    950.55,
+    1482.69
+   ],
+   "key_src": [
+    950.55,
+    1482.69
+   ],
+   "angle_deg": 0.056,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001234,
+   "end_tangent_deg": 0.056,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit7": {
+   "code": "Digit7",
+   "side": "right",
+   "file": "arm_right_Digit7.png",
+   "rect_src": [
+    801.0,
+    836.0,
+    216.0,
+    652.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    873.0,
+    1403.0
+   ],
+   "tip_src": [
+    897.32,
+    1482.69
+   ],
+   "key_src": [
+    897.32,
+    1482.69
+   ],
+   "angle_deg": -1.115,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002202,
+   "end_tangent_deg": -1.115,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit8": {
+   "code": "Digit8",
+   "side": "right",
+   "file": "arm_right_Digit8.png",
+   "rect_src": [
+    747.0,
+    836.0,
+    270.0,
+    651.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    819.76,
+    1402.51
+   ],
+   "tip_src": [
+    842.39,
+    1482.69
+   ],
+   "key_src": [
+    842.39,
+    1482.69
+   ],
+   "angle_deg": -2.323,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003157,
+   "end_tangent_deg": -2.323,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Digit9": {
+   "code": "Digit9",
+   "side": "right",
+   "file": "arm_right_Digit9.png",
+   "rect_src": [
+    695.0,
+    836.0,
+    322.0,
+    650.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    769.0,
+    1402.07
+   ],
+   "tip_src": [
+    790.01,
+    1482.69
+   ],
+   "key_src": [
+    790.01,
+    1482.69
+   ],
+   "angle_deg": -3.476,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003988,
+   "end_tangent_deg": -3.476,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Enter": {
+   "code": "Enter",
+   "side": "right",
+   "file": "arm_right_Enter.png",
+   "rect_src": [
+    489.0,
+    836.0,
+    528.0,
+    579.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    565.17,
+    1332.53
+   ],
+   "tip_src": [
+    579.61,
+    1414.59
+   ],
+   "key_src": [
+    579.61,
+    1414.59
+   ],
+   "angle_deg": -8.105,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007834,
+   "end_tangent_deg": -8.105,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Equal": {
+   "code": "Equal",
+   "side": "right",
+   "file": "arm_right_Equal.png",
+   "rect_src": [
+    541.0,
+    836.0,
+    476.0,
+    648.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    615.91,
+    1400.94
+   ],
+   "tip_src": [
+    632.0,
+    1482.69
+   ],
+   "key_src": [
+    632.0,
+    1482.69
+   ],
+   "angle_deg": -6.952,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005868,
+   "end_tangent_deg": -6.952,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyA": {
+   "code": "KeyA",
+   "side": "right",
+   "file": "arm_right_KeyA.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    279.0,
+    588.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1131.98,
+    1337.81
+   ],
+   "tip_src": [
+    1164.33,
+    1414.59
+   ],
+   "key_src": [
+    1164.33,
+    1414.59
+   ],
+   "angle_deg": 4.759,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00341,
+   "end_tangent_deg": 4.759,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyB": {
+   "code": "KeyB",
+   "side": "right",
+   "file": "arm_right_KeyB.png",
+   "rect_src": [
+    903.0,
+    836.0,
+    131.0,
+    551.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    986.7,
+    1302.69
+   ],
+   "tip_src": [
+    937.03,
+    1381.68
+   ],
+   "key_src": [
+    937.03,
+    1381.68
+   ],
+   "angle_deg": -0.241,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.000845,
+   "end_tangent_deg": -0.241,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyC": {
+   "code": "KeyC",
+   "side": "right",
+   "file": "arm_right_KeyC.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    192.0,
+    551.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1047.35,
+    1302.05
+   ],
+   "tip_src": [
+    1035.89,
+    1381.68
+   ],
+   "key_src": [
+    1035.89,
+    1381.68
+   ],
+   "angle_deg": 1.934,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002368,
+   "end_tangent_deg": 1.934,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyD": {
+   "code": "KeyD",
+   "side": "right",
+   "file": "arm_right_KeyD.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    220.0,
+    584.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1075.2,
+    1334.84
+   ],
+   "tip_src": [
+    1064.62,
+    1414.59
+   ],
+   "key_src": [
+    1064.62,
+    1414.59
+   ],
+   "angle_deg": 2.566,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002543,
+   "end_tangent_deg": 2.566,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyE": {
+   "code": "KeyE",
+   "side": "right",
+   "file": "arm_right_KeyE.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    260.0,
+    615.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1114.51,
+    1365.33
+   ],
+   "tip_src": [
+    1105.18,
+    1445.24
+   ],
+   "key_src": [
+    1105.18,
+    1445.24
+   ],
+   "angle_deg": 3.458,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002825,
+   "end_tangent_deg": 3.458,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyF": {
+   "code": "KeyF",
+   "side": "right",
+   "file": "arm_right_KeyF.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    204.0,
+    583.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1060.42,
+    1334.18
+   ],
+   "tip_src": [
+    1013.08,
+    1414.59
+   ],
+   "key_src": [
+    1013.08,
+    1414.59
+   ],
+   "angle_deg": 1.432,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002347,
+   "end_tangent_deg": 1.432,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyG": {
+   "code": "KeyG",
+   "side": "right",
+   "file": "arm_right_KeyG.png",
+   "rect_src": [
+    903.0,
+    836.0,
+    156.0,
+    584.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1011.28,
+    1335.12
+   ],
+   "tip_src": [
+    962.38,
+    1414.59
+   ],
+   "key_src": [
+    962.38,
+    1414.59
+   ],
+   "angle_deg": 0.316,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001244,
+   "end_tangent_deg": 0.316,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyH": {
+   "code": "KeyH",
+   "side": "right",
+   "file": "arm_right_KeyH.png",
+   "rect_src": [
+    814.0,
+    836.0,
+    203.0,
+    584.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    886.11,
+    1335.03
+   ],
+   "tip_src": [
+    910.84,
+    1414.59
+   ],
+   "key_src": [
+    910.84,
+    1414.59
+   ],
+   "angle_deg": -0.818,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002532,
+   "end_tangent_deg": -0.818,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyI": {
+   "code": "KeyI",
+   "side": "right",
+   "file": "arm_right_KeyI.png",
+   "rect_src": [
+    745.0,
+    836.0,
+    272.0,
+    613.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    818.12,
+    1365.04
+   ],
+   "tip_src": [
+    840.7,
+    1445.24
+   ],
+   "key_src": [
+    840.7,
+    1445.24
+   ],
+   "angle_deg": -2.361,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003682,
+   "end_tangent_deg": -2.361,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyJ": {
+   "code": "KeyJ",
+   "side": "right",
+   "file": "arm_right_KeyJ.png",
+   "rect_src": [
+    765.0,
+    836.0,
+    252.0,
+    583.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    837.78,
+    1334.57
+   ],
+   "tip_src": [
+    860.98,
+    1414.59
+   ],
+   "key_src": [
+    860.98,
+    1414.59
+   ],
+   "angle_deg": -1.914,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00373,
+   "end_tangent_deg": -1.914,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyK": {
+   "code": "KeyK",
+   "side": "right",
+   "file": "arm_right_KeyK.png",
+   "rect_src": [
+    714.0,
+    836.0,
+    303.0,
+    582.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    787.82,
+    1334.13
+   ],
+   "tip_src": [
+    809.44,
+    1414.59
+   ],
+   "key_src": [
+    809.44,
+    1414.59
+   ],
+   "angle_deg": -3.048,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004848,
+   "end_tangent_deg": -3.048,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyL": {
+   "code": "KeyL",
+   "side": "right",
+   "file": "arm_right_KeyL.png",
+   "rect_src": [
+    665.0,
+    836.0,
+    352.0,
+    582.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    738.69,
+    1333.72
+   ],
+   "tip_src": [
+    758.74,
+    1414.59
+   ],
+   "key_src": [
+    758.74,
+    1414.59
+   ],
+   "angle_deg": -4.164,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005794,
+   "end_tangent_deg": -4.164,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyM": {
+   "code": "KeyM",
+   "side": "right",
+   "file": "arm_right_KeyM.png",
+   "rect_src": [
+    743.0,
+    836.0,
+    274.0,
+    550.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    816.48,
+    1301.47
+   ],
+   "tip_src": [
+    839.01,
+    1381.68
+   ],
+   "key_src": [
+    839.01,
+    1381.68
+   ],
+   "angle_deg": -2.398,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004902,
+   "end_tangent_deg": -2.398,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyN": {
+   "code": "KeyN",
+   "side": "right",
+   "file": "arm_right_KeyN.png",
+   "rect_src": [
+    792.0,
+    836.0,
+    225.0,
+    550.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    863.99,
+    1301.91
+   ],
+   "tip_src": [
+    888.02,
+    1381.68
+   ],
+   "key_src": [
+    888.02,
+    1381.68
+   ],
+   "angle_deg": -1.32,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00358,
+   "end_tangent_deg": -1.32,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyO": {
+   "code": "KeyO",
+   "side": "right",
+   "file": "arm_right_KeyO.png",
+   "rect_src": [
+    692.0,
+    836.0,
+    325.0,
+    613.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    765.72,
+    1364.59
+   ],
+   "tip_src": [
+    786.63,
+    1445.24
+   ],
+   "key_src": [
+    786.63,
+    1445.24
+   ],
+   "angle_deg": -3.55,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004665,
+   "end_tangent_deg": -3.55,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyP": {
+   "code": "KeyP",
+   "side": "right",
+   "file": "arm_right_KeyP.png",
+   "rect_src": [
+    638.0,
+    836.0,
+    379.0,
+    612.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    712.5,
+    1364.17
+   ],
+   "tip_src": [
+    731.7,
+    1445.24
+   ],
+   "key_src": [
+    731.7,
+    1445.24
+   ],
+   "angle_deg": -4.759,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005517,
+   "end_tangent_deg": -4.759,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyQ": {
+   "code": "KeyQ",
+   "side": "right",
+   "file": "arm_right_KeyQ.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    319.0,
+    619.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1172.98,
+    1368.99
+   ],
+   "tip_src": [
+    1206.57,
+    1445.24
+   ],
+   "key_src": [
+    1206.57,
+    1445.24
+   ],
+   "angle_deg": 5.689,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003469,
+   "end_tangent_deg": 5.689,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyR": {
+   "code": "KeyR",
+   "side": "right",
+   "file": "arm_right_KeyR.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    243.0,
+    614.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1098.9,
+    1364.12
+   ],
+   "tip_src": [
+    1052.79,
+    1445.24
+   ],
+   "key_src": [
+    1052.79,
+    1445.24
+   ],
+   "angle_deg": 2.305,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.002684,
+   "end_tangent_deg": 2.305,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyS": {
+   "code": "KeyS",
+   "side": "right",
+   "file": "arm_right_KeyS.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    268.0,
+    585.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1122.7,
+    1334.65
+   ],
+   "tip_src": [
+    1113.63,
+    1414.59
+   ],
+   "key_src": [
+    1113.63,
+    1414.59
+   ],
+   "angle_deg": 3.644,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003428,
+   "end_tangent_deg": 3.644,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyT": {
+   "code": "KeyT",
+   "side": "right",
+   "file": "arm_right_KeyT.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    192.0,
+    614.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1048.13,
+    1365.06
+   ],
+   "tip_src": [
+    1000.4,
+    1445.24
+   ],
+   "key_src": [
+    1000.4,
+    1445.24
+   ],
+   "angle_deg": 1.153,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001768,
+   "end_tangent_deg": 1.153,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyU": {
+   "code": "KeyU",
+   "side": "right",
+   "file": "arm_right_KeyU.png",
+   "rect_src": [
+    796.0,
+    836.0,
+    221.0,
+    614.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    868.9,
+    1365.51
+   ],
+   "tip_src": [
+    893.09,
+    1445.24
+   ],
+   "key_src": [
+    893.09,
+    1445.24
+   ],
+   "angle_deg": -1.208,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00262,
+   "end_tangent_deg": -1.208,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyV": {
+   "code": "KeyV",
+   "side": "right",
+   "file": "arm_right_KeyV.png",
+   "rect_src": [
+    903.0,
+    836.0,
+    179.0,
+    551.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1035.03,
+    1301.75
+   ],
+   "tip_src": [
+    986.88,
+    1381.68
+   ],
+   "key_src": [
+    986.88,
+    1381.68
+   ],
+   "angle_deg": 0.855,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.00216,
+   "end_tangent_deg": 0.855,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyW": {
+   "code": "KeyW",
+   "side": "right",
+   "file": "arm_right_KeyW.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    312.0,
+    615.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1166.93,
+    1365.16
+   ],
+   "tip_src": [
+    1159.26,
+    1445.24
+   ],
+   "key_src": [
+    1159.26,
+    1445.24
+   ],
+   "angle_deg": 4.648,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003563,
+   "end_tangent_deg": 4.648,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyX": {
+   "code": "KeyX",
+   "side": "right",
+   "file": "arm_right_KeyX.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    240.0,
+    552.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1094.86,
+    1301.85
+   ],
+   "tip_src": [
+    1084.9,
+    1381.68
+   ],
+   "key_src": [
+    1084.9,
+    1381.68
+   ],
+   "angle_deg": 3.012,
+   "finger_index": 1,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003495,
+   "end_tangent_deg": 3.012,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyY": {
+   "code": "KeyY",
+   "side": "right",
+   "file": "arm_right_KeyY.png",
+   "rect_src": [
+    850.0,
+    836.0,
+    167.0,
+    615.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    921.33,
+    1366.03
+   ],
+   "tip_src": [
+    947.17,
+    1445.24
+   ],
+   "key_src": [
+    947.17,
+    1445.24
+   ],
+   "angle_deg": -0.018,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001458,
+   "end_tangent_deg": -0.018,
+   "wrist_kink_deg": 0.0
+  },
+  "right:KeyZ": {
+   "code": "KeyZ",
+   "side": "right",
+   "file": "arm_right_KeyZ.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    249.0,
+    555.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1103.28,
+    1304.54
+   ],
+   "tip_src": [
+    1134.75,
+    1381.68
+   ],
+   "key_src": [
+    1134.75,
+    1381.68
+   ],
+   "angle_deg": 4.108,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003496,
+   "end_tangent_deg": 4.108,
+   "wrist_kink_deg": 0.0
+  },
+  "right:MetaLeft": {
+   "code": "MetaLeft",
+   "side": "right",
+   "file": "arm_right_MetaLeft.png",
+   "rect_src": [
+    904.0,
+    836.0,
+    284.0,
+    524.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1137.72,
+    1274.33
+   ],
+   "tip_src": [
+    1170.24,
+    1351.04
+   ],
+   "key_src": [
+    1170.24,
+    1351.04
+   ],
+   "angle_deg": 4.889,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004872,
+   "end_tangent_deg": 4.889,
+   "wrist_kink_deg": 0.0
+  },
+  "right:MetaRight": {
+   "code": "MetaRight",
+   "side": "right",
+   "file": "arm_right_MetaRight.png",
+   "rect_src": [
+    517.0,
+    836.0,
+    500.0,
+    516.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    593.0,
+    1269.15
+   ],
+   "tip_src": [
+    608.34,
+    1351.04
+   ],
+   "key_src": [
+    608.34,
+    1351.04
+   ],
+   "angle_deg": -7.473,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.009625,
+   "end_tangent_deg": -7.473,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Minus": {
+   "code": "Minus",
+   "side": "right",
+   "file": "arm_right_Minus.png",
+   "rect_src": [
+    591.0,
+    836.0,
+    426.0,
+    649.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    665.84,
+    1401.28
+   ],
+   "tip_src": [
+    683.54,
+    1482.69
+   ],
+   "key_src": [
+    683.54,
+    1482.69
+   ],
+   "angle_deg": -5.818,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.005363,
+   "end_tangent_deg": -5.818,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Period": {
+   "code": "Period",
+   "side": "right",
+   "file": "arm_right_Period.png",
+   "rect_src": [
+    647.0,
+    836.0,
+    370.0,
+    548.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    721.51,
+    1300.68
+   ],
+   "tip_src": [
+    741.0,
+    1381.68
+   ],
+   "key_src": [
+    741.0,
+    1381.68
+   ],
+   "angle_deg": -4.554,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007,
+   "end_tangent_deg": -4.554,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Quote": {
+   "code": "Quote",
+   "side": "right",
+   "file": "arm_right_Quote.png",
+   "rect_src": [
+    563.0,
+    836.0,
+    454.0,
+    580.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    638.01,
+    1332.99
+   ],
+   "tip_src": [
+    654.81,
+    1414.59
+   ],
+   "key_src": [
+    654.81,
+    1414.59
+   ],
+   "angle_deg": -6.45,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007212,
+   "end_tangent_deg": -6.45,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Semicolon": {
+   "code": "Semicolon",
+   "side": "right",
+   "file": "arm_right_Semicolon.png",
+   "rect_src": [
+    614.0,
+    836.0,
+    403.0,
+    581.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    688.76,
+    1333.34
+   ],
+   "tip_src": [
+    707.2,
+    1414.59
+   ],
+   "key_src": [
+    707.2,
+    1414.59
+   ],
+   "angle_deg": -5.298,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.006587,
+   "end_tangent_deg": -5.298,
+   "wrist_kink_deg": 0.0
+  },
+  "right:ShiftLeft": {
+   "code": "ShiftLeft",
+   "side": "right",
+   "file": "arm_right_ShiftLeft.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    327.0,
+    556.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1180.37,
+    1305.53
+   ],
+   "tip_src": [
+    1214.18,
+    1381.68
+   ],
+   "key_src": [
+    1214.18,
+    1381.68
+   ],
+   "angle_deg": 5.856,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.004755,
+   "end_tangent_deg": 5.856,
+   "wrist_kink_deg": 0.0
+  },
+  "right:ShiftRight": {
+   "code": "ShiftRight",
+   "side": "right",
+   "file": "arm_right_ShiftRight.png",
+   "rect_src": [
+    509.0,
+    836.0,
+    508.0,
+    547.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    584.81,
+    1299.74
+   ],
+   "tip_src": [
+    599.89,
+    1381.68
+   ],
+   "key_src": [
+    599.89,
+    1381.68
+   ],
+   "angle_deg": -7.658,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.008646,
+   "end_tangent_deg": -7.658,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Slash": {
+   "code": "Slash",
+   "side": "right",
+   "file": "arm_right_Slash.png",
+   "rect_src": [
+    597.0,
+    836.0,
+    420.0,
+    548.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    671.57,
+    1300.31
+   ],
+   "tip_src": [
+    689.46,
+    1381.68
+   ],
+   "key_src": [
+    689.46,
+    1381.68
+   ],
+   "angle_deg": -5.688,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.007773,
+   "end_tangent_deg": -5.688,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Space": {
+   "code": "Space",
+   "side": "right",
+   "file": "arm_right_Space.png",
+   "rect_src": [
+    903.0,
+    836.0,
+    140.0,
+    521.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    995.71,
+    1271.87
+   ],
+   "tip_src": [
+    946.32,
+    1351.04
+   ],
+   "key_src": [
+    946.32,
+    1351.04
+   ],
+   "angle_deg": -0.037,
+   "finger_index": 0,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.001326,
+   "end_tangent_deg": -0.037,
+   "wrist_kink_deg": 0.0
+  },
+  "right:Tab": {
+   "code": "Tab",
+   "side": "right",
+   "file": "arm_right_Tab.png",
+   "rect_src": [
+    905.0,
+    836.0,
+    368.0,
+    620.0
+   ],
+   "shoulder_src": [
+    948.0,
+    946.0
+   ],
+   "wrist_src": [
+    1220.56,
+    1369.64
+   ],
+   "tip_src": [
+    1255.58,
+    1445.24
+   ],
+   "key_src": [
+    1255.58,
+    1445.24
+   ],
+   "angle_deg": 6.767,
+   "finger_index": 2,
+   "hand_scale": 0.8,
+   "sleeve_scale": 0.82,
+   "kappa_max": 0.003943,
+   "end_tangent_deg": 6.767,
+   "wrist_kink_deg": 0.0
+  }
+ }
+}

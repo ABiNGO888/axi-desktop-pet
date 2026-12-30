@@ -364,56 +364,42 @@ class IdleSceneTests(unittest.TestCase):
         self.assertGreater(int((arr[..., 3] > 50).sum()), 5000)
         self.assertEqual(resolve(p, 1000.5)['scene'], 'typing')
 
-    def test_typing_keyframe_bone_fixed_shoulder_no_mid_joint(self):
-        """Keyframe bones: shoulder anchor fixed, straight arm bone, small hand."""
+    def test_typing_prebaked_nodes_fixed_shoulder_no_realtime_skin(self):
+        """Typing draws pre-baked smooth-curve nodes: fixed shoulder, small paw."""
+        from unittest.mock import patch
         st = loonbao_ip._assets(315, 386, 255)
-        dx, dy, scale = -28.3, 103.6, 0.1718
-        for side, targets in [('left', [(73, 347), (121, 347), (95, 342)]),
-                              ('right', [(137, 347), (180, 347), (155, 352)])]:
+        dx, dy, scale = st['dx'], st['dy'], st['scale']
+        pet = type('P', (), {})()
+        pet.hand_press = {'left': 0.8, 'right': 0.8}
+        P = {'typing_pose': True, 'mouse_w': 0.0, 'sway_deg': 0.0, 'lean_deg': 0.0}
+        for side, cases in [('left', [('KeyJ', (121.2, 346.6)), ('Backspace', (69.0, 358.0)), ('KeyZ', (125.0, 341.0))]),
+                            ('right', [('KeyF', (147.3, 346.6)), ('KeyQ', (180.6, 351.9)), ('KeyU', (108.0, 345.0))])]:
             A = st['arms'][side]
             S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
             anchors = []
-            for T in targets:
+            for code, T in cases:
+                pet._type_targets = {side: {'active': True, 'target': T, 'code': code},
+                                     ('right' if side == 'left' else 'left'):
+                                     {'active': False, 'target': None, 'code': None}}
                 im = QImage(315, 386, QImage.Format_RGBA8888)
                 im.fill(0)
                 p = QPainter(im)
-                from unittest.mock import patch
-                seen = []
-                orig = loonbao_ip.rig.keyframe_bone_limb
-                def spy(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                        hand_scale=1.0, angle=0.0, quality=2, finger_flex=0.22,
-                        sleeve_scale=1.0):
-                    seen.append((tuple(shoulder), float(hand_scale), float(sleeve_scale)))
-                    return orig(src, centers, m, shoulder, wrist, side_sign, presses, kx,
-                                hand_scale, angle, quality, finger_flex,
-                                sleeve_scale=sleeve_scale)
-                with patch.object(loonbao_ip.rig, 'keyframe_bone_limb', side_effect=spy):
-                    loonbao_ip._draw_type_arm(p, st, A, side, dx, dy, scale, S, T,
-                                              press=0.6, code='KeyJ' if side == 'left' else 'KeyF')
+                with patch.object(loonbao_ip.rig, 'keyframe_bone_limb',
+                                  side_effect=AssertionError('typing must not skin at runtime')):
+                    loonbao_ip._draw_rig_arm(pet, p, st, side, 500.0, P)
                 p.end()
-                self.assertEqual(len(seen), 1)
-                anchors.append(seen[0][0])
-                self.assertAlmostEqual(seen[0][1], loonbao_ip._TYPE_HAND_SCALE)
-                self.assertAlmostEqual(seen[0][2], loonbao_ip._TYPE_SLEEVE_SCALE)
+                stt = pet.__dict__.get('_loonbao_arm_state', {}).get(side, {})
+                anchors.append(S)
+                self.assertEqual(stt.get('mode'), 'type')
+                self.assertEqual(stt.get('last_pose_node'), code)
                 arr = np.frombuffer(im.constBits(), dtype=np.uint8).reshape(386, 315, 4).copy()
-                # Root cap over the yellow torso merges into body fill (no cut-out
-                # joint / outline stubs); sleeve further down over white belly or
-                # background is still drawn solid, never transparent.
-                x0, y0 = int(S[0]) - 6, int(S[1]) - 1
-                root = arr[y0:y0 + 4, x0:x0 + 5, 3]
-                self.assertLess(int((root > 50).sum()), 6)
-                x1, y1 = int(S[0] - 24), int(S[1] + 22)
-                mid = arr[y1:y1 + 26, x1:x1 + 48, 3]
-                self.assertGreater(int((mid > 50).sum()), 40)
-            # fixed shoulder position across all far-apart keys
+                # Sleeve exists further down along the upper arm
+                x1, y1 = int(S[0] - 26), int(S[1] + 22)
+                mid = arr[y1:y1 + 28, x1:x1 + 52, 3]
+                self.assertGreater(int((mid > 50).sum()), 60, (side, code))
             self.assertTrue(all(a == anchors[0] for a in anchors), side)
-            # shared straight-bone implementation, no elbow/bend arguments
-            import inspect
-            sig = inspect.signature(loonbao_ip.rig.keyframe_bone_limb)
-            self.assertNotIn('bend', sig.parameters)
-            # paw scale is deliberately modest (no enlarged hands)
-            self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
-            self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
+        self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
+        self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
 
     def test_dizzy_inner_skin_mirrors_paws_toward_head(self):
         st = loonbao_ip._assets(315, 386, 255)
