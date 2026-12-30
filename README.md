@@ -58,9 +58,9 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_rig_fix2.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_joint_free.zip`
 
-> 2026-12-30 龍寶手部骨骼二次修正：打字與滑鼠統一走共享核心 `animation_rig.BoneArmTemplate` 圓曲度剛體原畫三指小爪（滑鼠不再用橫截面混形直骨）；袖口 10 行預乘 alpha 羽化＋袖口深埋掌內消除手腕黑線／台階；最小向外弓高消除垂直直棍；輕點 PrintScreen 保持 ≥0.55s 落鍵且滑鼠微動不中途換手、不雙手搶同鍵。
+> 2026-12-30 龍寶手臂去關節單弧修正：打字、摸滑鼠、抱頭的袖管中心線統一換成共享核心 `solve_single_arc_centerline`（**一條無中間肘點的三次 Bézier 大弧線**從固定肩 S 畫到袖端 `W_sleeve`，不再兩段過肘急轉），切線從肩到腕單向平滑轉動（251 組全方向掃描反向回勾 `0.00°`），最小內圈淨空半徑 `>100` 源像素（遠大於袖寬半徑 44，內側黑線不再折回起褶），同時保留目標曲率半徑外弓（非直棍）、剛體原畫三指小爪（打字 0.88／滑鼠與抱頭 0.80）與指尖零誤差落點；吹口哨「3」字嘴不變。
 
 **Windows（三步）**
 

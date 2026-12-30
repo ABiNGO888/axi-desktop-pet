@@ -1329,12 +1329,12 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     * Mouse: body leans slightly from the waist (hips planted, head rigid);
       the original four-finger hand is kept intact and laid on the moving mouse
       top, only the plain sleeve tube adjusts length between shoulder and wrist.
-    * Typing: shared two-bone skeletal anchors in source-canvas space
+    * Typing: shared skeletal anchors + joint-free single smooth arc centreline
       (animation_rig.BoneArmTemplate): fixed canonical shoulder S from
-      meta.skeleton, elbow anchor E with C1 rounded curve through it, wrist
-      anchor W solved rigidly so the unscaled original paw fingertip lands on
-      the target keycap K. One key -> one hand; mouse + typing -> mouse arm
-      keeps working while the other hand reaches any key on the keyboard.
+      meta.skeleton, ONE smooth cubic sleeve curve from S to W_sleeve with no
+      visible elbow joint, wrist anchor W solved rigidly so the original paw
+      fingertip lands on the target keycap K. One key -> one hand; mouse +
+      typing -> mouse arm keeps working while the other hand reaches any key.
     """
     A = st['arms'][side]
     scale = st['scale']
@@ -1438,11 +1438,11 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         p.restore()
         return
 
-    # Typing: shared two-bone skeletal rig (animation_rig.BoneArmTemplate).
-    # Unified bone anchors in source-canvas space: fixed canonical shoulder S
-    # (meta.skeleton), C1 rounded elbow curve, rigid original paw scaled 0.88
-    # whose fingertip lands on target keycap K. Fingers point nearly straight
-    # down in WINDOW space (max +-6 deg toward key) so they never splay outward.
+    # Typing: joint-free single-arc skeletal rig (animation_rig.BoneArmTemplate).
+    # Fixed canonical shoulder S (meta.skeleton), ONE smooth cubic sleeve curve
+    # S -> W_sleeve (no elbow joint crease), rigid original paw scaled 0.88 whose
+    # fingertip lands on target keycap K. Fingers point nearly straight down in
+    # WINDOW space (max +-6 deg toward key) so they never splay outward.
     K_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
     K_src = ((K_local[0] - dx) / scale, (K_local[1] - dy) / scale)
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']

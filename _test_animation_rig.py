@@ -206,3 +206,61 @@ for side in ('left', 'right'):
         K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, u, style=r.HUG_ARM_STYLE)
         _assert_paw_pixels_match_reference(tpl_hug[side], side, S0, K_t, r.HUG_ARM_STYLE, fdeg, eoff, tag='hug')
 print('PASS cross-engine pixel contract: actual drawn paw pixels match independent PIL transform (IoU>0.85) for type/mouse/hug')
+
+
+# ---- Joint-free single smooth arc contract (no elbow kink / S-reversal / inner fold) ----
+def _assert_joint_free_curve(b, tag, require_bow=True):
+    S = np.asarray(b['S'], dtype=float)
+    Ws = np.asarray(b['W_sleeve'], dtype=float)
+    side = str(tag[0])
+    out_sign = -1.0 if tag.startswith('left') else 1.0
+    pts = np.asarray(b['pts'], dtype=float)
+    tg = np.asarray(b['tangents'], dtype=float)
+    assert np.allclose(pts[0], S, atol=1e-4), (tag, 'curve must start at fixed S')
+    assert np.allclose(pts[-1], Ws, atol=1e-4), (tag, 'curve must end at W_sleeve')
+    # Inner bend radius minus sleeve half-width (black outline offset curve) must stay wide.
+    assert b['inner_clear_radius_src'] >= 100.0, (tag, 'inner clearance too small -> crease', b['inner_clear_radius_src'])
+    assert b['curve_radius_min_src'] > b['sleeve_half_width_src'] * 3.0
+    # Monotonic tangent rotation: reverse rotation (S-hook at elbow) must be ~0.
+    angs = np.degrees(np.unwrap(np.arctan2(tg[:, 0], tg[:, 1])))
+    da = np.diff(angs)
+    net = angs[-1] - angs[0]
+    rev = float(np.sum(np.maximum(0.0, -da * math.copysign(1.0, net)))) if abs(net) > 1e-4 else float(np.sum(np.abs(da)))
+    assert rev < 0.5, (tag, 'tangent S-reversal deg', rev)
+    if require_bow:
+        cv = Ws - S
+        n_o = np.array([-cv[1], cv[0]]) / max(1e-6, float(np.hypot(cv[0], cv[1])))
+        if n_o[0] * out_sign < 0.0:
+            n_o = -n_o
+        bow = float(np.max(np.dot(pts - S, n_o)))
+        assert bow >= 25.0, (tag, 'curve too straight (stick)', bow)
+
+
+for side in ('left', 'right'):
+    S0 = r.skeleton_arm(meta_lb, side)['shoulder']
+    for K in keys_probe[side] + [(470, 1410), (950, 1460), (620, 1380)]:
+        _, _, b = tpl_type[side].render(S0, K, side, style=r.BONE_ARM_STYLE)
+        assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
+        _assert_joint_free_curve(b, f'{side}_type', require_bow=True)
+        assert b['tip_error'] < 0.05
+    for Koff, fdeg in (((-151, 394), -14.0), ((-81, 444), -14.0), ((120, 420), 14.0), ((-30, 390), 0.0)):
+        _, _, b = tpl_mouse[side].render(S0, (S0[0]+Koff[0], S0[1]+Koff[1]), side,
+                                         style=r.MOUSE_ARM_STYLE, finger_deg=fdeg)
+        assert b['kappa_max'] < 1.0 / 40.0
+        _assert_joint_free_curve(b, f'{side}_mouse', require_bow=False)
+    for u in np.linspace(0.0, 1.0, 21):
+        K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, float(u), style=r.HUG_ARM_STYLE)
+        _, _, b = tpl_hug[side].render(S0, K_t, side, style=r.HUG_ARM_STYLE,
+                                       finger_deg=fdeg, elbow_offset=eoff)
+        assert b['kappa_max'] < 1.0 / 40.0, (side, u, b['kappa_max'])
+        _assert_joint_free_curve(b, f'{side}_hug_u={u:.2f}', require_bow=False)
+
+# Performance sanity: vectorised single-arc solve is cheap enough for live frame rate.
+t0 = time.perf_counter()
+S_left = r.skeleton_arm(meta_lb, 'left')['shoulder']
+for i in range(100):
+    tpl_type['left'].solve(S_left, (600.0 + (i % 20) * 10.0, 1410.0), 'left')
+dt_ms = (time.perf_counter() - t0) * 10.0  # ms per solve
+print('Joint-free single-arc solve mean: %.3f ms' % dt_ms)
+assert dt_ms < 15.0, dt_ms
+print('PASS joint-free single-arc contract: inner clearance >=100 src px, zero S-reversal, non-stick bow, exact tip')
