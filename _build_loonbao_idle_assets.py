@@ -11,7 +11,7 @@ Outputs (assets/ips/loonbao/):
   arm_{left,right}_type.png        — sleeve + hand composite (backward compatible layer)
   arms_crossed.png                 — folded arms extracted from the reference,
                                       scaled to the waist and tucked under the head
-  expr/mouth_whistle.png           — small pursed "o" mouth for whistling
+  expr/mouth_whistle.png           — "3"-shaped puckered whistle mouth (shared style)
   expr/idea_bulb.png               — lightbulb idea symbol
 
 All layers use the shared 1536x1536 canvas so the renderer can paste them with
@@ -382,23 +382,29 @@ def build_crossed_arms():
 # small expression assets
 # ---------------------------------------------------------------------------
 def build_mouth_whistle():
-    box = (660, 790, 896, 930)
-    x0, y0, x1, y1 = box
+    """Whistling mouth = clean rounded "3" digit (shared rig.whistle_three_points)."""
+    import animation_rig as rig
+    style = rig.WHISTLE_MOUTH_STYLE
+    cx, cy = 756.0, 858.0
+    pts = rig.whistle_three_points(cx, cy, 1.0, samples_per_seg=32)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    half = float(style['stroke_width']) * 0.5 + 3.0
+    x0 = int(math.floor(min(xs) - half))
+    y0 = int(math.floor(min(ys) - half))
+    x1 = int(math.ceil(max(xs) + half))
+    y1 = int(math.ceil(max(ys) + half))
     ss = 4
-    W, H = (x1 - x0) * ss, (y1 - y0) * ss
-    im = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    im = Image.new('RGBA', ((x1 - x0) * ss, (y1 - y0) * ss), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-
-    def P(x, y):
-        return ((x - x0) * ss, (y - y0) * ss)
-
-    cx, cy = 778.0, 860.0
-    d.ellipse([*P(cx - 34, cy - 30), *P(cx + 34, cy + 30)], fill=INK)
-    d.ellipse([*P(cx - 27, cy - 23), *P(cx + 27, cy + 24)], fill=(222, 143, 52, 255))
-    d.ellipse([*P(cx - 21, cy - 19), *P(cx + 21, cy + 16)], fill=(234, 164, 76, 255))
-    d.ellipse([*P(cx - 13, cy - 16), *P(cx + 13, cy + 17)], fill=(104, 42, 32, 255))
-    d.ellipse([*P(cx - 7, cy + 2), *P(cx + 7, cy + 13)], fill=(160, 68, 55, 255))
-    d.ellipse([*P(cx - 13, cy - 15), *P(cx - 3, cy - 6)], fill=(255, 216, 137, 110))
+    ink = tuple(style['stroke_rgb']) + (255,)
+    w_px = int(round(float(style['stroke_width']) * ss))
+    local = [((x - x0) * ss, (y - y0) * ss) for x, y in pts]
+    d.line(local, fill=ink, width=w_px, joint='curve')
+    # Round end caps so the "3" terminals look like soft cartoon line art
+    r = w_px * 0.5
+    for ex, ey in (local[0], local[-1]):
+        d.ellipse([ex - r, ey - r, ex + r, ey + r], fill=ink)
     im = im.resize((x1 - x0, y1 - y0), Image.LANCZOS)
     canvas = Image.new('RGBA', (C, C), (0, 0, 0, 0))
     canvas.paste(im, (x0, y0))

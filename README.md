@@ -1,4 +1,9 @@
-# 阿蜥桌寵 V2.6.17 · 龍寶 v15（打字圓曲度整臂關鍵幀節點／預烘焙零蒙皮／單鍵單手）／共享核心
+# 阿蜥桌寵 V2.6.17 · 龍寶 v15（打字圓曲度整臂關鍵幀節點／吹口哨3字嘴／單鍵單手）／共享核心
+
+> **2026-12-30 更新（龍寶 v15 補充 · 吹口哨 3 字嘴，跨 IP 共用）：**
+> - **吹口哨嘴巴統一用「3」字嘴**：`mouth_whistle.png` 由舊嘟嘴圓圈 `o` 改為乾淨圓角手寫「3」墨線（原墨色 `(35,29,23)`、描邊寬 12 源像素，與 `mouth_neutral` 線粗一致），置於自然嘴心 `(756,858)`，保留吹氣微脈動 `mouth_scale` 與音符飄浮；兩個弧腹內部鏤空透出臉部黃色，不再塗橘色圓塊。
+> - **跨 IP 共用幾何與樣式**：路徑與描邊規格寫在共享核心 `animation_rig.py`（`WHISTLE_MOUTH_STYLE`＋`whistle_three_points(cx, cy, scale)`，Catmull-Rom C1 平滑曲線）；阿蜥、龍寶與未來新 IP 畫吹口哨嘴都直接調用同一函數，不用各自重畫。
+> - **回歸**：`_test_loonbao_idle.py` 新增 `test_whistle_mouth_digit_three_shared_style`（曲線平滑無折角、雙弧腹＋腰凹、素材嘴心居中且弧腹鏤空），現有 whistle 待機測試全部保留並通過。
 
 > **2026-12-30 更新（龍寶 v15 · 共享核心）：**
 > - **打字手臂重做為「圓曲度整臂預烘焙關鍵幀節點」（跨 IP 共用引擎 `arm_keyframe_poses.py`）**：放棄即時蒙皮拉伸與目標點逐幀平滑追趕（那是實機「扭曲、甩動」的來源）。改為離線一次把每隻手的每個鍵（`ha.KEYS` 全部 60 鍵 × 左右手 = 120 個整臂節點，`assets/ips/loonbao/poses_type/`）畫成完整原畫 PNG，運行時只按 `(side, code)` 選節點切幀。
@@ -42,7 +47,7 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_v15.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-30_Loonbao_v15_whistle3.zip`
 
 **Windows（三步）**
 

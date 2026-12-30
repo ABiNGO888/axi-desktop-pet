@@ -13,7 +13,9 @@
    - **待制作关键帧（已记录，后续绘制）**：两人交班时在舞台中央**击掌**——阿蜥从右侧离场、龍寶从左侧进场，走到中间抬手击掌，再各自就位/退场；现有滑出滑入为占位时间轴，后续替换为逐帧关键帧动画，键盘鼠标仍保持固定。
 5. 发布新 IP 前必须逐项验证：缩放、拖动、左右手、键泡、控鼠、语音、舉牌边界、删除、进出动画、不同操作系统/分辨率；与阿蜥来回切换时原状态不丢失。不可把单张替代图片称作完整角色支持。已注册的 `loonbao` 即按此结构接入（身体/尾巴/三段手臂/独立脸颊弧线/多表情眼嘴分层，可在托盘「角色 IP / 換班」与阿蜥来回切换）。
 
-## 龍寶 `loonbao` v15 实现说明（打字为 v15 圆曲度节点，其余同 v14）
+## 龍寶 `loonbao` v15 实现说明（打字为 v15 圆曲度节点，吹口哨为 3 字嘴，其余同 v14）
+
+- **吹口哨嘴（v15 补充，跨 IP 共用「3」字嘴）**：所有 IP 的吹口哨嘴型统一用圆角手写「3」墨线（`animation_rig.WHISTLE_MOUTH_STYLE`＋`animation_rig.whistle_three_points(cx, cy, scale)`，Catmull-Rom C1 平滑曲线，无折角、两端圆帽）。新 IP 若做吹口哨素材，调用该共享函数在本 IP 的嘴心 `(cx, cy)` 生成笔画再栅格化即可（描边粗细与墨色直接用 `WHISTLE_MOUTH_STYLE` 默认值或与各 IP 主墨线一致）；`mouth_whistle.png` 弧腹内部保持透明，不画椭圆填充盖脸。
 
 - **打字手臂（v15 重做，跨 IP 共用 `arm_keyframe_poses.py`）**：不再用即時 `keyframe_bone_limb`／`skin_user_limb` 蒙皮拉伸，也不再對目標點做逐幀 `state['x']/y/w` 平滑追趕（這正是實機手臂扭曲與甩動的根源）。改為預烘焙整臂關鍵幀節點：
   - 共享烘焙器 `_build_loonbao_type_poses.py`（核心函式 `akp.bake_pose`）為左右手各 60 個 `ha.KEYS` 鍵生成 120 張整臂節點 PNG（`assets/ips/loonbao/poses_type/`＋`manifest.json`）。

@@ -4,7 +4,7 @@
 Actions are chosen randomly during idle:
   hug     — arms folded / hugging chest (arms_crossed layer), eyes glance around
   look    — eyes & tiny sway observe left then right
-  whistle — eyes closed, pursed "o" mouth pulsing, music notes float up
+  whistle — eyes closed, puckered "3"-shaped mouth pulsing, music notes float up
   think   — folded arms + confused face -> lightbulb pops -> focused typing on
             real keys -> presses Enter -> back to rest
   sleep   — existing dozing (kept from the shared Axi idle behaviour)

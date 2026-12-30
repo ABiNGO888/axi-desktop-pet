@@ -265,6 +265,39 @@ class IdleLogicTests(unittest.TestCase):
                 self.assertEqual(im.size, (1536, 1536))
                 self.assertGreater(int((np.array(im)[..., 3] > 100).sum()), 300, name)
 
+    def test_whistle_mouth_digit_three_shared_style(self):
+        import math as _math
+        import animation_rig as rig
+        self.assertEqual(rig.WHISTLE_MOUTH_STYLE['shape'], 'digit_3')
+        pts = rig.whistle_three_points(756.0, 858.0)
+        self.assertGreater(len(pts), 200)
+        # Catmull-Rom polyline has rounded curvature, never sharp kinks
+        turns = []
+        for a, b, c in zip(pts, pts[1:], pts[2:]):
+            v1 = (b[0] - a[0], b[1] - a[1])
+            v2 = (c[0] - b[0], c[1] - b[1])
+            a1 = _math.degrees(_math.atan2(v1[1], v1[0]))
+            a2 = _math.degrees(_math.atan2(v2[1], v2[0]))
+            d = (a2 - a1 + 180.0) % 360.0 - 180.0
+            turns.append(abs(d))
+        self.assertLess(max(turns), 14.0, max(turns))
+        # Two right-facing lobes around an inner waist pinch ("3", not "o")
+        top_lobe_x = max(x for x, y in pts if y < 858.0 - 8.0)
+        bot_lobe_x = max(x for x, y in pts if y > 858.0 + 8.0)
+        waist_x = min(x for x, y in pts if abs(y - 858.0) < 1.5)
+        self.assertGreater(min(top_lobe_x, bot_lobe_x) - waist_x, 15.0)
+        # Asset is a clean stroked "3" centred on the natural mouth slot (756, 858):
+        # both lobe interiors stay transparent (no filled donut covering face).
+        arr = np.array(Image.open(base := Path(__file__).resolve().parent /
+                                  'assets/ips/loonbao/expr/mouth_whistle.png'))
+        alpha = arr[..., 3]
+        ys, xs = np.where(alpha > 128)
+        self.assertLess(abs((xs.min() + xs.max()) * 0.5 - 756.0), 3.0)
+        self.assertLess(abs((ys.min() + ys.max()) * 0.5 - 858.0), 5.0)
+        self.assertEqual(int(alpha[845, 756]), 0)
+        self.assertEqual(int(alpha[870, 756]), 0)
+        self.assertEqual(int(alpha[858, 735]), 0)
+
 
 class IdleSceneTests(unittest.TestCase):
     @classmethod

@@ -427,3 +427,56 @@ def sleep_z_layout(head, window, scale, elapsed, cfg):
         alpha=(1-t)*min(1,t/.1)
         out.append((x,y,box_w,box_h,size,alpha))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Shared whistle mouth spec: a clean handwritten "3" digit (all IPs share this)
+# ---------------------------------------------------------------------------
+
+WHISTLE_MOUTH_STYLE = {
+    'shape': 'digit_3',
+    'stroke_rgb': (35, 29, 23),
+    'stroke_width': 12.0,   # source-canvas px on 1536 canvas, matches mouth_neutral
+}
+
+
+def whistle_three_points(cx, cy, scale=1.0, samples_per_seg=28):
+    """C1 Catmull-Rom smooth polyline of a classic '3' centred at (cx, cy).
+
+    Open on the left, two rounded right-facing lobes, gentle waist pinch.
+    Coordinates are in source-canvas pixels (multiply into any supersample).
+    """
+    knots = [
+        (-15.0, -18.0),
+        (-4.5, -23.5),
+        (7.5, -22.5),
+        (15.0, -15.5),
+        (12.5, -7.0),
+        (3.0, -3.2),
+        (-2.0, 0.0),
+        (3.0, 3.2),
+        (12.5, 7.0),
+        (15.0, 15.5),
+        (7.5, 22.5),
+        (-4.5, 23.5),
+        (-15.0, 18.0),
+    ]
+    pts = [(float(cx) + kx * float(scale), float(cy) + ky * float(scale)) for kx, ky in knots]
+    n = len(pts)
+    ext = [pts[0]] + pts + [pts[-1]]
+    out = []
+    steps = max(4, int(samples_per_seg))
+    for i in range(1, n):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        for j in range(steps):
+            t = j / float(steps)
+            t2, t3 = t * t, t * t * t
+            x = 0.5 * ((2.0 * p1[0]) + (-p0[0] + p2[0]) * t
+                       + (2.0 * p0[0] - 5.0 * p1[0] + 4.0 * p2[0] - p3[0]) * t2
+                       + (-p0[0] + 3.0 * p1[0] - 3.0 * p2[0] + p3[0]) * t3)
+            y = 0.5 * ((2.0 * p1[1]) + (-p0[1] + p2[1]) * t
+                       + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
+                       + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3)
+            out.append((x, y))
+    out.append(pts[-1])
+    return out
