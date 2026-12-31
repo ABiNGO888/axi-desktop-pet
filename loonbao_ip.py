@@ -72,7 +72,12 @@ _MOUSE_LEAN_DEG = 12.0  # slight lean left around the waist, butt planted
 # outward on the mouse button (screen-left for a left mouse hand, right mirror).
 _MOUSE_TOUCH_UV = (0.23, 0.29)
 _MOUSE_HAND_SCALE = 0.80
-_MOUSE_HAND_OUT_DEG = 14.0  # legacy hint only: straight-sleeve mode solves the real angle from the chord
+# Round 15 (手掌朝下，两个手指按在滑鼠键上): the mouse paw is turned palm-down
+# away from the chord direction by this many degrees toward the mouse side
+# (left mouse hand -> fingers rotate down/left by -20 deg from straight down),
+# and the wrist bends through the ball-joint cap (MOUSE_ARM_STYLE). The rigid
+# paw pivot stays on the fingertip contact K so the buttons still get pressed.
+_MOUSE_HAND_OUT_DEG = 20.0
 _MOUSE_ENTER_KEYS = ((0.0, 0.0), (0.10, -0.06), (0.34, 1.06), (0.46, 1.0))
 _MOUSE_EXIT_KEYS = ((0.0, 1.0), (0.16, 0.98), (0.46, 0.0))
 
@@ -1577,6 +1582,23 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
             and mouse_w > 0.02):
         mode = 'mouse'
         target = mouse_pt
+
+    # Round 15 (手的长度要有限制，按不到的就不按了): a typing key farther than
+    # TYPE_ARM_STYLE['max_reach_src'] from this arm's fixed shoulder is simply not
+    # pressed — the arm stays at rest (or keeps retracting an earlier poke) instead
+    # of stretching across the whole body to slam a far key.
+    if mode == 'type' and target is not None:
+        _cap = float(rig.TYPE_ARM_STYLE.get('max_reach_src', 0.0) or 0.0)
+        if _cap > 0.0:
+            _s0 = rig.skeleton_arm(st['meta'], side)['shoulder']
+            _kx = (float(target[0]) - dx) / scale
+            _ky = (float(target[1]) - dy) / scale
+            if math.hypot(_kx - float(_s0[0]), _ky - float(_s0[1])) > _cap:
+                mode = None
+                target = None
+                type_code = None
+                idle_tinfo = None
+                press = 0.0
 
     p.save()
     # Arms follow body lean/tilt but never the doze nod: only the head nods.

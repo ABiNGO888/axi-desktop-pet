@@ -350,6 +350,95 @@ def _warp_rgba_premult(src: Image.Image, scale: float, tx: float, ty: float) -> 
     return Image.fromarray((res * 255.0 + 0.5).astype(np.uint8), 'RGBA')
 
 
+def _smoothstep01(t: float) -> float:
+    t = max(0.0, min(1.0, float(t)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _strip_crossed_chin_arc(arr: np.ndarray, x_core=(592, 942), x_out=(576, 958),
+                            feather_rows: float = 12.0, max_ink: int = 24,
+                            contour_win: int = 6) -> np.ndarray:
+    """Round 15: erase the residual chin outline of the crossed-arms reference.
+
+    The reference crop's top ink arc is actually the character's chin line; once
+    the layer sits on body.png (which draws its own chin outline) it shows up as
+    a second face line ("两个脸的线").  The ink band is repainted as a soft
+    shadow gradient: colour sampled from the arm shading right below the ink,
+    alpha feathering 0 -> 1 downwards along the horizontally smoothed top
+    contour, so the layer's top boundary melts into the body instead of
+    opening a hole or a hard cut.  Furthest left/right corners (where the arc
+    merges into the arm's outer silhouette) keep their ink via the x_out taper.
+    """
+    out = arr.copy()
+    H, W = out.shape[:2]
+    rgb = out[..., :3].astype(np.float32)
+    lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ink = (out[..., 3] > 100) & (lum < 105)
+    cols = {}
+    for x in range(max(0, x_out[0] + 1), min(W, x_out[1])):
+        col = out[:, x]
+        nz = np.where(col[:, 3] > 20)[0]
+        if len(nz) == 0:
+            continue
+        top = int(nz.min())
+        y = top
+        while y < H and not ink[y, x] and y - top < 6:
+            y += 1
+        if y >= H or not ink[y, x]:
+            continue
+        y0 = y
+        while y < H and ink[y, x]:
+            y += 1
+        y1 = y - 1
+        if (y1 - y0 + 1) > max_ink:
+            continue
+        cols[x] = (top, y1)
+    if not cols:
+        return out
+    ys_s = {}
+    for x in cols:
+        num = 0.0
+        den = 0.0
+        for dx in range(-contour_win, contour_win + 1):
+            if x + dx in cols:
+                k = 1.0 - abs(dx) / float(contour_win + 1)
+                num += cols[x + dx][0] * k
+                den += k
+        ys_s[x] = num / den
+    for x, (top, y1) in cols.items():
+        w = 0.0
+        if x_core[0] <= x <= x_core[1]:
+            w = 1.0
+        elif x_out[0] < x < x_core[0]:
+            w = _smoothstep01((x - x_out[0]) / float(x_core[0] - x_out[0]))
+        elif x_core[1] < x < x_out[1]:
+            w = _smoothstep01((x_out[1] - x) / float(x_out[1] - x_core[1]))
+        if w <= 0.0:
+            continue
+        ys = ys_s[x]
+        yb = min(H - 1, y1 + 4)
+        if ink[yb, x] or out[yb, x, 3] < 200:
+            yb = min(H - 1, y1 + 1)
+        if ink[yb, x] or out[yb, x, 3] < 200:
+            continue
+        c = out[yb, x, :3].astype(np.float32)
+        yend = min(H - 1, y1 + 2)
+        ystart = max(0, int(math.floor(ys)) - 2)
+        for yy in range(ystart, yend + 1):
+            if yy > y1 and ink[yy, x]:
+                break
+            t = _smoothstep01((yy - ys + 2.0) / feather_rows)
+            new_a = 255.0 * t
+            oa = float(out[yy, x, 3])
+            na = oa * (1.0 - w) + new_a * w
+            if na <= 0.5:
+                out[yy, x] = (int(c[0]), int(c[1]), int(c[2]), 0)
+                continue
+            nc = (out[yy, x, :3].astype(np.float32) * (oa * (1.0 - w)) + c * (new_a * w)) / na
+            out[yy, x] = (int(round(nc[0])), int(round(nc[1])), int(round(nc[2])), int(round(na)))
+    return out
+
+
 def build_crossed_arms():
     """Folded arms from the approved reference, fitted to Loonbao's waist.
 
@@ -358,6 +447,10 @@ def build_crossed_arms():
     fill channels (G +11, B +25) weighted by yellowness/brightness so ink
     lines, shading and antialias stay intact; the finished pose then matches
     the body palette instead of looking dark.
+
+    Round 15: afterwards _strip_crossed_chin_arc() repaints the reference's
+    chin ink arc (the layer's top edge) into a soft shadow so the folded arms
+    draw only the arms, no second face line.
     """
     body = Image.open(IP / 'body.png').convert('RGBA')
     ext = _extract_crossed_ref()
@@ -375,6 +468,7 @@ def build_crossed_arms():
     rgb[..., 2] = np.clip(b + 25.0 * w, 0.0, 255.0)
     arr[..., :3] = np.round(rgb).astype(np.uint8)
     arr[..., 3] = (arr[..., 3].astype(np.float32) * (1.0 - hm)).astype(np.uint8)
+    arr = _strip_crossed_chin_arc(arr)
     Image.fromarray(arr, 'RGBA').save(IP / 'arms_crossed.png')
 
 

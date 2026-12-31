@@ -192,17 +192,21 @@ class IdleLogicTests(unittest.TestCase):
             self.assertEqual(sum(1 for x in presses if x > 0.79), 1)
             self.assertAlmostEqual(ang, angle, places=5)
             self.assertAlmostEqual(kx, scale)
-        # Unified rest-pose skeleton: shoulders sit at the resting arm top
-        # centers (under the head, the natural shoulder joint), shared by
-        # rest, typing, mouse, hold-head and sign layers.
+        # Unified rest-pose skeleton: shoulders sit on the resting arm top center,
+        # lowered by the round-15 drop (肩部稍微往下一些: y 946 -> 986, 40 src px)
+        # so the stretching arm root no longer cuts into the cheek; shared by rest,
+        # typing, mouse, hold-head and sign layers.
         for side in ('left', 'right'):
             sh = meta['arms'][side]['shoulder']
             self.assertEqual(sh, meta['skeleton']['arms'][side]['shoulder'])
             self.assertEqual(sh, st['arms'][side]['shoulder_src'])
             self.assertGreaterEqual(sh[1], 935)
-            self.assertLessEqual(sh[1], 955)
-        self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 946])
-        self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 946])
+            self.assertLessEqual(sh[1], 990)
+        self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 986])
+        self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 986])
+        # Round 14 hold-head anchor stays at y 996: canonical 986 + hug drop 10.
+        self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'left', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
+        self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'right', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
 
     def test_assets_exist_with_three_finger_hand_and_thumb(self):
         base = ROOT / 'assets/ips/loonbao'
@@ -244,6 +248,21 @@ class IdleLogicTests(unittest.TestCase):
         self.assertLess(int(xs.min()), 700)
         self.assertGreater(int(xs.max()), 850)
         self.assertGreater(int(ys.min()), 850)
+        # Round 15: the crossed-arms layer carries only the arms - the reference
+        # chin outline has been stripped, so the layer's top boundary is a soft
+        # shadow with no ink (otherwise a second face line shows under the chin).
+        _carr = np.array(crossed)
+        _clum = (0.299 * _carr[..., 0].astype(np.float32) + 0.587 * _carr[..., 1].astype(np.float32)
+                 + 0.114 * _carr[..., 2].astype(np.float32))
+        _ink_top = []
+        for _x in range(600, 941, 4):
+            _nz = np.where(_carr[:, _x, 3] > 128)[0]
+            if len(_nz) == 0:
+                continue
+            _t = int(_nz.min())
+            if bool(((_carr[_t:_t + 8, _x, 3] > 128) & (_clum[_t:_t + 8, _x] < 105)).any()):
+                _ink_top.append(_x)
+        self.assertEqual(_ink_top, [], 'round 15: crossed arms must not draw a second chin ink line')
         # Folded arms use the same butter-yellow fill as the body (not darker
         # orange reference tone).
         ca = np.array(crossed)
@@ -715,7 +734,9 @@ class IdleSceneTests(unittest.TestCase):
         p.mouse_prop_pos = {'x': 0.14, 'y': 0.92}
         p._type_targets = {
             'left': {'active': False, 'target': None, 'code': None},
-            'right': {'active': True, 'target': (75.0, 352.0), 'code': 'KeyL'},
+            # Round 15 reach cap: target within max_reach_src (here src (795,1446),
+            # 485 src from the right shoulder) so the other hand still types.
+            'right': {'active': True, 'target': (110.0, 352.0), 'code': 'KeyL'},
         }
         p.hand_press = {'left': 0.0, 'right': 0.8}
         for i in range(14):
@@ -723,6 +744,38 @@ class IdleSceneTests(unittest.TestCase):
         modes = p.__dict__.get('_loonbao_arm_state', {})
         self.assertEqual(modes.get('left', {}).get('mode'), 'mouse')
         self.assertEqual(modes.get('right', {}).get('mode'), 'type')
+
+    def test_far_key_beyond_reach_cap_is_not_pressed(self):
+        """Round 15 (手的长度要有限制，按不到的就不按了): a key farther than
+        TYPE_ARM_STYLE['max_reach_src'] from the fixed shoulder is skipped (rest
+        arm stays untouched, no stretched poke); a reachable key still pokes."""
+        cap = loonbao_ip.rig.TYPE_ARM_STYLE['max_reach_src']
+        self.assertGreater(cap, 500.0)
+        self.assertLess(cap, 600.0)
+        p = base_pet(1000.0)
+        p.idle_action = 'rest'
+        p.current = 'type'
+        p._typing_active = True
+        p._mouse_active = False
+        # (10, 352) in the 315 window -> src (~213, 1446): ~772 src from the right
+        # shoulder, far beyond the cap (was the old PrintScreen cross-body slam).
+        p._type_targets = {
+            'left': {'active': False, 'target': None, 'code': None},
+            'right': {'active': True, 'target': (10.0, 352.0), 'code': 'PrintScreen'},
+        }
+        p.hand_press = {'left': 0.0, 'right': 0.8}
+        for i in range(10):
+            self._render(p, 1000.0 + i * 0.05)
+        modes = p.__dict__.get('_loonbao_arm_state', {})
+        self.assertIsNone(modes.get('right', {}).get('mode'))
+        self.assertIsNone(modes.get('right', {}).get('last_bone_rig'))
+        # Same hand, reachable target -> pokes.
+        p._type_targets['right'] = {'active': True, 'target': (180.0, 352.0), 'code': 'KeyK'}
+        for i in range(10):
+            self._render(p, 1000.0 + 0.5 + i * 0.05)
+        modes = p.__dict__.get('_loonbao_arm_state', {})
+        self.assertEqual(modes.get('right', {}).get('mode'), 'type')
+        self.assertEqual(modes.get('right', {}).get('last_bone_rig', {}).get('mode'), 'type')
 
     def test_dizzy_spins_two_circles_then_recovers(self):
         class _Stub:

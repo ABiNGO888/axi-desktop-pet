@@ -284,6 +284,30 @@ def _assert_straight_arm(b, tag):
     assert b['tip_error'] < 0.05, (tag, b['tip_error'])
 
 
+def _assert_mouse_ball_arm(tpl, b, tag, fdeg):
+    """Round 15 mouse contract (手掌朝下 / 兩個手指按在滑鼠鍵上): the sleeve is still
+    ONE straight line S->W (kappa == 0, cuff_overlap 0 so it ends exactly at the
+    wrist pivot) and the rigid paw pivots there at the caller's palm-down finger
+    angle; the wrist bend is covered by the round ball-joint cap (radius == wrist
+    band half width)."""
+    S = np.asarray(b['S'], dtype=float)
+    W = np.asarray(b['W'], dtype=float)
+    Ws = np.asarray(b['W_sleeve'], dtype=float)
+    pts = np.asarray(b['pts'], dtype=float)
+    assert np.allclose(pts[0], S, atol=1e-4), (tag, 'line must start at fixed S')
+    assert np.allclose(Ws, W, atol=1e-6), (tag, 'cuff_overlap 0 -> sleeve ends at wrist pivot', Ws, W)
+    assert np.allclose(pts[-1], Ws, atol=1e-4), (tag, 'line must end at W')
+    assert b['kappa_max'] < 1e-9, (tag, 'straight sleeve must have zero curvature', b['kappa_max'])
+    v = Ws - S
+    L = max(1e-9, float(np.hypot(v[0], v[1])))
+    nrm = np.array([-v[1], v[0]]) / L
+    assert float(np.max(np.abs((pts - S) @ nrm))) < 1e-6, (tag, 'centreline deviates from straight chord')
+    assert abs(float(b['finger_deg']) - float(fdeg)) < 1e-6, (tag, 'palm-down finger angle must be kept', b['finger_deg'], fdeg)
+    assert b['tip_error'] < 0.05, (tag, b['tip_error'])
+    assert abs(b['sleeve_half_width_src'] - tpl.wrist_band_half_src * tpl.hand_scale) < 0.05, tag
+    assert abs(float(tpl.ball_radius_src) - float(tpl.wrist_band_half_src)) < 1e-6, tag
+
+
 for side in ('left', 'right'):
     S0 = r.skeleton_arm(meta_lb, side)['shoulder']
     for K in keys_probe[side] + [(470, 1410), (950, 1460), (620, 1380)]:
@@ -300,15 +324,14 @@ for side in ('left', 'right'):
         _, _, b = tpl_type[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
                                         style=r.TYPE_ARM_STYLE)
         _assert_straight_arm(b, f'{side}_type_off{Koff}')
-    for Koff in ((-151, 394), (-81, 444), (120, 420), ((-30, 390))):
-        _, _, b = tpl_mouse[side].render(S0, (S0[0]+Koff[0], S0[1]+Koff[1]), side,
-                                         style=r.MOUSE_ARM_STYLE)
-        _assert_straight_arm(b, f'{side}_mouse')
-        # Mouse hand: fingers point OUTWARD (toward the mouse side) relative to the arm
-        out_sign = -1.0 if side == 'left' else 1.0
-        chord = math.degrees(math.atan2(b['W_sleeve'][0] - S0[0], b['W_sleeve'][1] - S0[1]))
-        f = float(b['finger_deg'])
-        assert (f - chord) * out_sign > 0.0 or abs(Koff[0]) < 40, (side, Koff, f, chord)
+    # Round 15: mouse paw no longer aligns to the chord — it is forced palm-down
+    # (±20 deg from straight down) and the wrist bends through the ball-joint cap.
+    out_sign_m = -1.0 if side == 'left' else 1.0
+    for Koff in ((-151, 394), (-81, 444), (120, 420), (-30, 390)):
+        fdeg = out_sign_m * 20.0
+        _, _, b = tpl_mouse[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
+                                         style=r.MOUSE_ARM_STYLE, finger_deg=fdeg)
+        _assert_mouse_ball_arm(tpl_mouse[side], b, f'{side}_mouse{Koff}', fdeg)
     for u in np.linspace(0.0, 1.0, 21):
         K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, float(u), style=r.HUG_ARM_STYLE)
         _, _, b = tpl_hug[side].render(S0, K_t, side, style=r.HUG_ARM_STYLE,
@@ -351,17 +374,25 @@ for Kx in (733.0, 830.0, 900.0, 970.0, 1218.0, 1268.7):
         assert b['tip_error'] < 0.05 and b['kappa_max'] < 1e-9
 # no centre configured (legacy callers / hug) -> finger_out_deg stays zero.
 assert r.finger_out_deg((1218.0, 1440.0), r.TYPE_ARM_STYLE) == 0.0
-# mouse preset: straight sleeve aligned (zero kink); the original paw art keeps
-# the fingers pointing slightly OUTWARD of the arm (left -12.75 deg, right +1.25)
+# Round 15 mouse preset: straight sleeve S->W (cuff_overlap 0), paw forced
+# palm-down (±20 deg) with the bent wrist flowing through the ball-joint cap.
 ms = dict(r.MOUSE_ARM_STYLE, finger_out_center_x=900.0, finger_out_rest_x=560.0)
 for side, tpl, S, out_sign in (('left', tpl_mouse['left'], S_left, -1.0),
                                ('right', tpl_mouse['right'], S_right, 1.0)):
-    for K in ((330.0, 1215.0), (250.0, 1290.0), (500.0, 1200.0)):
-        _, _, b_m = tpl.render(S, K, side, style=ms)
-        assert abs(_wrist_kink_deg(b_m)) < 0.05, (side, K, _wrist_kink_deg(b_m))
+    k_list = ((330.0, 1215.0), (250.0, 1290.0), (500.0, 1200.0)) if side == 'left' else \
+             ((1209.0, 1215.0), (1289.0, 1290.0), (1039.0, 1200.0))
+    for K in k_list:
+        fdeg = out_sign * 20.0
+        _, _, b_m = tpl.render(S, K, side, style=ms, finger_deg=fdeg)
+        _assert_mouse_ball_arm(tpl, b_m, f'{side}_mouse_ball', fdeg)
+        # Mouse-side targets (chord ~48 deg off vertical): the forced palm-down
+        # angle bends the wrist ~25-30 deg toward vertical relative to the chord.
         chord = math.degrees(math.atan2(b_m['W_sleeve'][0] - S[0], b_m['W_sleeve'][1] - S[1]))
-        assert (float(b_m['finger_deg']) - chord) * out_sign > 0.0, (side, K)
-print('PASS straight-arm alignment (round 11): zero wrist kink for ALL keys and mouse; fingers stay outward via paw cuff offset; no post-alignment splay')
+        if abs(chord) > 40.0:
+            assert _wrist_kink_deg(b_m) * out_sign < -15.0, (side, K, _wrist_kink_deg(b_m))
+            # The ball-joint cap (radius == sleeve half width) absorbs any bend angle.
+            assert abs(_wrist_kink_deg(b_m)) < 75.0, (side, K, _wrist_kink_deg(b_m))
+print('PASS straight-arm alignment (round 11): zero wrist kink for ALL keys; mouse palm-down (round 15): straight sleeve S->W, forced finger angle kept, wrist bend via ball-joint cap')
 
 # Round 8 root layering masks + reveal function sanity.
 import loonbao_ip as _lip
@@ -400,7 +431,15 @@ print('PASS root feather (round 10): top-layer arm opaque past the shoulder feat
 # Round 9/10: paw ink thicker; mask-warp helper retired with the masking.
 _st_v = _lip._assets(304, 372, 252.0)
 assert not hasattr(_lip, '_reveal_mask_warp')
-assert r.BONE_ARM_STYLE['hand_ink_extra_src'] > 0.0 and r.BONE_ARM_STYLE['ink_boost_src'] >= 2.0
+assert r.BONE_ARM_STYLE['hand_ink_extra_src'] >= 0.0 and r.BONE_ARM_STYLE['ink_boost_src'] >= 2.8, (
+    'round 15: rendered arm ink must match the untouched rest-arm outline (11-13 src px)')
+# Round 15: per-preset ink boost + mouse ball-joint wrist + reach cap must stay in sync.
+assert r.MOUSE_ARM_STYLE['ink_boost_src'] >= 3.4 and r.MOUSE_ARM_STYLE['wrist_ball_joint'] and \
+    r.MOUSE_ARM_STYLE['force_finger_deg'] and r.MOUSE_ARM_STYLE['cuff_overlap_src'] == 0.0, (
+    'round 15: mouse arm = ball-joint wrist + forced palm angle + thicker ink')
+assert r.HUG_ARM_STYLE['ink_boost_src'] >= 4.2 and r.TYPE_ARM_STYLE['max_reach_src'] > 0, (
+    'round 15: hug ink thicker + typing reach cap configured')
+print('PASS round 15 ink boost / mouse ball-joint / reach-cap style values')
 _ink_src = np.zeros((120, 120, 4), np.uint8)
 _ink_src[..., :3] = (250, 250, 250); _ink_src[..., 3] = 0
 import cv2 as _cv2

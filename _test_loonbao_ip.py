@@ -121,14 +121,19 @@ class LoonbaoTests(unittest.TestCase):
             self.assertEqual(st['arm_' + side + '_pivot'],
                              (st['dx'] + arm['shoulder'][0] * st['scale'],
                               st['dy'] + arm['shoulder'][1] * st['scale']))
-            # Rest arm top center must land on the canonical shoulder (<=3px).
+            # Rest arm top center must land on the canonical shoulder x (<=3px).
+            # Round 15 (肩部稍微往下一些): the canonical shoulder y is the rest arm
+            # top lowered by the fixed shoulder drop (935 -> 986 = +51 src px) so
+            # the stretching sleeve root no longer cuts into the cheek.
             arr = np.array(Image.open(d / f'arm_{side}.png').convert('RGBA'))
             ys, xs = np.where(arr[..., 3] > 20)
             row = int(ys.min()) + 10
             cx = (float(xs[ys == row].min()) + float(xs[ys == row].max())) * 0.5
-            cy = float(ys.min()) + 10.0
+            cy = float(ys.min())
             self.assertLessEqual(abs(cx - arm['shoulder'][0]), 3.0, (side, cx))
-            self.assertLessEqual(abs(cy - arm['shoulder'][1]), 4.0, (side, cy))
+            drop = float(arm['shoulder'][1]) - cy
+            self.assertGreaterEqual(drop, 40.0, (side, drop))
+            self.assertLessEqual(drop, 60.0, (side, drop))
         # Head-side hold targets are part of the same skeleton contract.
         self.assertEqual(loonbao_ip.rig.skeleton_head_sides(meta),
                          {'left': (482.0, 594.0), 'right': (1054.0, 594.0)})

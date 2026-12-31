@@ -526,8 +526,17 @@ BONE_ARM_STYLE = {
     'arc_R_target_src': 600.0,     # target bend radius (src px): gentle slight bow (微微弯曲), never a big arc
     'arc_min_R_src': 155.0,        # hard floor on centreline bend radius (inner clearance >110 src px)
     'arc_bow_min_src': 14.0,       # minimum sagitta target (capped to 0.13*chord): keeps a slight bow, never stiff
-    'ink_boost_src': 2.2,          # outline stroke thickening (src px): round 9 加粗 (原 8px -> ~12.4px before hand_scale)
-    'hand_ink_extra_src': 1.0,     # extra paw-only outline thickening (round 9 手的描边粗一些)
+    # Round 15 (手每次变形后黑边太细): stroke thickening raised from 2.2 so the
+    # rendered sleeve / paw outline (~12-13 src px at 684 window) matches the
+    # untouched rest-arm artwork (arm_left/right.png ink 11-13 src px).
+    'ink_boost_src': 2.9,          # outline stroke thickening (src px)
+    'hand_ink_extra_src': 0.0,     # paw extra now folded into ink_boost_src (kept for compat)
+    # Round 15 (抱胸只截到手臂 / 鼠标手掌朝下): when True the rigid paw sprite gets
+    # a half-disk wrist cap (radius == wrist band half width, yellow + ink rim)
+    # prepended above the wrist row and the sleeve ends exactly at the wrist
+    # pivot, so the paw may rotate independently of the sleeve (bent wrist =
+    # ball joint) with a continuous outline and no notch / broken face.
+    'wrist_ball_joint': False,
     'arc_bow_frac_max': 0.19,      # maximum outward sagitta as fraction of chord length
     'arc_psi1_min_in_deg': 18.0,   # wrist tangent tapers inward by >=18 deg vs chord (no cuff hook)
     'arc_psi1_max_in_deg': 34.0,   # wrist tangent tapers inward by <=34 deg vs chord (soft handle)
@@ -949,7 +958,12 @@ HUG_ARM_STYLE = {
     # (still one fixed anchor on the torso, above the rigid waist zone y=1000).
     # The junction where the sleeve outline meets the torso contour therefore
     # sits lower on the shoulder instead of right under the chin.
-    'hug_anchor_drop_src': 50.0,
+    # Round 15: the canonical shoulder itself moved down 40 src px (y 946 -> 986),
+    # so the extra hug drop shrinks to 10 to keep the round-14 hold anchor at 996.
+    'hug_anchor_drop_src': 10.0,
+    # Round 15 ink: 0.80 scale hug arm gets the same rendered outline (~12.5 src)
+    # as the untouched rest-arm artwork.
+    'ink_boost_src': 4.4,
     # Round 14 (胳肢窩線條收一些): radial (d0, d1) src px from the dropped anchor
     # inside which the sleeve's INNER half that lies inside the torso silhouette
     # is hidden — its inner ink line dissolves into the chest instead of drawing
@@ -964,6 +978,14 @@ HUG_ARM_STYLE = {
 # the paw rotation is solved so its cuff axis continues the arm with zero kink.
 TYPE_ARM_STYLE = {
     'arc_straight': True,
+    # Round 15 (手的长度要有限制，按不到的就不按了): the arm never stretches past
+    # this chord length (src px, shoulder -> target). A key farther than this from
+    # its shoulder is simply not pressed (the hand stays at rest). 540 src =
+    # 1.9x the rest arm (285 src) — the same reach the mouse arm uses (461-533),
+    # covers 29 left-hand / 50 right-hand keys incl. every home-row letter; only
+    # far cross-body keys (Tab, Digit1, Enter, Backspace when the mouse holds the
+    # other hand ...) are skipped.
+    'max_reach_src': 540.0,
     # Round 8: keys outside the central keyboard band splay fingers outward a
     # little (中央区域以外微微手指朝外); centre x / rest x are filled per call.
     'finger_out_band_src': 85.0,
@@ -993,6 +1015,18 @@ MOUSE_ARM_STYLE = {
     # rotation is solved so its cuff axis continues the arm, leaving the fingers
     # pointing slightly OUTWARD onto the mouse button (微微朝外按在滑鼠键上).
     'arc_straight': True,
+    # Round 15 (手掌朝下 / 两个手指按在滑鼠键上): the mouse paw no longer follows
+    # the chord angle (that pointed the fingers left with the outer digit poking
+    # up). The paw is turned palm-down by a fixed angle (caller passes
+    # finger_deg = lean_dir * _MOUSE_HAND_OUT_DEG) and the wrist bends through a
+    # round ball-joint cap (wrist_ball_joint) so the straight sleeve outline
+    # flows continuously into the paw — no V notch.
+    'force_finger_deg': True,
+    'wrist_ball_joint': True,
+    'cuff_overlap_src': 0.0,
+    # Round 15 ink: mouse preset overrides the shared boost so the thinner
+    # 0.80 sleeve/paw scales land at the same rendered ink as the rest arm.
+    'ink_boost_src': 3.6,
     # Round 8: mouse is far outside the central band -> fingers keep a small
     # steady outward splay (微微朝外按在滑鼠键上).
     'finger_out_band_src': 85.0,
@@ -1580,6 +1614,75 @@ class BoneArmTemplate:
         self.wrist_band_half_src = float(np.mean(band_w)) if band_w else 49.5
         if st.get('sleeve_match_band', True):
             self.sleeve_scale = float(self.hand_scale) * self.wrist_band_half_src / float(self.strip_hw)
+        if bool(st.get('wrist_ball_joint', False)):
+            self._apply_wrist_ball(arr, st)
+
+    def _apply_wrist_ball(self, arr, st):
+        """Round 15: prepend an opaque half-disk wrist cap above the wrist row.
+
+        The cap (radius R = wrist band half width, yellow fill + ink rim matching
+        the thickened paw outline) is centered on the wrist pivot. The sleeve
+        ends exactly at the pivot (cuff_overlap 0) so its two outline lines are
+        tangent to the cap circle; whatever angle the paw is rotated by, the
+        sleeve outline flows into the cap arc and on into the paw outline — a
+        clean bent wrist with no V notch / poke-through.
+        """
+        R = float(self.wrist_band_half_src)
+        a = arr[..., 3].astype(np.float32) / 255.0
+        rgb = arr[..., :3].astype(np.float32)
+        lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+        ink = (lum < 105.0) & (a > 0.5)
+        runs = []
+        for r in range(max(0, self.wr - 10), min(self.h, self.wr + 16)):
+            row = ink[r]
+            xs = np.where(row)[0]
+            if xs.size == 0:
+                continue
+            i0 = int(xs[0])
+            k0 = i0
+            while k0 < self.w and row[k0]:
+                k0 += 1
+            i1 = int(xs[-1])
+            k1 = i1
+            while k1 >= 0 and row[k1]:
+                k1 -= 1
+            runs.extend([k0 - i0, i1 - k1])
+        ink_w = float(np.median(runs)) if runs else 12.0
+        ink_w = max(4.0, min(ink_w, 0.45 * R))
+        paw_ink = ink.copy()
+        paw_ink[:max(0, self.wr - 12), :] = False
+        ink_col = np.median(rgb[paw_ink], axis=0) if paw_ink.any() else np.array([42.0, 36.0, 34.0], dtype=np.float32)
+        c0 = int(max(0, self.wc - 0.35 * R))
+        c1 = int(min(self.w, self.wc + 0.35 * R))
+        r0 = min(self.h - 1, self.wr + 8)
+        r1 = min(self.h, self.wr + 34)
+        sub = arr[r0:r1, c0:c1]
+        sa = sub[..., 3] > 200
+        yel = np.median(sub[..., :3][sa].reshape(-1, 3), axis=0).astype(np.float32) if sa.any() \
+            else np.array([253.0, 204.0, 70.0], dtype=np.float32)
+        extra = max(1, int(round(R)) - 14)      # rows prepended above the wrist row
+        pivot_row = extra + 14                   # same pivot as before, shifted down
+        w = self.w
+        ball = np.zeros((extra, w, 4), dtype=np.float32)
+        ys = (np.arange(extra, dtype=np.float32) + 0.5) - float(pivot_row)
+        xs = (np.arange(w, dtype=np.float32) + 0.5) - float(self.wc)
+        rr = np.sqrt(xs[None, :] ** 2 + ys[:, None] ** 2)
+        a_out = np.clip(R + 0.5 - rr, 0.0, 1.0)
+        a_in = np.clip((R - ink_w) + 0.5 - rr, 0.0, 1.0)
+        col = ink_col[None, None, :] * (1.0 - a_in[..., None]) + yel[None, None, :] * a_in[..., None]
+        ball[..., :3] = (col / 255.0) * a_out[..., None]
+        ball[..., 3] = a_out
+        old = self.pm[self.hy0:self.h, :, :]
+        paw = np.concatenate([ball, old[14:]], axis=0)
+        self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)
+        self.paw_h, self.paw_w = int(paw.shape[0]), int(w)
+        self.paw_pivot = (float(self.wc), float(pivot_row))
+        self.paw_tip = (float(self.paw_tip[0]), float(self.paw_tip[1]) + float(extra))
+        self.wrist_to_tip_src = np.array(
+            [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
+            dtype=np.float64)
+        self.ball_radius_src = R
+        self.ball_ink_src = ink_w
 
     def solve(self, shoulder, target_src, side, press=0.0, style=None,
               finger_deg=None, elbow_offset=None):
@@ -1601,8 +1704,11 @@ class BoneArmTemplate:
             # chord the fingers already point along the arm toward the outer key
             # (left paw 12.75 deg / right paw 1.25 deg outward of the cuff axis),
             # so fingers stay slightly outward with a seamless straight wrist.
-            finger_deg = aligned_finger_deg(
-                shoulder, K, side, off, self.wrist_axis_off_deg, st)
+            # Round 15: with force_finger_deg (mouse preset + ball-joint wrist) the
+            # caller's palm-down finger_deg is kept instead of chord alignment.
+            if not (bool(st.get('force_finger_deg', False)) and finger_deg is not None):
+                finger_deg = aligned_finger_deg(
+                    shoulder, K, side, off, self.wrist_axis_off_deg, st)
         b = solve_bone_chain(shoulder, K, side, off, st,
                              finger_deg=finger_deg, elbow_offset=elbow_offset)
         # Sleeve end tangent follows the paw cuff axis (wrist band direction in
