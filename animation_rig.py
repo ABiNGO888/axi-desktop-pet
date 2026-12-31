@@ -937,6 +937,13 @@ HUG_ARM_STYLE = {
     'hug_finger_deg': 156.0,       # fingers point UP and ~24 deg INWARD toward head (left +156, right -156)
     'hug_elbow_out_scale': 1.88,   # elbow pushed outward so forearm wraps around outside of cheek
     'hug_elbow_up_frac': 0.28,     # elbow sits slightly below jaw height (S_y - up_frac*|dy_head|)
+    # Round 12 (头晕抱头): 手可以稍微长些 — the hold paw may reach a little longer
+    # / higher than the raw head_sides anchor so both paws cup the head sides at
+    # temple height (fingertips level with the eyes): hold_K = head_sides +
+    # (side_sign*hug_reach_out_src, -hug_reach_up_src). Style-driven -> shared by
+    # every IP using the hug rig; set 0 to fall back to raw head_sides.
+    'hug_reach_out_src': 6.0,
+    'hug_reach_up_src': 42.0,
 }
 
 
@@ -989,9 +996,10 @@ def hug_bone_params(meta, side, t, style=None):
     Every anchor is derived from ``meta.skeleton`` via ``skeleton_arm`` and
     ``skeleton_head_sides`` — no per-animation shoulder or ad-hoc canvas point:
       * t=0: paw at resting fingertip, fingers hanging down, elbow at resting elbow.
-      * t=1: paw cups head side (``head_sides``), fingers point up-inward, elbow
-        swung OUTSIDE the cheek so the C1 arm curve hugs the head from outside
-        instead of cutting straight across the face/chin.
+      * t=1: paw cups head side at temple height (``head_sides`` + round-12 reach
+        offsets ``hug_reach_out_src`` / ``hug_reach_up_src``), fingers point
+        up-inward, elbow swung OUTSIDE the cheek so the C1 arm curve hugs the
+        head from outside instead of cutting straight across the face/chin.
     Between 0 and 1 the fingertip swings on an outward polar arc around the fixed
     shoulder with monotonically growing radius (never crosses belly, never stubs).
     """
@@ -1006,7 +1014,11 @@ def hug_bone_params(meta, side, t, style=None):
     hs = skeleton_head_sides(meta).get(str(side))
     if hs is None:
         hs = (S[0] + sign * 110.0, S[1] - 352.0)
-    hold_K = np.asarray(hs, dtype=np.float64)
+    # Round 12: hold paw reaches a little longer/higher (手可以稍微長些) than the
+    # raw head_sides anchor — same side sign as the shoulder side, never moves S.
+    hold_K = np.asarray(hs, dtype=np.float64) + np.array(
+        [sign * float(st.get('hug_reach_out_src', 0.0)),
+         -abs(float(st.get('hug_reach_up_src', 0.0)))], dtype=np.float64)
 
     u = smoothstep(max(0.0, min(1.0, float(t))))
     rv = rest_tip - S

@@ -2342,7 +2342,9 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     _draw_loonbao_sign(pet, p, st, front=True)
 
 
-_DIZZY_TIP_SRC = {'left': (482.0, 594.0), 'right': (1054.0, 594.0)}
+# Legacy skinned-arm keyframe tips; round 12 mirrors HUG_ARM_STYLE's extra reach
+# (head_sides 482/1054,594 + 6 px outward, 42 px up) so both codepaths agree.
+_DIZZY_TIP_SRC = {'left': (476.0, 552.0), 'right': (1060.0, 552.0)}
 _DIZZY_INWARD_DEG = 22.0
 _DIZZY_PALM_TAIL = 67.0
 
@@ -2408,13 +2410,27 @@ def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL,
 def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     """Curved hold-head arms cupping the head sides from the fixed skeleton shoulders.
 
-    Uses the shared C1 curved ``BoneArmTemplate`` rig (same unified skeleton
+    Uses the shared curved ``BoneArmTemplate`` rig (same unified skeleton
     ``meta.skeleton`` shoulder as rest/typing/mouse/sign — shoulders NEVER move):
     the sleeve leaves the fixed shoulder, swings OUTSIDE the cheek and curves up
     along the side of the head so it never cuts straight across the face/chin.
     The rigid original paw (scale 0.80, never enlarged) lands its fingertips on
-    ``head_sides`` pointing up-inward to hug the head. ``merge_root_behind_torso``
-    hides sleeve ink inside the torso so no black lines cross chest or cheek.
+    the round-12 hold target (head_sides + small reach offset: 手可以稍微長些)
+    pointing up-inward to hug the head.
+
+    Round 12 (手圖層在上，連接處注意): the arms are the TOPMOST layer — no
+    ``merge_root_behind_torso`` masking any more (it hid the sleeve behind the
+    torso/cheek and made the arm look cut off at the shoulder). Same top-layer
+    contract as typing / mouse: fully opaque tube past the tiny root-cap ramp
+    (``reveal_straight_arm_root`` pad 0 / fade 12). Unlike the typing/mouse
+    arms there is NO ``_clip_arm_root`` silhouette trim here: the hug sleeve
+    leaves the fixed shoulder upward inside the torso contour, so the rest is
+    already inside the body, while the trim's 22 px fade left a pale smudge /
+    gap right where the arm's outer contour meets the torso contour (肩部連接
+    處破面). With the plain root ramp the arm outline flows straight into the
+    torso outline at every raise angle. No shoulder socket either: the raised
+    sleeve itself covers the shoulder corner, while the rest-arm socket patch
+    would leave a stray floating ink dash on the chest beside the sleeve.
     """
     a = max(0.0, min(1.0, float(alpha)))
     if a <= 0.005:
@@ -2425,7 +2441,6 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     p.setOpacity(a)
     dx, dy, scale = st['dx'], st['dy'], st['scale']
     tpls = _hug_arm_templates(st['meta'])
-    cover = _body_yellow_mask()
     for side in ('left', 'right'):
         S_src = tuple(float(v) for v in rig.skeleton_arm(st['meta'], side)['shoulder'])
         K_src, finger_deg, elbow_offset = rig.hug_bone_params(
@@ -2434,9 +2449,9 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
             S_src, K_src, side, style=rig.HUG_ARM_STYLE,
             finger_deg=finger_deg, elbow_offset=elbow_offset)
         h_im, w_im = arr_u8.shape[:2]
-        arr_u8 = rig.merge_root_behind_torso(
-            arr_u8, (x0, y0, w_im, h_im), cover, 0.0, 0.0, 1.0,
-            S_src, tuple(float(v) for v in bones['W_sleeve']), 210.0, 30.0)
+        arr_u8 = rig.reveal_straight_arm_root(
+            arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'),
+            pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
         img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                      QImage.Format_RGBA8888_Premultiplied).copy()
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)

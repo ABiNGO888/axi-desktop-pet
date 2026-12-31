@@ -139,10 +139,18 @@ for side in ('left', 'right'):
         assert b['kappa_max'] < 1.0 / 40.0, (side, u, b['kappa_max'])
         rads.append(math.hypot(K_t[0] - S0[0], K_t[1] - S0[1]))
     assert min(rads[1:]) > 10.0
-    # u=1 lands on canonical head_sides.
+    # u=1 lands on head_sides + round-12 reach offset (手可以稍微長些): out 6 px, up 42 px.
     K_end, _, _ = r.hug_bone_params(meta_lb, side, 1.0)
-    assert np.allclose(K_end, hs, atol=1e-4), (K_end, hs)
-print('PASS curved hug hug_bone_params: head_sides endpoint, hand_scale=0.80 constant, C1 curvature bounded')
+    sgn = -1.0 if side == 'left' else 1.0
+    reach = np.array([sgn * r.HUG_ARM_STYLE['hug_reach_out_src'],
+                      -r.HUG_ARM_STYLE['hug_reach_up_src']], dtype=float)
+    assert reach[1] < 0.0 and reach[0] * sgn > 0.0, reach
+    assert np.allclose(K_end, hs + reach, atol=1e-4), (K_end, hs, reach)
+    # the extended hold arm is a little longer than the raw head_sides reach (手稍微長些, ~+11%)
+    raw_len = math.hypot(hs[0] - S0[0], hs[1] - S0[1])
+    hold_len = math.hypot(K_end[0] - S0[0], K_end[1] - S0[1])
+    assert 1.06 < hold_len / raw_len < 1.20, (side, hold_len, raw_len)
+print('PASS curved hug hug_bone_params: head_sides+reach endpoint, hand_scale=0.80 constant, C1 curvature bounded')
 
 # ---- Cross-engine PIXEL contract for rigid paw placement (Pillow vs OpenCV) ----
 # Guards against warpAffine flag/default semantic changes (e.g. OpenCV 4 vs 5) and
