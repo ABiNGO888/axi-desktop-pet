@@ -982,12 +982,16 @@ TYPE_ARM_STYLE = {
     'arc_straight': True,
     # Round 15 (手的长度要有限制，按不到的就不按了): the arm never stretches past
     # this chord length (src px, shoulder -> target). A key farther than this from
-    # its shoulder is simply not pressed (the hand stays at rest). 548 src =
-    # 1.9x the rest arm (285 src) — the same reach the mouse arm uses (461-533),
-    # and still just enough for the outer right-hand Top-row key Q (541 src from
-    # the round-16 shoulder y=970) while far cross-body keys (Tab, Digit1,
-    # Enter, PrintScreen ...) are skipped.
-    'max_reach_src': 548.0,
+    # its shoulder is simply not pressed (the hand stays at rest).
+    # Round 22 (左半边按钮都要按得到 / 键盘一分为二 左右手各按一半): the user
+    # rejected skipping keys just because the sleeve leaves the body outline, and
+    # wants every key of the keyboard pressable. The farthest of the 60
+    # calibrated keys is Backquote ≈ 603 src (Digit7 ≈ 597, Digit1 ≈ 578,
+    # Digit8 ≈ 571, Tab ≈ 566, KeyU ≈ 563, Digit2 ≈ 556, Digit9 ≈ 550 from the
+    # fixed shoulders; 250–1000 px windows all within 603). 610 keeps a small
+    # margin so ALL 60 keys are pressed; only truly far targets (cross-body
+    # PrintScreen 660, off-keyboard targets > 610) are still skipped.
+    'max_reach_src': 610.0,
     # Round 8: keys outside the central keyboard band splay fingers outward a
     # little (中央区域以外微微手指朝外); centre x / rest x are filled per call.
     'finger_out_band_src': 85.0,

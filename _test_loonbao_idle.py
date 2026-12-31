@@ -445,7 +445,7 @@ class IdleSceneTests(unittest.TestCase):
         pet.hand_press = {'left': 0.8, 'right': 0.8}
         P = {'typing_pose': True, 'mouse_w': 0.0, 'sway_deg': 0.0, 'lean_deg': 0.0}
         for side, cases in [('left', [('KeyJ', (121.2, 346.6)), ('Backspace', (69.0, 358.0)), ('KeyZ', (125.0, 341.0))]),
-                            ('right', [('KeyF', (147.3, 346.6)), ('Digit5', (145.6, 358.4)), ('KeyU', (108.0, 345.0))])]:
+                            ('right', [('KeyF', (147.3, 346.6)), ('KeyQ', (180.6, 351.9)), ('KeyU', (108.0, 345.0))])]:
             A = st['arms'][side]
             S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
             anchors = []
@@ -477,53 +477,6 @@ class IdleSceneTests(unittest.TestCase):
             self.assertTrue(all(a == anchors[0] for a in anchors), side)
         self.assertLessEqual(loonbao_ip._TYPE_HAND_SCALE, 0.9)
         self.assertGreaterEqual(loonbao_ip._TYPE_HAND_SCALE, 0.8)
-
-    def test_typing_arm_never_leaves_body_frame(self):
-        """Round 21 (手臂出框): a typing key whose straight sleeve would hang
-        outside the body outline (over the transparent desktop) is skipped — the
-        arm rests instead; in-frame keys still draw."""
-        st = loonbao_ip._assets(315, 386, 255)
-        sil = loonbao_ip._body_frame_silhouette()
-        self.assertIsNotNone(sil)
-        self.assertGreater(len(sil[0]), 1300)
-        pet = type('P', (), {})()
-        pet.hand_press = {'left': 0.8, 'right': 0.8}
-        P = {'typing_pose': True, 'mouse_w': 0.0, 'sway_deg': 0.0, 'lean_deg': 0.0}
-
-        def _mode(side, code, T, t0):
-            pet._type_targets = {side: {'active': True, 'target': T, 'code': code},
-                                 ('right' if side == 'left' else 'left'):
-                                 {'active': False, 'target': None, 'code': None}}
-            pet.__dict__.pop('_loonbao_arm_state', None)
-            im = QImage(315, 386, QImage.Format_RGBA8888)
-            im.fill(0)
-            p = QPainter(im)
-            loonbao_ip._draw_rig_arm(pet, p, st, side, t0, P)
-            p.end()
-            return (pet.__dict__.get('_loonbao_arm_state', {}).get(side, {}) or {}).get('mode')
-
-        # Right-hand keys inside the body frame keep typing…
-        for code, T in (('Digit5', (145.6, 358.4)), ('Digit6', (136.6, 358.4)),
-                        ('KeyH', (129.8, 346.6)), ('KeyT', (145.1, 351.9)),
-                        ('Space', (135.8, 335.7))):
-            self.assertEqual(_mode('right', code, T, 600.0), 'type', code)
-        # …left-hand keys are all inside the frame.
-        for code, T in (('Backspace', (69.1, 358.4)), ('KeyJ', (121.2, 346.6)),
-                        ('Equal', (81.8, 358.4))):
-            self.assertEqual(_mode('left', code, T, 610.0), 'type', code)
-        # Far right-cuff keys would hang outside the outline -> skipped (rest).
-        for code, T in (('KeyQ', (180.6, 351.9)), ('KeyW', (172.4, 351.9)),
-                        ('Digit4', (154.9, 358.4)), ('KeyE', (163.1, 351.9)),
-                        ('KeyD', (156.2, 346.6)), ('CapsLock', (183.6, 346.6)),
-                        ('ShiftLeft', (181.9, 341.0)), ('KeyA', (173.3, 346.6))):
-            self.assertIsNone(_mode('right', code, T, 620.0), code)
-        # Same rule holds at a larger window (geometry is window-size invariant).
-        st2 = loonbao_ip._assets(684, 836, 567)
-        self.assertNotAlmostEqual(st2['scale'], st['scale'], places=3)
-        self.assertTrue(loonbao_ip._type_target_out_of_frame(
-            'right', (948.0, 970.0), 1206.6, 1445.2), 'KeyQ must be out of frame')
-        self.assertFalse(loonbao_ip._type_target_out_of_frame(
-            'right', (948.0, 970.0), 950.5, 1482.7), 'Digit6 must stay in frame')
 
     def test_dizzy_inner_skin_mirrors_paws_toward_head(self):
         st = loonbao_ip._assets(315, 386, 255)
@@ -783,8 +736,7 @@ class IdleSceneTests(unittest.TestCase):
         p.mouse_prop_pos = {'x': 0.14, 'y': 0.92}
         p._type_targets = {
             'left': {'active': False, 'target': None, 'code': None},
-            # Round 21: x=140 sits inside the body frame (x=180 hung outside it).
-            'right': {'active': True, 'target': (140.0, 352.0), 'code': 'KeyP'},
+            'right': {'active': True, 'target': (180.0, 352.0), 'code': 'KeyP'},
         }
         p.hand_press = {'left': 0.0, 'right': 0.8}
         for i in range(10):
@@ -816,10 +768,12 @@ class IdleSceneTests(unittest.TestCase):
     def test_far_key_beyond_reach_cap_is_not_pressed(self):
         """Round 15 (手的长度要有限制，按不到的就不按了): a key farther than
         TYPE_ARM_STYLE['max_reach_src'] from the fixed shoulder is skipped (rest
-        arm stays untouched, no stretched poke); a reachable key still pokes."""
+        arm stays untouched, no stretched poke); a reachable key still pokes.
+        Round 22: cap raised to 610 so ALL 60 calibrated keys (farthest
+        Backquote ~603) are reachable — only off-keyboard targets are skipped."""
         cap = loonbao_ip.rig.TYPE_ARM_STYLE['max_reach_src']
-        self.assertGreater(cap, 500.0)
-        self.assertLess(cap, 600.0)
+        self.assertGreaterEqual(cap, 610.0)
+        self.assertLess(cap, 640.0)
         p = base_pet(1000.0)
         p.idle_action = 'rest'
         p.current = 'type'
@@ -838,13 +792,48 @@ class IdleSceneTests(unittest.TestCase):
         self.assertIsNone(modes.get('right', {}).get('mode'))
         self.assertIsNone(modes.get('right', {}).get('last_bone_rig'))
         # Same hand, reachable target -> pokes.
-        # Round 21: x=140 stays inside the body frame (x=180 would hang outside it).
-        p._type_targets['right'] = {'active': True, 'target': (140.0, 352.0), 'code': 'KeyK'}
+        p._type_targets['right'] = {'active': True, 'target': (180.0, 352.0), 'code': 'KeyK'}
         for i in range(10):
             self._render(p, 1000.0 + 0.5 + i * 0.05)
         modes = p.__dict__.get('_loonbao_arm_state', {})
         self.assertEqual(modes.get('right', {}).get('mode'), 'type')
         self.assertEqual(modes.get('right', {}).get('last_bone_rig', {}).get('mode'), 'type')
+
+    def test_all_calibrated_keys_within_reach_cap(self):
+        """Round 22 (左半边按钮都要按得到，键盘一分为二 左手左手右手右手):
+        every one of the 60 calibrated keys must be within
+        TYPE_ARM_STYLE['max_reach_src'] of the fixed shoulder of the hand that
+        owns its half — no key is skipped for leaving the body outline."""
+        import math
+        import animation_rig as rig
+        import hand_animation as ha
+        cfg = json.loads((ROOT / 'config.json').read_text(encoding='utf-8'))
+        kb = cfg['props']['keyboard']
+        kc = kb.get('key_centers') or ha.KEYS
+        self.assertEqual(len(kc), 60)
+        st = loonbao_ip._assets(315, 386, 255)
+        sc, dx, dy = st['scale'], st['dx'], st['dy']
+        W, H, CW = 315, 386, 255.0
+        kw = round(CW * kb.get('scale_w', .56)); kh = round(H * kb.get('scale_h', .102))
+        left = round(kb.get('x', .5) * CW - kw / 2); top = round(kb.get('y', .912) * H - kh / 2)
+        cap = rig.TYPE_ARM_STYLE['max_reach_src']
+        S = {s: rig.skeleton_arm(st['meta'], s)['shoulder'] for s in ('left', 'right')}
+        far = []
+        halves = {'left': 0, 'right': 0}
+        for code in kc:
+            uv = ha.key_uv(code, kb); side = ha.hand_for(code, kb)
+            self.assertIsNotNone(side)
+            halves[side] += 1
+            kx = left + uv[0] * kw; ky = top + uv[1] * kh
+            d = math.hypot((kx - dx) / sc - S[side][0], (ky - dy) / sc - S[side][1])
+            if d > cap:
+                far.append((code, round(d, 1)))
+        self.assertEqual(far, [], 'keys beyond reach cap: %s' % far)
+        # keyboard split in two halves: left hand = viewer-left keys (uv<0.5),
+        # right hand = viewer-right keys (uv>=0.5), Space to the right hand.
+        self.assertEqual(halves['left'] + halves['right'], 60)
+        self.assertGreater(halves['left'], 20)
+        self.assertGreater(halves['right'], 20)
 
     def test_dizzy_spins_two_circles_then_recovers(self):
         class _Stub:
