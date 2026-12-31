@@ -2160,7 +2160,13 @@ class PetWindow(QWidget):
         mp = self.prop_pm.get("mouse")
         if "mouse" in visible and mp is not None and not mp.isNull():
             pc = self.props_cfg["mouse"]
-            mp = mp.scaledToHeight(int(h * pc.get("scale_h", 0.16)), Qt.SmoothTransformation)
+            # Round 18: Loonbao's mouse prop is drawn a little smaller (proportion
+            # of scale_h, overridable via props.mouse.loonbao_scale) so the paw
+            # reads as resting on the buttons instead of swimming on a big mouse.
+            sh = float(pc.get("scale_h", 0.16))
+            if getattr(getattr(self, "_shift", None), "current", "axi") == "loonbao":
+                sh *= float(pc.get("loonbao_scale", 0.85))
+            mp = mp.scaledToHeight(max(1, int(h * sh)), Qt.SmoothTransformation)
             self.mouse_prop_size = (mp.width(), mp.height())
             pos = self.mouse_prop_pos or {"x": pc.get("x", 0.14), "y": pc.get("y", 0.92)}
             down = bool(self.frame_data and self.frame_data["buttons"])

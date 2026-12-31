@@ -415,7 +415,7 @@
           "bbox": [
             539,
             935,
-            725,
+            736,
             1329
           ],
           "wrist_row": 283,
@@ -498,13 +498,13 @@
           "file": "arm_right_mouse_rig.png",
           "extend_src": 80,
           "bbox": [
-            816,
+            805,
             935,
             1002,
             1329
           ],
           "wrist_row": 283,
-          "wrist_center": 80.89,
+          "wrist_center": 91.89,
           "tip_src": [
             883.13,
             1328.27

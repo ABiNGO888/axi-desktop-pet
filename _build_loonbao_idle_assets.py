@@ -227,6 +227,12 @@ def build_type_arms():
 # side): pinky fans out the most (-23 deg off the band axis), middle -15 deg,
 # index -11 deg. The thumb stub on the +u side is unchanged (it still peeks).
 #
+# Round 18: the user saw the r17 paw: "这个大拇指好像中间有一截断掉，你大拇指
+# 画清楚一点" — the r16/r17 thumb was a separate back layer, so the palm's ink rim
+# cut straight across its base and it read as a detached piece. Now the thumb is
+# a bigger chubby lobe drawn INSIDE the palm mask (union silhouette): one
+# continuous ink outline, base seamlessly joined to the palm, clear thumb.
+#
 # Geometry: everything is drawn in a local (u, v) frame attached to the wrist
 # band — +v runs along the band axis (the same tilt the original sleeve has at
 # the cut rows), +u is across the band toward the inner/thumb side. The pupil
@@ -237,7 +243,6 @@ def build_type_arms():
 MR_SS = 4
 MR_INK_R = 5.2
 MR_FILL = (253, 204, 70, 255)
-MR_THUMB_FILL = (250, 193, 57, 255)
 MR_INK = (38, 32, 25, 255)
 MR_GRID = (-115, 125, -60, 165)      # u0, u1, v0, v1
 MR_CUT_ROW = 228.0                   # collar polygon top row (above the cut, never copied)
@@ -254,9 +259,11 @@ MR_PAW = {
         ((-2.0, 43.0), (-16.0, 93.0), 13.6, 11.6),    # middle (longest, contact finger)
         ((23.0, 41.0), (14.0, 86.0), 13.2, 11.2),     # inner / index (least outward)
     ],
-    # thumb: plump stub behind the palm on the +u (inner) side, tip peeks out
-    'th_root': 36.0, 'th_v': 32.0, 'th_tip_u': 53.5, 'th_tip_v': 46.0,
-    'th_r0': 11.2, 'th_r1': 10.6,
+    # thumb (round 18): clear chubby lobe joined to the palm mask on the +u
+    # (inner) side, pointing down-forward — drawn as part of the same silhouette
+    # so the ink outline flows around it continuously (no broken segment).
+    'th_root': 36.0, 'th_v': 34.0, 'th_tip_u': 60.0, 'th_tip_v': 54.0,
+    'th_r0': 13.4, 'th_r1': 12.6,
 }
 
 
@@ -358,12 +365,14 @@ def _mr_tip_bbox(paw, wc, wr, slope):
 
 
 def _mr_build_paw_local(paw, band_poly, g):
-    """Draw the grip paw in the local (u, v) grid -> premultiplied float RGBA clip."""
-    # thumb first (behind the palm): only its outer lobe peeks out on the +u side
-    tm = g.new()
-    g.cap(tm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
-          paw['th_r0'], paw['th_r1'])
-    # front paw: collar stub + flaring palm + row-wise flare + rounded bottom + fingers
+    """Draw the grip paw in the local (u, v) grid -> premultiplied float RGBA clip.
+
+    Round 18: the thumb is drawn INSIDE the same mask as the palm (union
+    silhouette, one continuous ink outline) — the r16/r17 separate back thumb
+    got crossed by the palm's ink rim and read as a broken-off segment
+    ("大拇指中间有一截断掉"). Now it is a clear chubby thumb lobe sticking out
+    on the +u (inner) side, seamlessly joined to the palm.
+    """
     fm = g.new()
     cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
     v0, v1 = paw['flare_v0'], paw['flare_v1']
@@ -376,12 +385,11 @@ def _mr_build_paw_local(paw, band_poly, g):
     cc = cu_p * tt
     g.profile(fm, vs, cc - rr, cc + rr)
     g.ell(fm, cu_p, paw['palm_v'], r_p, paw['palm_rv'])
+    g.cap(fm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
+          paw['th_r0'], paw['th_r1'])
     for (b, t, r0, r1) in paw['fingers']:
         g.cap(fm, b, t, r0, r1)
-    thumb = _mr_cell_rgba(tm, MR_SS, MR_INK_R, MR_THUMB_FILL, MR_INK)
-    front = _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK)
-    out = front + thumb * (1.0 - front[..., 3:4])
-    return out
+    return _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK)
 
 
 def build_mouse_rig_arms():
@@ -415,9 +423,14 @@ def build_mouse_rig_arms():
     arm[..., :3] *= arm[..., 3:4]
     h0, w0 = arm.shape[:2]
     h_new = max(h0, wr + int(140 * ev_y) + 8)
-    if h_new > h0:
-        arm = np.concatenate([arm, np.zeros((h_new - h0, w0, 4), np.float32)], axis=0)
-    warped = cv2.warpAffine(local, inv, (w0, h_new), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+    # Round 18: the chubby thumb reaches past the type-arm bbox right edge
+    # (w0) — without extra columns the warp clipped its tip flat, which read
+    # as "thumb cut off mid-way". Give the warp canvas extra room on the right.
+    w_new = w0 + 36
+    pad = np.zeros((h_new, w_new, 4), dtype=np.float32)
+    pad[:h0, :w0] = arm
+    arm = pad
+    warped = cv2.warpAffine(local, inv, (w_new, h_new), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     arm[hy0:] = warped[hy0:]                          # replace the old type paw below the seam
     out = np.clip(np.rint(arm * 255.0), 0, 255)

@@ -70,7 +70,12 @@ _MOUSE_LEAN_DEG = 12.0  # slight lean left around the waist, butt planted
 # fixed shoulder to the paw and the paw rotation is SOLVED so its cuff axis
 # continues that line (zero wrist kink) — the fingers therefore land slightly
 # outward on the mouse button (screen-left for a left mouse hand, right mirror).
-_MOUSE_TOUCH_UV = (0.23, 0.29)
+# Round 18 (手指头要摸到滑鼠的按键上): moved the touch point from the upper-left
+# rim (0.23, 0.29) further onto the left-button face (0.30, 0.34) so the three
+# finger pads press down on the button instead of only grazing the mouse edge.
+# The mouse prop is also drawn a bit smaller for Loonbao only (props.mouse.
+# loonbao_scale, default 0.85) in main._draw_props.
+_MOUSE_TOUCH_UV = (0.30, 0.34)
 _MOUSE_HAND_SCALE = 0.80
 # Round 15 (手掌朝下，两个手指按在滑鼠键上): the mouse paw is turned palm-down
 # away from the chord direction by this many degrees toward the mouse side
