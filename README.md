@@ -1,9 +1,10 @@
-# 阿蜥桌寵 V2.6.17 · 龍寶統一骨骼圓曲度手臂（打字／滑鼠／抱頭共用肩錨點）＋吹口哨3字嘴／共享核心
+# 阿蜥桌寵 V2.6.18 · 龍寶統一骨骼圓曲度手臂（打字／滑鼠／抱頭共用肩錨點）＋吹口哨3字嘴／共享核心
 
 > **2026-12-30 最新更新（龍寶統一骨骼圓曲度骨骼模板，跨 IP 共用核心 `animation_rig.py`）：**
 > - **所有手臂動作共用同一套固定肩錨點**：全部讀 `meta.skeleton`（`rig.skeleton_arm` 左右肩 `[591,946]`／`[948,946]`），休息、打字、摸滑鼠、頭暈抱頭的肩膀在任何動作下都不漂移、不脫離身體。
-> - **打字／摸滑鼠手臂（第 7 輪直臂定稿）**：固定肩 S → 袖端 `W_sleeve` **一條直線**（`solve_straight_centerline`，κ=0；`TYPE_ARM_STYLE`／`MOUSE_ARM_STYLE` 開 `arc_straight=True`），掌部旋轉角由 `aligned_finger_deg` 二分反解，使袖端切向＝掌腕帶軸＝弦線方向（腕部 0° 折角）；手掌剛體不變形（打字 `hand_scale=0.88`／滑鼠 0.80），指角相對袖管保留原畫外撇（左 +11.95°／右 −2.07°），摸鼠時手指順直臂微微朝外按在滑鼠左鍵；指尖落點誤差 <0.05px。袖寬＝掌腕帶半寬（無台階）、描線 `ink_boost_src=1.7` 適中加粗、袖根 `clip_root_outside_silhouette` 不出身體輪廓、肩點 `meta.skeleton` 固定；抱頭維持單弧 `HUG_ARM_STYLE`。
-> - **肩部不出身體、肩點固定**：打字／摸滑鼠袖根加 `clip_root_outside_silhouette`（`loonbao_ip._body_silhouette()`＝body.png alpha 高斯 σ1.0）：肩點 S 位置寫死（`meta.skeleton`），沿中心線弧長 0~120 源像素內按身體輪廓 smoothstep 裁剪（fade 16px），袖根溢出輪廓的尖角被藏掉且身體輪廓線保持連續；抱頭手臂沿身體外側上繞，維持 `merge_root_behind_torso` 深度融合（不按輪廓裁）。
+> - **打字／摸滑鼠手臂（第 8 輪：直臂＋外鍵手指微朝外＋根部無破面）**：固定肩 S → 袖端 `W_sleeve` **一條直線**（`solve_straight_centerline`，κ=0；`TYPE_ARM_STYLE`／`MOUSE_ARM_STYLE` 開 `arc_straight=True`），掌部旋轉角由 `aligned_finger_deg` 二分反解使袖端切向＝掌腕帶軸＝弦線（中央帶內腕部 0° 折角）；**中央區域以外**（`finger_out_deg`：以鍵盤中心 `finger_out_center_x≈899.5` 為準 ±`finger_out_band_src=85` 帶內不偏，帶外沿 `finger_out_ramp_src=110` smoothstep 到 `finger_out_max_deg`，打字 15°／滑鼠 8°，方向＝遠離中心）手指往外微微撇開；靠近休息指尖時外撇權重自動淡出（`finger_out_rest_x`），點按縮回不跳指。手掌剛體不變形（打字 `hand_scale=0.88`／滑鼠 0.80），指尖落點誤差 <0.05px。袖寬＝掌腕帶半寬（無台階）、描線 `ink_boost_src=1.7` 適中加粗、肩點 `meta.skeleton` 固定；抱頭維持單弧 `HUG_ARM_STYLE`。
+> - **肩部不出身體、肩點固定、根部無破面（第 8 輪）**：打字／摸滑鼠袖根改走共享 `animation_rig.reveal_straight_arm_root(out, rect, sil, belly, …, pad_px=_STRAIGHT_ROOT_PAD_PX=36, fade_px=24)`（`sil=loonbao_ip._body_silhouette()` σ1.0、`belly=loonbao_ip._body_belly_mask()` 白肚皮 whiteish σ1.6）：**黃胸／描線區域**在中心線尚未冒出前完全隱藏（連同 S 處平切端蓋，不畫黑線橫過胸口、肩角不出身體輪廓）；**身體輪廓外**自 pad 之後可見（袖管沿身體輪廓軟邊從軀幹後面長出，無台階）；**白肚皮**上可見（手臂在肚皮前）；在中心線首次碰到肚皮／離開輪廓（弧長 `t_vis`）前的 `fade_px=24` 短帶內把黃色遮罩淡出，之後全程在最前（可跨過肚皮下到腿/鍵盤）；若中心線全程不離開黃胸也不碰肚皮（如 Space 貼肚皮右側直下）則 `t_vis = pad + 2*fade = 84` 於肩下短距離柔和淡入。**移除原本 `clip_root_outside_silhouette` 硬裁**（那是肩根白色階梯缺口／破面的來源），身體輪廓線保持連續、肩點 S 不動。抱頭維持 `merge_root_behind_torso` 深度融合。
+> - **外鍵手指微朝外（第 8 輪）**：打字／摸鼠直臂在鍵盤中央帶（鍵心 x 距中心 ±85 源像素內）手指順臂不偏；中央帶以外（如左側 KeyP／KeyL／KeyK／KeyO、右側 KeyV／KeyT／KeyF／KeyC／KeyR／KeyQ…）掌部往外再多轉一點（smoothstep，最多 15°；摸鼠 8°），方向遠離鍵盤中心，腕部是一個輕微折角而不是整根直棍；指尖落點仍精確貼鍵帽中心（<0.05px）。
 > - **鍵盤「點一下就伸一次手」（第 7 輪）**：龍寶單次點按只探到鍵帽輕按一下就縮回（`main.LOONBAO_TAP_HOLD_S=0.16s`，外部按鍵浮層仍在；按住不放的鍵仍跟手停在該鍵上）。`loonbao_ip._draw_rig_arm` 以 `state['tp']` 在未傾身局部座標緩動：探出用 `_TYPE_POKE_IN_K=26` 逼近，放開後 `_TYPE_POKE_OUT_K=19` 縮回 `rest_local`，距離 ≤0.8px 交還休息原畫；全程直臂 κ=0（`_TYPE_POKE_PRESS_K=30` 控制按壓）。
 > - **單鍵單手、滑鼠鎖手分工**：一鍵只出一隻手（PrintScreen／F5 等未映射鍵也回退到單一可見鍵）；滑鼠移動或按住滑鼠鍵時左手穩定控鼠、右手單手跨全鍵盤，不會雙手搶鍵；`think` 假打字在真打字／滑鼠時自動抑制。肩根經優化後的 `hide_limb_root_in_mask` 融入身體（整幀打字＋滑鼠約 54 FPS）。
 > - **滑鼠手精準按左鍵、朝下微微朝外**：觸點 `_MOUSE_TOUCH_UV=(0.29, 0.30)` 落在滑鼠左鍵按鍵面中心（避開 v≥0.48 的滾輪），並完全對齊 `main.py` 繪製矩形（整數 `//2` 原點與按下時 +2px 下沉同步跟手）；`_MOUSE_HAND_OUT_DEG=24` 補償身體左傾後窗口手指方向約 -14.5°（向下微微朝外）。實測指尖骨點與左鍵觸點偏差 0.00–0.05px。手掌固定 0.80 不放大、袖子等寬不變粗、肩根無黑線。
@@ -60,9 +61,9 @@
 
 <https://github.com/ABiNGO888/axi-desktop-pet/releases/latest>
 
-單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.17_2026-12-31_Loonbao_arm_straight.zip`
+單檔直下：`https://github.com/ABiNGO888/axi-desktop-pet/releases/latest/download/AXI_V2.6.18_2026-12-31_Loonbao_arm_smooth.zip`
 
-> 2026-12-31 龍寶手臂第 7 輪（直臂定稿）：打字、摸滑鼠手臂改回**一條真正的直線**（`solve_straight_centerline`，κ=0，不再有弧弓）；手不要彎、袖腕 0° 折角（`aligned_finger_deg` 令袖端切向＝掌腕帶軸＝弦）；摸鼠手順直臂微微朝外按在滑鼠鍵上；鍵盤改「點一下就伸一次手」：單次點按 0.16s 後立即縮回休息位（探出→按下→縮回 全行程約 0.36s），按住不放時手仍停在該鍵；肩點固定、袖根不出身體輪廓；抱頭維持單弧。
+> 2026-12-31 龍寶手臂第 8 輪（去破面＋外鍵手指朝外）：肩根不再用 `clip_root_outside_silhouette` 硬裁，改共享 `reveal_straight_arm_root(sil, belly, pad_px=36, fade_px=24)`——黃胸／描線在冒出前完全隱藏（含 S 端蓋，肩角不出身體），身體輪廓外與白肚皮上可見（從軀幹後面／肚皮前長出），越過 t_vis 後全程在最前，無白色階梯缺口、無硬切線、無大片透明鬼影；直臂維持 κ=0；新增 `rig.finger_out_deg`：鍵盤中央帶（±85 源像素）內手指順臂，帶外依 |鍵心x−中心| smoothstep 往外撇（打字最多 15°、摸鼠 8°，方向遠離中心），靠近休息指尖外撇淡出；抱頭維持單弧。
 
 **Windows（三步）**
 

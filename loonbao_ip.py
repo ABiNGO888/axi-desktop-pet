@@ -1047,7 +1047,9 @@ _TYPE_ELBOW_OUT_PX = 16.0   # dizzy hold-head elbow bend (rounded, not typing)
 _TYPE_SKIN_QUALITY = 2
 _TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
 _TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
-_TYPE_SHOULDER_FADE_PX = 9.0  # hide arm root inside yellow torso, fade into view
+_TYPE_SHOULDER_FADE_PX = 24.0  # reveal ramp after the arm leaves the chest / meets the belly
+_STRAIGHT_ROOT_PAD_PX = 36.0   # hide everything (root cap corners) within this travel from S
+_MOUSE_SHOULDER_FADE_PX = 24.0  # same reveal ramp for the straight mouse arm
 # Round 7 typing poke (鍵盤是點一下就伸一次手): one tap = reach out, tap, retract.
 _TYPE_POKE_IN_K = 26.0        # eased reach speed (1/s): rest tip -> key in ~0.10s
 _TYPE_POKE_OUT_K = 19.0       # eased retract speed (1/s): key -> rest tip in ~0.16s
@@ -1147,6 +1149,25 @@ def _window_finger_deg_for_local(xf: QTransform, finger_local_deg: float) -> flo
     q1 = xf.map(QPointF(math.sin(rad), math.cos(rad)))
     return math.degrees(math.atan2(q1.x() - q0.x(), q1.y() - q0.y()))
 
+def _arm_out_style(st: dict, base: dict, side: str) -> dict:
+    """Copy of a straight-arm style with the round-8 finger-splay anchors filled.
+
+    * ``finger_out_center_x``: source-canvas x of the keyboard centre (prop is
+      centred on the content box: 0.5*content_w), same space as the key target.
+    * ``finger_out_rest_x``: source-canvas x of this side's resting fingertip so
+      the outward splay fades out before the poke retract hands over to the rest
+      artwork (no finger pop).
+    """
+    style = dict(base)
+    cw = float(st['center_x']) / max(1e-6, float(_CENTER_FRAC))
+    style['finger_out_center_x'] = ((0.5 * cw) - float(st['dx'])) / max(1e-6, float(st['scale']))
+    try:
+        style['finger_out_rest_x'] = float(st['arms'][side]['rest_tip_src'][0])
+    except Exception:
+        pass
+    return style
+
+
 _BODY_YELLOW_CACHE = None
 
 
@@ -1171,6 +1192,31 @@ def _body_yellow_mask() -> np.ndarray:
         cover = cv2.dilate(cover.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1)
         _BODY_YELLOW_CACHE = cv2.GaussianBlur(cover.astype(np.float32), (0, 0), 1.2)
     return _BODY_YELLOW_CACHE
+
+
+_BODY_BELLY_CACHE = None
+
+
+def _body_belly_mask() -> np.ndarray:
+    """Soft 0..1 source-canvas mask of the white belly (round 8 root layering).
+
+    Used by ``animation_rig.reveal_straight_arm_root``: the straight arm root is
+    hidden over the yellow chest / line art, visible outside the body silhouette
+    (emerges from behind the torso contour) and visible on the white belly (arm
+    in front of the belly). Soft Gaussian edge keeps the belly boundary clean.
+    """
+    global _BODY_BELLY_CACHE
+    if _BODY_BELLY_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA'))
+        r = arr[..., 0].astype(np.int16)
+        g = arr[..., 1]
+        b = arr[..., 2].astype(np.int16)
+        whiteish = ((arr[..., 3] > 180) & (r > 185) & (g > 175) & (b > 150)
+                    & ((r - b) < 45))
+        _BODY_BELLY_CACHE = cv2.GaussianBlur(
+            whiteish.astype(np.float32), (0, 0), 1.6).astype(np.float32)
+    return _BODY_BELLY_CACHE
 
 
 _BODY_SILHOUETTE_CACHE = None
@@ -1322,21 +1368,23 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     else:
         xf_local = xf_arm
     finger_local = _local_finger_deg_for_window(xf_local, finger_win)
+    out_style = _arm_out_style(st, rig.MOUSE_ARM_STYLE, side)
     arr_u8, (x0, y0), bones = tpl.render(
-        S_src, K_src, side, press=0.0, style=rig.MOUSE_ARM_STYLE,
+        S_src, K_src, side, press=0.0, style=out_style,
         finger_deg=finger_local)
     # Straight sleeve: the paw rotation (hence the real window finger angle) is
     # solved from the chord so the cuff continues the arm with zero kink; log
     # the ACTUAL angle instead of the old fixed-outward hint.
     finger_win = _window_finger_deg_for_local(xf_local, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    arr_u8 = rig.hide_limb_root_in_mask(
-        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
-        tuple(float(v) for v in bones['W_sleeve']), _body_yellow_mask(),
-        0.0, 0.0, 1.0, _TYPE_SHOULDER_FADE_PX)
-    arr_u8 = rig.clip_root_outside_silhouette(
-        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), 0.0, 0.0, 1.0,
-        tuple(float(v) for v in S_src), bones.get('pts'))
+    # Round 8 layering: root behind the torso (hidden over yellow chest/line art,
+    # hidden cap), visible outside the body contour and in front of the white
+    # belly, fully in front after the centreline emerges -> no hard clip step
+    # (破面) and no translucent ghost sleeve over the chest.
+    arr_u8 = rig.reveal_straight_arm_root(
+        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
+        0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
+        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_MOUSE_SHOULDER_FADE_PX)
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -1528,19 +1576,18 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     K_src = ((K_local[0] - dx) / scale, (K_local[1] - dy) / scale)
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
     tpl = _bone_arm_templates(st['meta'])[side]
+    out_style = _arm_out_style(st, rig.TYPE_ARM_STYLE, side)
     arr_u8, (x0, y0), bones = tpl.render(S_src, K_src, side, press=press,
-                                         style=rig.TYPE_ARM_STYLE)
+                                         style=out_style)
     finger_win = _window_finger_deg_for_local(xf_arm, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    # Same torso-yellow root merge as approved mouse arm: root disappears into yellow
-    # shoulder fill (no cut cap, no outline stubs), stays opaque over belly/background.
-    arr_u8 = rig.hide_limb_root_in_mask(
-        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
-        tuple(float(v) for v in bones['W_sleeve']), _body_yellow_mask(),
-        0.0, 0.0, 1.0, _TYPE_SHOULDER_FADE_PX)
-    arr_u8 = rig.clip_root_outside_silhouette(
-        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), 0.0, 0.0, 1.0,
-        tuple(float(v) for v in S_src), bones.get('pts'))
+    # Round 8 layering (shared reveal_straight_arm_root): root hidden over the
+    # yellow chest/line art, visible outside the torso contour and over the white
+    # belly, fully in front once it emerges — no hard clip step, no ghost fade.
+    arr_u8 = rig.reveal_straight_arm_root(
+        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
+        0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
+        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_TYPE_SHOULDER_FADE_PX)
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)

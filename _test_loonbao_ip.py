@@ -591,7 +591,10 @@ class LoonbaoTests(unittest.TestCase):
         self.assertTrue(10.0 <= loonbao_ip._MOUSE_HAND_OUT_DEG <= 20.0)
         arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
         self.assertIn('tpl.render', arm_src)
-        self.assertIn('hide_limb_root_in_mask', arm_src)
+        self.assertIn('reveal_straight_arm_root', arm_src)
+        self.assertIn('_body_belly_mask', arm_src)
+        self.assertNotIn('hide_limb_root_in_mask', arm_src)
+        self.assertNotIn('clip_root_outside_silhouette', arm_src)
         self.assertNotIn('keyframe_bone_limb', arm_src)
         self.assertNotIn('p.rotate(theta_h)', arm_src)
         for side, lean_dir in (('left', -1.0), ('right', 1.0)):

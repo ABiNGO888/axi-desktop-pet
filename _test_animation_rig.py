@@ -309,3 +309,82 @@ dt_ms = (time.perf_counter() - t0) * 10.0  # ms per solve
 print('Straight-sleeve solve mean: %.3f ms' % dt_ms)
 assert dt_ms < 15.0, dt_ms
 print('PASS straight-sleeve contract (round 7): kappa == 0, paw cuff axis == chord == end tangent, cuff width == paw band width, exact tip; hug keeps the smooth arc')
+
+
+# ---- Round 8: 手指中央區域以外微微朝外 + 根部柔化遮罩 ------------------------
+def _wrist_kink_deg(b):
+    v = np.asarray(b['W_sleeve'], dtype=float) - np.asarray(b['S'], dtype=float)
+    chord = math.degrees(math.atan2(v[0], v[1]))
+    wt = float(b['wrist_axis_deg'])
+    return ((wt - chord + 180.0) % 360.0) - 180.0
+
+
+S_right = r.skeleton_arm(meta_lb, 'right')['shoulder']
+out_style = dict(r.TYPE_ARM_STYLE, finger_out_center_x=900.0,
+                 finger_out_rest_x=560.0)
+# inside the central band -> zero splay, zero wrist kink (unchanged straight arm)
+for Kx in (830.0, 900.0, 970.0):
+    _, _, b = tpl_type['left'].render(S_left, (Kx, 1410.0), 'left', style=out_style)
+    assert abs(_wrist_kink_deg(b)) < 0.05, ('central band must stay aligned', Kx, _wrist_kink_deg(b))
+    assert b['tip_error'] < 0.05
+# far-left key (right hand): fingers splay OUTWARD to the left (negative)
+_, _, b_l = tpl_type['right'].render(S_right, (733.0, 1410.0), 'right', style=out_style)
+kl = _wrist_kink_deg(b_l)
+dl = r.finger_out_deg((733.0, 1410.0), out_style)
+assert -18.0 < kl < -9.0 and abs(kl - dl) < 4.0, ('far-left key must splay outward left', kl, dl)
+assert b_l['tip_error'] < 0.05 and b_l['kappa_max'] < 1e-9
+# far-right key (left hand): fingers splay OUTWARD to the right (positive)
+_, _, b_r = tpl_type['left'].render(S_left, (1218.0, 1440.0), 'left', style=out_style)
+kr = _wrist_kink_deg(b_r)
+dr = r.finger_out_deg((1218.0, 1440.0), out_style)
+assert 9.0 < kr < 18.0 and abs(kr - dr) < 4.0, ('far-right key must splay outward right', kr, dr)
+assert b_r['tip_error'] < 0.05 and b_r['kappa_max'] < 1e-9
+# smooth ramp: splay magnitude grows monotonically with |Kx - centre|
+prev = 0.0
+for Kx in (985.0, 1010.0, 1050.0, 1100.0, 1218.0):
+    d = r.finger_out_deg((Kx, 1410.0), out_style)
+    assert d >= prev - 1e-9, (Kx, prev, d)
+    prev = d
+assert abs(prev - 15.0) < 1e-6, prev
+# no centre configured (legacy callers / hug) -> exactly zero
+assert r.finger_out_deg((1218.0, 1440.0), r.TYPE_ARM_STYLE) == 0.0
+# near the resting fingertip the splay fades out (poke retract hands over to rest art)
+st_rest = dict(out_style, finger_out_rest_x=760.0)
+assert abs(r.finger_out_deg((760.0, 1410.0), st_rest)) < 1e-9
+_, _, b_mid = tpl_type['left'].render(S_left, (792.0, 1410.0), 'left', style=st_rest)
+assert abs(_wrist_kink_deg(b_mid)) < 4.0
+# mouse preset has its own smaller outward splay
+ms = dict(r.MOUSE_ARM_STYLE, finger_out_center_x=900.0, finger_out_rest_x=560.0)
+_, _, b_m = tpl_mouse['left'].render(S_left, (330.0, 1215.0), 'left', style=ms)
+assert _wrist_kink_deg(b_m) < -3.0, _wrist_kink_deg(b_m)
+print('PASS finger-out splay (round 8): central band aligned (kink 0), outer keys splay outward smoothly up to max, fades near rest, mouse keeps small outward splay')
+
+# Round 8 root layering masks + reveal function sanity.
+import loonbao_ip as _lip
+_bel = _lip._body_belly_mask(); _sil = _lip._body_silhouette()
+assert _bel.shape == (1536, 1536) and float(_bel.max()) <= 1.0 and float(_bel.min()) >= 0.0
+for pt in ((591, 946), (948, 946), (100, 100)):
+    assert float(_bel[pt[1], pt[0]]) < 0.05, ('yellow shoulder / background is not belly', pt, float(_bel[pt[1], pt[0]]))
+for pt in ((770, 1160), (700, 1150)):
+    assert float(_bel[pt[1], pt[0]]) > 0.95, ('white belly mask', pt, float(_bel[pt[1], pt[0]]))
+assert float(_sil[591, 946]) > 0.95 and float(_sil[100, 100]) < 0.05
+# reveal_straight_arm_root: flat root cap hidden, outside-contour visible, belly visible.
+_h, _w = 200, 200
+_sil_t = np.zeros((200, 200), np.float32); _bel_t = np.zeros((200, 200), np.float32)
+_sil_t[:, :120] = 1.0          # body occupies x<120 (vertical edge)
+_bel_t[100:, 40:100] = 1.0     # white belly patch inside the body
+_cp = np.array([[60.0, 10.0], [60.0, 60.0], [60.0, 110.0], [60.0, 160.0], [60.0, 190.0]])
+_out = np.full((200, 200, 4), 255, np.uint8)
+_r = r.reveal_straight_arm_root(_out, (0, 0, 200, 200), _sil_t, _bel_t, 0, 0, 1.0,
+                                (60.0, 10.0), _cp, pad_px=20.0, fade_px=8.0)
+# proj<20 (near shoulder): everything hidden incl. cap
+assert _r[15, 60, 0] == 0 and _r[15, 118, 0] == 0, 'root cap must be hidden'
+# inside yellow chest (x=60, y=30..90 is inside silhouette, not belly): hidden
+assert _r[50, 60, 0] == 0 and _r[70, 80, 0] == 0, 'sleeve hidden over yellow chest'
+# outside silhouette while centreline still inside (x=130,y=50): visible -> behind torso
+assert _r[50, 130, 0] == 255, 'visible outside body contour'
+# on the belly (x=60,y=130): visible -> arm in front of belly
+assert _r[130, 60, 0] == 255, 'visible over white belly'
+# beyond t_vis: fully visible everywhere even over yellow (x=60,y=180)
+assert _r[180, 60, 0] == 255, 'fully in front after emerging'
+print('PASS root reveal layering (round 8): hidden over chest/cap, visible outside contour and on belly, in front after emerging')
