@@ -1286,6 +1286,41 @@ def thicken_ink_stroke(arr, k):
     return out
 
 
+def _thicken_ink_stroke_rows(arr, k_rows):
+    """Per-row ink thickening (round 11): ``k_rows[r]`` source px on row ``r``.
+
+    Used for the paw-only extra stroke so it ramps in smoothly BELOW the wrist
+    band instead of jumping a full pixel on the wrist row (which showed up as a
+    one-pixel collar step right where the cuff meets the sleeve).
+    """
+    arr = np.asarray(arr, dtype=np.uint8)
+    k_rows = np.asarray(k_rows, dtype=np.float32).reshape(-1, 1)
+    if float(k_rows.max()) <= 0.01:
+        return arr
+    a = arr[..., 3].astype(np.float32) / 255.0
+    rgb = arr[..., :3].astype(np.float32)
+    lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ink = (lum < 105.0) & (a > 0.5)
+    if not ink.any():
+        return arr
+    dist = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 5)
+    grow = (dist <= k_rows) & (~ink)
+    if not grow.any():
+        return arr
+    ink_col = np.median(rgb[ink], axis=0)
+    out = arr.copy()
+    out[grow, 0] = int(round(float(ink_col[0])))
+    out[grow, 1] = int(round(float(ink_col[1])))
+    out[grow, 2] = int(round(float(ink_col[2])))
+    core = grow & (dist <= k_rows - 0.5)
+    edge = grow & (~core)
+    out[core, 3] = 255
+    if edge.any():
+        al = np.clip(k_rows + 0.5 - dist, 0.0, 1.0) * 255.0
+        out[edge, 3] = np.maximum(arr[edge, 3], al[edge].astype(np.uint8))
+    return out
+
+
 def _bilinear_premult(arr, xs, ys, border_mode=cv2.BORDER_CONSTANT):
     """SIMD bilinear sample of premultiplied (..., 4) via cv2.remap (chunked < SHRT_MAX)."""
     shape = np.shape(xs)
@@ -1327,8 +1362,14 @@ class BoneArmTemplate:
             # sleeve strip stay untouched; the thicker paw stroke + thicker
             # main boost keeps hand vs sleeve outline weight even.
             _wr_i = int(wrist_row)
-            arr = arr.copy()
-            arr[_wr_i:] = thicken_ink_stroke(arr[_wr_i:], _extra_paw)
+            # Round 11: ramp the extra stroke in smoothly BELOW the wrist band
+            # (rows wrist_row .. wrist_row+12) instead of switching it on at
+            # wrist_row — a hard switch grew the paw silhouette by ~1 px on the
+            # wrist row itself and showed a collar step where sleeve meets cuff.
+            _rr = np.arange(arr.shape[0], dtype=np.float32)
+            _tt = np.clip((_rr - float(_wr_i)) / 12.0, 0.0, 1.0)
+            _k_rows = _extra_paw * (_tt * _tt * (3.0 - 2.0 * _tt))
+            arr = _thicken_ink_stroke_rows(arr, _k_rows)
         self.h, self.w = int(arr.shape[0]), int(arr.shape[1])
         self.wr = int(wrist_row)
         self.wc = float(wrist_center)
@@ -1376,11 +1417,13 @@ class BoneArmTemplate:
         self.strip = np.ascontiguousarray(
             _bilinear_premult(self.pm, xs_src, ys_src), dtype=np.float32)
 
-        # Paw crop: pure ORIGINAL pixels. Top 14 rows above wrist overlap the sleeve;
-        # fade premultiplied alpha smoothly over those top rows (all 4 channels so RGB
-        # stays premultiplied) so the rectangular slice edge NEVER draws horizontal
-        # cut-line black stubs. Sleeve ends inside the fully opaque paw zone (local row
-        # >= 14), hiding its own end cap under original art.
+        # Paw crop: pure ORIGINAL pixels. Top 14 rows above wrist overlap the sleeve
+        # (sleeve end cap stays hidden under the opaque paw). Round 11: NO alpha fade
+        # over these top rows — the old 10-row fade left the rotated paw's cuff corners
+        # semi-transparent and let the sleeve ink lines ghost through diagonally, which
+        # read as a broken / cracked wrist (交界处破面). The paw now sits fully opaque
+        # on top of the sleeve: with the paw cuff axis == straight sleeve chord (zero
+        # wrist kink) the two cuff ink lines run straight into the sleeve outlines.
         self.hy0 = self.wr - 14
         paw_h = self.h - self.hy0
         paw = self.pm[self.hy0:self.h, :, :].copy()
@@ -1403,10 +1446,6 @@ class BoneArmTemplate:
         self.paw_pivot = (self.wc, float(self.wr - self.hy0))
 
         self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)
-        fade_n = min(10, max(2, paw_h - 24))
-        tr = (np.arange(fade_n, dtype=np.float32) + 0.5) / float(fade_n)
-        ramp = (tr * tr * (3.0 - 2.0 * tr)).astype(np.float32)[:, None, None]
-        self.paw_pm[:fade_n] *= ramp
         self.paw_h, self.paw_w = paw_h, self.w
         self.wrist_to_tip_src = np.array(
             [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
@@ -1445,12 +1484,16 @@ class BoneArmTemplate:
             K = K + np.array([0.0, dip], dtype=np.float64)
         if bool(st.get('arc_straight', False)):
             # Straight sleeve (手不要弯曲): the paw rotation is solved so its cuff
-            # axis is EXACTLY the straight chord S->W_sleeve (zero wrist kink);
-            # keys outside the central band then splay the fingers slightly
-            # OUTWARD (round 8) via finger_out_deg.
+            # axis is EXACTLY the straight chord S->W_sleeve (zero wrist kink).
+            # Round 11: the round-8 post-alignment finger_out_deg splay was removed
+            # here — rotating the rigid paw outward AFTER alignment bent the cuff
+            # 10-18 deg off the sleeve, opening a V notch / step at the wrist on
+            # outer keys and the mouse (交界处破面). With the paw aligned to the
+            # chord the fingers already point along the arm toward the outer key
+            # (left paw 12.75 deg / right paw 1.25 deg outward of the cuff axis),
+            # so fingers stay slightly outward with a seamless straight wrist.
             finger_deg = aligned_finger_deg(
                 shoulder, K, side, off, self.wrist_axis_off_deg, st)
-            finger_deg += finger_out_deg(K, st)
         b = solve_bone_chain(shoulder, K, side, off, st,
                              finger_deg=finger_deg, elbow_offset=elbow_offset)
         # Sleeve end tangent follows the paw cuff axis (wrist band direction in

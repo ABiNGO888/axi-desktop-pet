@@ -311,7 +311,7 @@ assert dt_ms < 15.0, dt_ms
 print('PASS straight-sleeve contract (round 7): kappa == 0, paw cuff axis == chord == end tangent, cuff width == paw band width, exact tip; hug keeps the smooth arc')
 
 
-# ---- Round 8: 手指中央區域以外微微朝外 + 根部柔化遮罩 ------------------------
+# ---- Round 8/11: outer keys & mouse keep the straight sleeve perfectly aligned ----
 def _wrist_kink_deg(b):
     v = np.asarray(b['W_sleeve'], dtype=float) - np.asarray(b['S'], dtype=float)
     chord = math.degrees(math.atan2(v[0], v[1]))
@@ -322,42 +322,30 @@ def _wrist_kink_deg(b):
 S_right = r.skeleton_arm(meta_lb, 'right')['shoulder']
 out_style = dict(r.TYPE_ARM_STYLE, finger_out_center_x=900.0,
                  finger_out_rest_x=560.0)
-# inside the central band -> zero splay, zero wrist kink (unchanged straight arm)
-for Kx in (830.0, 900.0, 970.0):
-    _, _, b = tpl_type['left'].render(S_left, (Kx, 1410.0), 'left', style=out_style)
-    assert abs(_wrist_kink_deg(b)) < 0.05, ('central band must stay aligned', Kx, _wrist_kink_deg(b))
-    assert b['tip_error'] < 0.05
-# far-left key (right hand): fingers splay OUTWARD to the left (negative)
-_, _, b_l = tpl_type['right'].render(S_right, (733.0, 1410.0), 'right', style=out_style)
-kl = _wrist_kink_deg(b_l)
-dl = r.finger_out_deg((733.0, 1410.0), out_style)
-assert -18.0 < kl < -9.0 and abs(kl - dl) < 4.0, ('far-left key must splay outward left', kl, dl)
-assert b_l['tip_error'] < 0.05 and b_l['kappa_max'] < 1e-9
-# far-right key (left hand): fingers splay OUTWARD to the right (positive)
-_, _, b_r = tpl_type['left'].render(S_left, (1218.0, 1440.0), 'left', style=out_style)
-kr = _wrist_kink_deg(b_r)
-dr = r.finger_out_deg((1218.0, 1440.0), out_style)
-assert 9.0 < kr < 18.0 and abs(kr - dr) < 4.0, ('far-right key must splay outward right', kr, dr)
-assert b_r['tip_error'] < 0.05 and b_r['kappa_max'] < 1e-9
-# smooth ramp: splay magnitude grows monotonically with |Kx - centre|
-prev = 0.0
-for Kx in (985.0, 1010.0, 1050.0, 1100.0, 1218.0):
-    d = r.finger_out_deg((Kx, 1410.0), out_style)
-    assert d >= prev - 1e-9, (Kx, prev, d)
-    prev = d
-assert abs(prev - 15.0) < 1e-6, prev
-# no centre configured (legacy callers / hug) -> exactly zero
+# Round 11: the round-8 post-alignment finger splay was removed (it bent the
+# rigid paw 10-18 deg off the sleeve on outer keys / mouse -> wrist V notch &
+# step = 交界处破面). EVERY key now has zero wrist kink: the paw cuff axis is
+# solved to equal the straight sleeve chord, fingers point along the arm toward
+# the key (slightly outward by the paw's own cuff offset), tip lands exact.
+for Kx in (733.0, 830.0, 900.0, 970.0, 1218.0, 1268.7):
+    for side, tpl, S in (('left', tpl_type['left'], S_left),
+                         ('right', tpl_type['right'], S_right)):
+        _, _, b = tpl.render(S, (Kx, 1410.0), side, style=out_style)
+        assert abs(_wrist_kink_deg(b)) < 0.05, (side, Kx, _wrist_kink_deg(b))
+        assert b['tip_error'] < 0.05 and b['kappa_max'] < 1e-9
+# no centre configured (legacy callers / hug) -> finger_out_deg stays zero.
 assert r.finger_out_deg((1218.0, 1440.0), r.TYPE_ARM_STYLE) == 0.0
-# near the resting fingertip the splay fades out (poke retract hands over to rest art)
-st_rest = dict(out_style, finger_out_rest_x=760.0)
-assert abs(r.finger_out_deg((760.0, 1410.0), st_rest)) < 1e-9
-_, _, b_mid = tpl_type['left'].render(S_left, (792.0, 1410.0), 'left', style=st_rest)
-assert abs(_wrist_kink_deg(b_mid)) < 4.0
-# mouse preset has its own smaller outward splay
+# mouse preset: straight sleeve aligned (zero kink); the original paw art keeps
+# the fingers pointing slightly OUTWARD of the arm (left -12.75 deg, right +1.25)
 ms = dict(r.MOUSE_ARM_STYLE, finger_out_center_x=900.0, finger_out_rest_x=560.0)
-_, _, b_m = tpl_mouse['left'].render(S_left, (330.0, 1215.0), 'left', style=ms)
-assert _wrist_kink_deg(b_m) < -3.0, _wrist_kink_deg(b_m)
-print('PASS finger-out splay (round 8): central band aligned (kink 0), outer keys splay outward smoothly up to max, fades near rest, mouse keeps small outward splay')
+for side, tpl, S, out_sign in (('left', tpl_mouse['left'], S_left, -1.0),
+                               ('right', tpl_mouse['right'], S_right, 1.0)):
+    for K in ((330.0, 1215.0), (250.0, 1290.0), (500.0, 1200.0)):
+        _, _, b_m = tpl.render(S, K, side, style=ms)
+        assert abs(_wrist_kink_deg(b_m)) < 0.05, (side, K, _wrist_kink_deg(b_m))
+        chord = math.degrees(math.atan2(b_m['W_sleeve'][0] - S[0], b_m['W_sleeve'][1] - S[1]))
+        assert (float(b_m['finger_deg']) - chord) * out_sign > 0.0, (side, K)
+print('PASS straight-arm alignment (round 11): zero wrist kink for ALL keys and mouse; fingers stay outward via paw cuff offset; no post-alignment splay')
 
 # Round 8 root layering masks + reveal function sanity.
 import loonbao_ip as _lip
