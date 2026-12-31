@@ -530,6 +530,11 @@ BONE_ARM_STYLE = {
     'arc_bow_frac_max': 0.19,      # maximum outward sagitta as fraction of chord length
     'arc_psi1_min_in_deg': 18.0,   # wrist tangent tapers inward by >=18 deg vs chord (no cuff hook)
     'arc_psi1_max_in_deg': 34.0,   # wrist tangent tapers inward by <=34 deg vs chord (soft handle)
+    # Straight-sleeve mode (round 7: 手都不要弯曲): when True the sleeve is ONE
+    # straight segment S -> W_sleeve (zero curvature, kappa == 0 everywhere) and the
+    # rigid paw is rotated so its cuff axis EXACTLY equals that chord (zero wrist
+    # kink). The finger angle is then solved from geometry, not clamped/passed in.
+    'arc_straight': False,
 }
 
 
@@ -742,6 +747,72 @@ def solve_single_arc_centerline(S, W_sleeve, wrist_tangent_deg, side, style=None
     return pts, tang, normals, s_arc, kappa
 
 
+def solve_straight_centerline(S, W_sleeve, style=None):
+    """Dead-straight sleeve centreline: ONE line segment ``S -> W_sleeve``.
+
+    Round 7 (手都不要弯曲): the sleeve is a ruler-straight tube from the fixed
+    shoulder to the sleeve end — zero curvature (kappa == 0) everywhere, uniform
+    arc-length sampling, same return contract as ``solve_single_arc_centerline``
+    so the renderer treats it identically (constant cross-section, no widening).
+    """
+    st = _bstyle(style)
+    S = np.asarray(S, dtype=np.float64)
+    Ws = np.asarray(W_sleeve, dtype=np.float64)
+    v = Ws - S
+    L = max(1e-6, float(np.hypot(v[0], v[1])))
+    u = v / L
+    n_out = max(4, int(round(L / max(0.5, float(st['sample_step_src'])))) + 1)
+    s_arc = np.linspace(0.0, L, n_out)
+    pts = S[None, :] + u[None, :] * s_arc[:, None]
+    tang = np.broadcast_to(u, (n_out, 2)).astype(np.float64).copy()
+    normals = np.column_stack((tang[:, 1], -tang[:, 0]))
+    kappa = np.zeros(n_out, dtype=np.float64)
+    return pts, tang, normals, s_arc, kappa
+
+
+def aligned_finger_deg(shoulder, target, side, wrist_to_tip, wrist_axis_off_deg,
+                       style=None, iterations=44):
+    """Finger angle so the rigid paw cuff axis EQUALS the straight chord S->W_sleeve.
+
+    With a straight sleeve the centreline direction is the chord S -> W_sleeve.
+    For the paw cuff (wrist band) to continue that line with zero kink, the paw
+    rotation ``f`` must satisfy ``f + wrist_axis_off_deg == angle(S->W_sleeve(f))``.
+    Rotating the rigid paw moves W around K so the chord angle itself depends on
+    f; the residual is strictly increasing in f (d chord / df ~ hand_len/chord <
+    0.3) so bisection finds the single root. Returns f in degrees from straight
+    down (positive = screen-right).
+    """
+    st = _bstyle(style)
+    S = np.asarray(shoulder, dtype=np.float64)
+    K = np.asarray(target, dtype=np.float64)
+    off = np.asarray(wrist_to_tip, dtype=np.float64)
+    cuff = float(st.get('cuff_overlap_src', 6.0))
+
+    def resid(f):
+        b = solve_bone_chain(S, K, side, off, st, finger_deg=f)
+        # Same sleeve end as BoneArmTemplate.solve: W + cuff overlap along the
+        # wrist-band axis (NOT the palm axis) so the chord is what gets drawn.
+        wd_deg = f + float(wrist_axis_off_deg)
+        wd = np.array([math.sin(math.radians(wd_deg)),
+                       math.cos(math.radians(wd_deg))], dtype=np.float64)
+        chord = angle_from_down_deg(b['W'] + wd * cuff - b['S'])
+        d = wd_deg - chord
+        while d > 180.0:
+            d -= 360.0
+        while d < -180.0:
+            d += 360.0
+        return d
+
+    lo, hi = -179.0, 179.0
+    for _ in range(int(iterations)):
+        mid = 0.5 * (lo + hi)
+        if resid(mid) > 0.0:
+            hi = mid
+        else:
+            lo = mid
+    return 0.5 * (lo + hi)
+
+
 def solve_bone_chain(shoulder, target, side, wrist_to_tip, style=None,
                      finger_deg=None, elbow_offset=None):
     """Solve unified arm bone anchors so rigid paw fingertip lands exactly on target.
@@ -836,8 +907,18 @@ HUG_ARM_STYLE = {
 }
 
 
-# Curved mouse-control arm preset (shared core; rigid original paw at fixed 0.80,
-# slim sleeve 0.88 that stretches in length only, gentle C1 curve without sharp joints).
+# Round 7: straight typing sleeve (手都不要弯曲) — same shared rig/proportions as
+# BONE_ARM_STYLE, but the sleeve centreline is ONE straight line S->W_sleeve and
+# the paw rotation is solved so its cuff axis continues the arm with zero kink.
+TYPE_ARM_STYLE = {
+    'arc_straight': True,
+}
+
+
+# Round 7: straight mouse-control arm preset (shared core; rigid original paw at
+# fixed 0.80, slim sleeve that stretches in length only). 摸滑鼠的手要伸直（不要
+# 弯曲）: sleeve is ONE straight line S->W_sleeve and the paw rotation is solved so
+# its cuff axis continues the arm — fingers end up slightly OUTWARD on the mouse.
 MOUSE_ARM_STYLE = {
     'hand_scale': 0.80,
     'min_elbow_bow_src': 56.0,
@@ -850,6 +931,10 @@ MOUSE_ARM_STYLE = {
     'sample_step_src': 3.0,
     'press_dip_src': 0.0,
     'palm_max_tilt_deg': 18.0,
+    # Round 7: 摸滑鼠的手要伸直（不要弯曲）→ straight sleeve S->W_sleeve; the paw
+    # rotation is solved so its cuff axis continues the arm, leaving the fingers
+    # pointing slightly OUTWARD onto the mouse button (微微朝外按在滑鼠键上).
+    'arc_straight': True,
 }
 
 
@@ -1246,6 +1331,11 @@ class BoneArmTemplate:
         if press and press > 0.0:
             dip = float(st.get('press_dip_src', 8.0)) * min(1.0, max(0.0, float(press)))
             K = K + np.array([0.0, dip], dtype=np.float64)
+        if bool(st.get('arc_straight', False)):
+            # Straight sleeve (手不要弯曲): the paw rotation is solved so its cuff
+            # axis is EXACTLY the straight chord S->W_sleeve (zero wrist kink).
+            finger_deg = aligned_finger_deg(
+                shoulder, K, side, off, self.wrist_axis_off_deg, st)
         b = solve_bone_chain(shoulder, K, side, off, st,
                              finger_deg=finger_deg, elbow_offset=elbow_offset)
         # Sleeve end tangent follows the paw cuff axis (wrist band direction in
@@ -1256,11 +1346,17 @@ class BoneArmTemplate:
         W_sleeve = b['W'] + wd * float(st['cuff_overlap_src'])
         b['W_sleeve'] = W_sleeve
         b['wrist_axis_deg'] = wrist_deg
-        # Joint-free single smooth arc S -> W_sleeve (no elbow bend point on curve).
+        # Centreline S -> W_sleeve: either ONE joint-free smooth arc (hug / legacy
+        # style) or — with arc_straight (round 7, 手都不要弯曲) — ONE dead-straight
+        # line whose direction equals the paw cuff axis solved above.
         # Tip accuracy, shoulder anchor, wrist W and rigid paw rotation are all
         # unchanged because they come from solve_bone_chain above.
-        pts, tang, normals, s_arc, kappa = solve_single_arc_centerline(
-            b['S'], W_sleeve, wrist_deg, side, st)
+        if bool(st.get('arc_straight', False)):
+            pts, tang, normals, s_arc, kappa = solve_straight_centerline(
+                b['S'], W_sleeve, st)
+        else:
+            pts, tang, normals, s_arc, kappa = solve_single_arc_centerline(
+                b['S'], W_sleeve, wrist_deg, side, st)
         b.update({'pts': pts, 'tangents': tang, 'normals': normals,
                   's_arc': s_arc, 'kappa': kappa, 'target_effective': K})
         return b
@@ -1279,9 +1375,10 @@ class BoneArmTemplate:
         """Render complete arm (sleeve + rigid original paw) at source resolution.
 
         Returns (premult_rgba_uint8, origin_xy_in_source_coords, bones_dict).
-        Sleeve follows one joint-free smooth cubic arc from S to W_sleeve (no elbow
-        vertex on curve), constant cross-section, and never emits pixels before S
-        (no semicircular cap / black line spike).
+        Sleeve follows the centreline from S to W_sleeve (one joint-free smooth
+        cubic arc, or one straight line when arc_straight is set), constant
+        cross-section, and never emits pixels before S (no semicircular cap /
+        black line spike).
         """
         st = _bstyle(style)
         b = self.solve(shoulder, target_src, side, press=press, style=st,

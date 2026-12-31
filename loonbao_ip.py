@@ -66,13 +66,13 @@ _MOUSE_LEAN_DEG = 12.0  # slight lean left around the waist, butt planted
 # Mouse hand placement: the bottom-most fingertip lands on the upper-left
 # mouse button (normalized top-left UV inside the mouse prop), the original
 # hand is scaled to the same 0.80 as the typing hand so it fits the mouse
-# silhouette, and fingers point downward, slightly outward. Rendered by the
-# shared rigid-paw BoneArmTemplate (zero skinning deformation); finger angle is
-# compensated for waist lean so the NET window-space direction is down and ~14°
-# outward (screen-left for a left mouse hand, screen-right for a right one).
+# silhouette. Round 7 (摸滑鼠的手要伸直): the sleeve is ONE straight line from the
+# fixed shoulder to the paw and the paw rotation is SOLVED so its cuff axis
+# continues that line (zero wrist kink) — the fingers therefore land slightly
+# outward on the mouse button (screen-left for a left mouse hand, right mirror).
 _MOUSE_TOUCH_UV = (0.23, 0.29)
 _MOUSE_HAND_SCALE = 0.80
-_MOUSE_HAND_OUT_DEG = 14.0  # net window-space outward finger angle from straight down (deg)
+_MOUSE_HAND_OUT_DEG = 14.0  # legacy hint only: straight-sleeve mode solves the real angle from the chord
 _MOUSE_ENTER_KEYS = ((0.0, 0.0), (0.10, -0.06), (0.34, 1.06), (0.46, 1.0))
 _MOUSE_EXIT_KEYS = ((0.0, 1.0), (0.16, 0.98), (0.46, 0.0))
 
@@ -1048,6 +1048,11 @@ _TYPE_SKIN_QUALITY = 2
 _TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
 _TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
 _TYPE_SHOULDER_FADE_PX = 9.0  # hide arm root inside yellow torso, fade into view
+# Round 7 typing poke (鍵盤是點一下就伸一次手): one tap = reach out, tap, retract.
+_TYPE_POKE_IN_K = 26.0        # eased reach speed (1/s): rest tip -> key in ~0.10s
+_TYPE_POKE_OUT_K = 19.0       # eased retract speed (1/s): key -> rest tip in ~0.16s
+_TYPE_POKE_PRESS_K = 30.0     # finger-press dip follow speed (1/s)
+_TYPE_POKE_REST_EPS = 0.8     # px: closer than this to rest tip -> rest artwork resumes
 
 _TYPE_POSE_LIB = None
 
@@ -1133,6 +1138,14 @@ def _local_finger_deg_for_window(xf: QTransform, finger_win_deg: float) -> float
     a10 = math.degrees(math.atan2(q2.x() - q0.x(), q2.y() - q0.y()))
     k = (a10 - a0) / 10.0
     return float(finger_win_deg - a0) / (k if abs(k) > 1e-6 else 1.0)
+
+
+def _window_finger_deg_for_local(xf: QTransform, finger_local_deg: float) -> float:
+    """Inverse of ``_local_finger_deg_for_window``: window-space finger angle from local."""
+    rad = math.radians(float(finger_local_deg))
+    q0 = xf.map(QPointF(0.0, 0.0))
+    q1 = xf.map(QPointF(math.sin(rad), math.cos(rad)))
+    return math.degrees(math.atan2(q1.x() - q0.x(), q1.y() - q0.y()))
 
 _BODY_YELLOW_CACHE = None
 
@@ -1285,13 +1298,14 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
                     scale: float, S: tuple, T: tuple, lean_dir: float,
                     reach: float = 1.0, ang_body: float = 0.0, xf_arm=None,
                     state: dict | None = None) -> None:
-    """Curved mouse arm with rigid original paw via shared BoneArmTemplate.
+    """Straight mouse arm with rigid original paw via shared BoneArmTemplate.
 
-    Same bone-anchor contract as typing (meta.skeleton fixed shoulder, C1 curved
-    sleeve whose length stretches without thickening, rigid original paw at fixed
-    0.80 scale that NEVER flexes or skins). ``T`` is the fingertip target in local
-    unleaned canvas pixels; ``finger_deg`` is compensated for body lean so in
-    window space fingers point down and slightly outward (lean_dir * 14 deg).
+    Same bone-anchor contract as typing (meta.skeleton fixed shoulder, ONE
+    ruler-straight sleeve whose length stretches without thickening, rigid
+    original paw at fixed 0.80 scale that NEVER flexes or skins). ``T`` is the
+    fingertip target in local unleaned canvas pixels; the paw rotation is solved
+    so its cuff axis continues the straight arm (fingers land slightly outward on
+    the mouse button; ``lean_dir`` only feeds the legacy hint / lean compensation).
     """
     tpl = _mouse_arm_templates(st['meta'])[side]
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
@@ -1311,6 +1325,10 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     arr_u8, (x0, y0), bones = tpl.render(
         S_src, K_src, side, press=0.0, style=rig.MOUSE_ARM_STYLE,
         finger_deg=finger_local)
+    # Straight sleeve: the paw rotation (hence the real window finger angle) is
+    # solved from the chord so the cuff continues the arm with zero kink; log
+    # the ACTUAL angle instead of the old fixed-outward hint.
+    finger_win = _window_finger_deg_for_local(xf_local, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
     arr_u8 = rig.hide_limb_root_in_mask(
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
@@ -1350,12 +1368,14 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     * Mouse: body leans slightly from the waist (hips planted, head rigid);
       the original four-finger hand is kept intact and laid on the moving mouse
       top, only the plain sleeve tube adjusts length between shoulder and wrist.
-    * Typing: shared skeletal anchors + joint-free single smooth arc centreline
-      (animation_rig.BoneArmTemplate): fixed canonical shoulder S from
-      meta.skeleton, ONE smooth cubic sleeve curve from S to W_sleeve with no
-      visible elbow joint, wrist anchor W solved rigidly so the original paw
-      fingertip lands on the target keycap K. One key -> one hand; mouse +
-      typing -> mouse arm keeps working while the other hand reaches any key.
+    * Typing: shared skeletal anchors + straight sleeve centreline
+      (animation_rig.BoneArmTemplate, TYPE_ARM_STYLE): fixed canonical shoulder
+      S from meta.skeleton, ONE ruler-straight sleeve S -> W_sleeve (手都不要弯曲),
+      wrist anchor W solved rigidly so the original paw fingertip lands on the
+      target keycap K, paw rotation solved so the cuff continues the arm (zero
+      wrist kink). One key -> one hand; mouse + typing -> mouse arm keeps working
+      while the other hand reaches any key. One tap = ONE poke: the paw darts to
+      the key and retracts to the rest fingertip (see the poke block below).
     """
     A = st['arms'][side]
     scale = st['scale']
@@ -1413,29 +1433,6 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     p.save()
     # Arms follow body lean/tilt but never the doze nod: only the head nods.
     _apply_waist_rigid(p, st, ang_body, 0.0)
-    if mode is None:
-        stt = (pet.__dict__.get('_loonbao_arm_state') or {}).get(side)
-        if isinstance(stt, dict):
-            stt['mode'] = None
-            stt['w'] = 0.0
-            stt['last_bone_rig'] = None
-            stt['last_pose_node'] = None
-        p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['rest'])
-        p.restore()
-        return
-
-    state = pet.__dict__.setdefault('_loonbao_arm_state', {}).setdefault(
-        side, {'w': 0.0, 'x': rest_win[0], 'y': rest_win[1], 't': now, 'mode': None})
-    dt = min(0.1, max(0.001, now - state.get('t', now)))
-    state['t'] = now
-    if state.get('mode') != mode:
-        state['mode'] = mode
-        state['w'] = 0.0
-    kp = rig.ease(24.0 if mode == 'type' else 16.0, dt)
-    state['x'] += (float(target[0]) - state['x']) * kp
-    state['y'] += (float(target[1]) - state['y']) * kp
-    state['w'] = state.get('w', 0.0) + (1.0 - state.get('w', 0.0)) * rig.ease(20.0, dt)
-    wgt = max(0.0, min(1.0, state.get('w', 0.0)))
 
     # Shared local painter transform matching _apply_waist_rigid(p, st, ang_body, 0.0).
     xf_arm = QTransform()
@@ -1445,8 +1442,68 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         xf_arm.rotate(ang_body)
     xf_arm.translate(-wx, -wy)
 
+    states = pet.__dict__.setdefault('_loonbao_arm_state', {})
+    state = states.get(side)
+    if not isinstance(state, dict):
+        state = states[side] = {'w': 0.0, 'x': rest_win[0], 'y': rest_win[1],
+                                't': now, 'mode': None}
+    dt = min(0.1, max(0.001, now - state.get('t', now)))
+    state['t'] = now
+
+    # ---- Typing poke (round 7: 鍵盤是點一下就伸一次手) ------------------------
+    # One key tap = ONE quick reach out to the keycap, tap, then retract back to
+    # the original rest fingertip (the paw never parks on the keyboard).  The
+    # paw tip K is animated with eased follow in the unleaned LOCAL canvas space:
+    # rest tip -> key while the channel is active, key -> rest tip after release.
+    rest_local = (dx + rest_src[0] * scale, dy + rest_src[1] * scale)
+    tp = state.get('tp')
+    K_local_override = None
+    if mode == 'type' and target is not None:
+        if not isinstance(tp, dict):
+            tp = {'x': rest_local[0], 'y': rest_local[1], 'press': 0.0}
+            state['tp'] = tp
+        tgt_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
+        kin = rig.ease(_TYPE_POKE_IN_K, dt)
+        tp['x'] += (tgt_local[0] - tp['x']) * kin
+        tp['y'] += (tgt_local[1] - tp['y']) * kin
+        tp['press'] += (float(press) - tp['press']) * rig.ease(_TYPE_POKE_PRESS_K, dt)
+        K_local_override = (tp['x'], tp['y'])
+        press = tp['press']
+    elif mode is None and isinstance(tp, dict):
+        kout = rig.ease(_TYPE_POKE_OUT_K, dt)
+        tp['x'] += (rest_local[0] - tp['x']) * kout
+        tp['y'] += (rest_local[1] - tp['y']) * kout
+        tp['press'] += (0.0 - tp['press']) * rig.ease(_TYPE_POKE_PRESS_K, dt)
+        if math.hypot(tp['x'] - rest_local[0],
+                      tp['y'] - rest_local[1]) <= _TYPE_POKE_REST_EPS:
+            state['tp'] = None      # fully retracted -> rest artwork takes over
+        else:
+            mode = 'type'
+            target = (tp['x'], tp['y'])
+            K_local_override = (tp['x'], tp['y'])
+            press = tp['press']
+
+    if mode is None:
+        state['mode'] = None
+        state['w'] = 0.0
+        state['last_bone_rig'] = None
+        state['last_pose_node'] = None
+        p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['rest'])
+        p.restore()
+        return
+
+    if state.get('mode') != mode:
+        state['mode'] = mode
+        state['w'] = 0.0
+    kp = rig.ease(24.0 if mode == 'type' else 16.0, dt)
+    state['x'] += (float(target[0]) - state['x']) * kp
+    state['y'] += (float(target[1]) - state['y']) * kp
+    state['w'] = state.get('w', 0.0) + (1.0 - state.get('w', 0.0)) * rig.ease(20.0, dt)
+    wgt = max(0.0, min(1.0, state.get('w', 0.0)))
+
     if mode == 'mouse':
         state['last_pose_node'] = None
+        state['tp'] = None
         wgt = max(0.0, min(1.0, state.get('w', 0.0)))
         wgt *= max(0.0, min(1.0, mouse_w))
         # Mouse prop is drawn by main.py in unleaned window coords; invert the exact
@@ -1459,20 +1516,21 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         p.restore()
         return
 
-    # Typing: joint-free single-arc skeletal rig (animation_rig.BoneArmTemplate).
-    # Fixed canonical shoulder S (meta.skeleton), ONE smooth cubic sleeve curve
-    # S -> W_sleeve (no elbow joint crease), rigid original paw scaled 0.88 whose
-    # fingertip lands on target keycap K. Fingers point nearly straight down in
-    # WINDOW space (max +-6 deg toward key) so they never splay outward.
-    K_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
+    # Typing: straight-sleeve skeletal rig (animation_rig.BoneArmTemplate).
+    # Fixed canonical shoulder S (meta.skeleton), ONE ruler-straight sleeve
+    # S -> W_sleeve (手都不要弯曲, kappa == 0), rigid original paw scaled 0.88 whose
+    # fingertip lands on target keycap K. Paw rotation is solved so the cuff axis
+    # continues the straight arm (zero wrist kink); fingers aim at the key.
+    if K_local_override is not None:
+        K_local = K_local_override
+    else:
+        K_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
     K_src = ((K_local[0] - dx) / scale, (K_local[1] - dy) / scale)
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
     tpl = _bone_arm_templates(st['meta'])[side]
-    s_win_x = dx + float(S_src[0]) * scale
-    finger_win = max(-6.0, min(6.0, (float(target[0]) - s_win_x) * 0.06))
-    finger_local = _local_finger_deg_for_window(xf_arm, finger_win)
     arr_u8, (x0, y0), bones = tpl.render(S_src, K_src, side, press=press,
-                                         finger_deg=finger_local)
+                                         style=rig.TYPE_ARM_STYLE)
+    finger_win = _window_finger_deg_for_local(xf_arm, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
     # Same torso-yellow root merge as approved mouse arm: root disappears into yellow
     # shoulder fill (no cut cap, no outline stubs), stays opaque over belly/background.

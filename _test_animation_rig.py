@@ -116,14 +116,14 @@ for side in ('left', 'right'):
     S0 = r.skeleton_arm(meta_lb, side)['shoulder']
     prev_len = None
     for K in keys_probe[side]:
-        _, _, b = tpl_type[side].render(S0, K, side)
+        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE)
         assert np.allclose(b['S'], S0, atol=1e-4), (side, b['S'], S0)
         assert abs(b['hand_scale_effective'] - r.BONE_ARM_STYLE['hand_scale']) < 1e-9
         assert np.hypot(b['tip_actual'][0] - K[0], b['tip_actual'][1] - K[1]) < 0.05
         assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
         # Sleeve half-width stays constant (arm stretches, never thickens).
         ws = np.asarray(b['widths'], dtype=float) if 'widths' in b else None
-print('PASS curved typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, C1 curvature bounded')
+print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, zero curvature (straight sleeve)')
 
 # Hug: sweep t in [0,1] from rest_tip to head_sides, shoulder fixed, paw scale 0.80 constant, smooth curve.
 for side in ('left', 'right'):
@@ -198,7 +198,7 @@ for side in ('left', 'right'):
     S0 = np.asarray(r.skeleton_arm(meta_lb, side)['shoulder'], dtype=float)
     for Koff, fdeg in (((-160, 520), -6.0), ((120, 560), 5.0)):
         _assert_paw_pixels_match_reference(tpl_type[side], side, S0, (S0[0]+Koff[0], S0[1]+Koff[1]),
-                                           r.BONE_ARM_STYLE, fdeg, tag='type')
+                                           r.TYPE_ARM_STYLE, fdeg, tag='type')
     for Koff, fdeg in (((-151, 394), -14.0), ((-81, 444), -14.0), ((120, 420), 14.0)):
         _assert_paw_pixels_match_reference(tpl_mouse[side], side, S0, (S0[0]+Koff[0], S0[1]+Koff[1]),
                                            r.MOUSE_ARM_STYLE, fdeg, tag='mouse')
@@ -243,22 +243,56 @@ def _assert_joint_free_curve(b, tag, require_bow=False):
         assert bow >= 25.0, (tag, 'curve too straight (stick)', bow)
 
 
+def _assert_straight_arm(b, tag):
+    """Round 7 contract (手都不要弯曲): sleeve is ONE ruler-straight line S->W_sleeve,
+    zero curvature, constant width, paw cuff axis == chord == end tangent (no wrist
+    kink) and the rigid paw tip still lands exactly on the target."""
+    S = np.asarray(b['S'], dtype=float)
+    Ws = np.asarray(b['W_sleeve'], dtype=float)
+    pts = np.asarray(b['pts'], dtype=float)
+    tg = np.asarray(b['tangents'], dtype=float)
+    assert np.allclose(pts[0], S, atol=1e-4), (tag, 'line must start at fixed S')
+    assert np.allclose(pts[-1], Ws, atol=1e-4), (tag, 'line must end at W_sleeve')
+    assert b['kappa_max'] < 1e-9, (tag, 'straight sleeve must have zero curvature', b['kappa_max'])
+    v = Ws - S
+    L = max(1e-9, float(np.hypot(v[0], v[1])))
+    nrm = np.array([-v[1], v[0]]) / L
+    dev = float(np.max(np.abs((pts - S) @ nrm)))
+    assert dev < 1e-6, (tag, 'centreline deviates from straight chord', dev)
+    chord_deg = math.degrees(math.atan2(v[0], v[1]))
+    wt = float(b['wrist_axis_deg'])
+    assert abs(((wt - chord_deg + 180.0) % 360.0) - 180.0) < 0.05, (
+        tag, 'paw cuff axis != straight chord (wrist kink)', wt, chord_deg)
+    end_deg = math.degrees(math.atan2(tg[-1, 0], tg[-1, 1]))
+    assert abs(((end_deg - wt + 180.0) % 360.0) - 180.0) < 0.05, (tag, end_deg, wt)
+    assert b['tip_error'] < 0.05, (tag, b['tip_error'])
+
+
 for side in ('left', 'right'):
     S0 = r.skeleton_arm(meta_lb, side)['shoulder']
     for K in keys_probe[side] + [(470, 1410), (950, 1460), (620, 1380)]:
-        _, _, b = tpl_type[side].render(S0, K, side, style=r.BONE_ARM_STYLE)
-        assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
-        _assert_joint_free_curve(b, f'{side}_type', require_bow=False)
-        assert b['tip_error'] < 0.05
+        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE)
+        _assert_straight_arm(b, f'{side}_type')
         # Cuff width contract: drawn sleeve ink half width must equal the paw's
         # own wrist-band half width at hand_scale (no width step at the wrist).
         assert abs(b['sleeve_half_width_src'] - tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale) < 0.05, (
             side, K, b['sleeve_half_width_src'], tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale)
-    for Koff, fdeg in (((-151, 394), -14.0), ((-81, 444), -14.0), ((120, 420), 14.0), ((-30, 390), 0.0)):
+    # The straight paw rotation is solved from the chord: fingers end up
+    # slightly OUTWARD of the arm line by the paw's own cuff offset and the
+    # outward tilt grows toward the outside of the body (never inward splay).
+    for Koff in ((-160, 520), (-220, 470), (120, 560)):
+        _, _, b = tpl_type[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
+                                        style=r.TYPE_ARM_STYLE)
+        _assert_straight_arm(b, f'{side}_type_off{Koff}')
+    for Koff in ((-151, 394), (-81, 444), (120, 420), ((-30, 390))):
         _, _, b = tpl_mouse[side].render(S0, (S0[0]+Koff[0], S0[1]+Koff[1]), side,
-                                         style=r.MOUSE_ARM_STYLE, finger_deg=fdeg)
-        assert b['kappa_max'] < 1.0 / 40.0
-        _assert_joint_free_curve(b, f'{side}_mouse', require_bow=False)
+                                         style=r.MOUSE_ARM_STYLE)
+        _assert_straight_arm(b, f'{side}_mouse')
+        # Mouse hand: fingers point OUTWARD (toward the mouse side) relative to the arm
+        out_sign = -1.0 if side == 'left' else 1.0
+        chord = math.degrees(math.atan2(b['W_sleeve'][0] - S0[0], b['W_sleeve'][1] - S0[1]))
+        f = float(b['finger_deg'])
+        assert (f - chord) * out_sign > 0.0 or abs(Koff[0]) < 40, (side, Koff, f, chord)
     for u in np.linspace(0.0, 1.0, 21):
         K_t, fdeg, eoff = r.hug_bone_params(meta_lb, side, float(u), style=r.HUG_ARM_STYLE)
         _, _, b = tpl_hug[side].render(S0, K_t, side, style=r.HUG_ARM_STYLE,
@@ -266,12 +300,12 @@ for side in ('left', 'right'):
         assert b['kappa_max'] < 1.0 / 40.0, (side, u, b['kappa_max'])
         _assert_joint_free_curve(b, f'{side}_hug_u={u:.2f}', require_bow=False)
 
-# Performance sanity: vectorised single-arc solve is cheap enough for live frame rate.
+# Performance sanity: straight-sleeve solve (bisected paw angle) is cheap enough for live frame rate.
 t0 = time.perf_counter()
 S_left = r.skeleton_arm(meta_lb, 'left')['shoulder']
 for i in range(100):
-    tpl_type['left'].solve(S_left, (600.0 + (i % 20) * 10.0, 1410.0), 'left')
+    tpl_type['left'].solve(S_left, (600.0 + (i % 20) * 10.0, 1410.0), 'left', style=r.TYPE_ARM_STYLE)
 dt_ms = (time.perf_counter() - t0) * 10.0  # ms per solve
-print('Joint-free single-arc solve mean: %.3f ms' % dt_ms)
+print('Straight-sleeve solve mean: %.3f ms' % dt_ms)
 assert dt_ms < 15.0, dt_ms
-print('PASS joint-free single-arc contract: inner clearance >=100 src px, zero S-reversal, sleeve end tangent == paw wrist axis, cuff width == paw band width, exact tip')
+print('PASS straight-sleeve contract (round 7): kappa == 0, paw cuff axis == chord == end tangent, cuff width == paw band width, exact tip; hug keeps the smooth arc')

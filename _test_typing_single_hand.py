@@ -127,6 +127,39 @@ class SingleHandTypingTests(unittest.TestCase):
         self.assertFalse(p._type_targets['left']['active'])
         self.assertFalse(p._type_targets['right']['active'])
 
+    def test_loonbao_tap_is_quick_poke_not_parked_on_keyboard(self):
+        """Round 7: 鍵盤是點一下就伸一次手 — a single tap pokes out and releases fast."""
+        def step(p, frame, t):
+            # Fake a real 40 ms frame so finger flex reaches contact in one step.
+            p._hand_clock = time.monotonic() - 0.04
+            self._step(p, 'type', frame, t)
+        now = time.time()
+        p = make_pet(ip='loonbao')
+        tap = {'keys': [], 'pulses': [{'id': 21, 'code': 'KeyJ', 'atMs': now * 1000 - 5}]}
+        step(p, tap, now)
+        self.assertTrue(p._type_targets['left']['active'])
+        step(p, {'keys': [], 'pulses': []}, now + 0.033)
+        step(p, {'keys': [], 'pulses': []}, now + 0.066)
+        self.assertTrue(p._type_targets['left']['active'])
+        self.assertTrue(p._hand_channels['left'].contacted)
+        # Well before the old 0.55s hold the hand is released -> retracts to rest.
+        step(p, {'keys': [], 'pulses': []}, now + 0.20)
+        self.assertFalse(p._type_targets['left']['active'])
+        # A physically HELD key still keeps the hand on that key.
+        p2 = make_pet(ip='loonbao')
+        held = {'keys': ['KeyL'], 'pulses': []}
+        step(p2, held, now)
+        step(p2, held, now + 0.20)
+        step(p2, held, now + 0.40)
+        self.assertTrue(p2._type_targets['left']['active'])
+        self.assertEqual(p2._type_targets['left']['code'], 'KeyL')
+        # Axi (shared controller default) keeps its longer visible-keycap hold.
+        p3 = make_pet(ip='axi')
+        step(p3, {'keys': [], 'pulses': [{'id': 22, 'code': 'KeyJ', 'atMs': now * 1000 - 5}]}, now)
+        step(p3, {'keys': [], 'pulses': []}, now + 0.033)
+        step(p3, {'keys': [], 'pulses': []}, now + 0.20)
+        self.assertTrue(p3._type_targets['left']['active'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

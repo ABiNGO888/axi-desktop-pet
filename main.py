@@ -337,6 +337,8 @@ class PetWindow(QWidget):
         self.MOUSE_RECENT = 180
         self.TYPE_RECENT = 700
         self.READY_HOLD = 440
+        # 龍寶單次點按：手探到鍵帽輕按一下就縮回（不再停在鍵盤上 ~0.55s）。
+        self.LOONBAO_TAP_HOLD_S = 0.16
 
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -675,7 +677,13 @@ class PetWindow(QWidget):
             else:
                 # Minimum 0.55s visible keycap press for a tap so the eye, external
                 # keystroke overlays (~1s) and PrintScreen captures all see finger on key.
-                hold=max(float(rc.get("hands_release_s",.23)),0.55)
+                # 龍寶（round 7）：鍵盤是「點一下就伸一次手」——單次點按只探到鍵帽
+                # 輕按一下就縮回休息位，不再把手長時間停在鍵盤上（按住不放時
+                # 仍跟手停在該鍵上）。
+                if getattr(getattr(self, "_shift", None), "current", "") == "loonbao":
+                    hold = float(getattr(self, "LOONBAO_TAP_HOLD_S", 0.16))
+                else:
+                    hold=max(float(rc.get("hands_release_s",.23)),0.55)
                 code=channel.select(events,held,now,hold)
             kp=self._key_pos(code) if code else None
             active=kp is not None; fp=self.finger_press[side]
