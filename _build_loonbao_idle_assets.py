@@ -220,6 +220,13 @@ def build_type_arms():
 # plan the short fingers carefully. No cap arc across the palm ("手掌不会有那
 # 条线"), no wrist notch, ink weight identical to the reference paw.
 #
+# Round 17: the user saw the r16 paw and asked for the fingers to point OUTWARD
+# ("摸滑鼠的手指朝外，不要往内凹"): r16's fingertips were all shifted toward +u
+# (the thumb / body-centre side), so the three fingers read as curling inward.
+# Now every finger is a straight little cap whose tip leans toward -u (outer
+# side): pinky fans out the most (-23 deg off the band axis), middle -15 deg,
+# index -11 deg. The thumb stub on the +u side is unchanged (it still peeks).
+#
 # Geometry: everything is drawn in a local (u, v) frame attached to the wrist
 # band — +v runs along the band axis (the same tilt the original sleeve has at
 # the cut rows), +u is across the band toward the inner/thumb side. The pupil
@@ -240,10 +247,12 @@ MR_PAW = {
     'r_wrist': 41.55, 'r_palm': 47.5,
     'palm_u': 1.5, 'palm_v': 42.0, 'palm_rv': 16.5,
     # three short fingers: root inside the palm -> tip, fill radii taper r0..r1
+    # Round 17: the fingers FAN OUTWARD (tips lean toward -u, away from the
+    # thumb / body centre) — straight little caps, never curling inward (+u).
     'fingers': [
-        ((-28.0, 42.0), (-25.0, 87.0), 13.0, 11.2),   # outer / pinky side (least rotated)
-        ((0.0, 44.0), (24.0, 94.0), 13.6, 11.8),      # middle (longest, contact finger)
-        ((25.0, 42.0), (58.0, 77.0), 13.0, 11.0),     # inner / index (most rotated)
+        ((-27.0, 40.0), (-45.0, 82.0), 13.0, 11.0),   # outer / pinky side (fans out the most)
+        ((-2.0, 43.0), (-16.0, 93.0), 13.6, 11.6),    # middle (longest, contact finger)
+        ((23.0, 41.0), (14.0, 86.0), 13.2, 11.2),     # inner / index (least outward)
     ],
     # thumb: plump stub behind the palm on the +u (inner) side, tip peeks out
     'th_root': 36.0, 'th_v': 32.0, 'th_tip_u': 53.5, 'th_tip_v': 46.0,

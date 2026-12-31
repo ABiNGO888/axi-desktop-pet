@@ -238,9 +238,10 @@ class IdleLogicTests(unittest.TestCase):
             # No old segmented typing layers remain on disk.
             for gone in ('type_upper', 'type_sleeve', 'type_hand'):
                 self.assertFalse((base / f'arm_{side}_{gone}.png').exists(), (side, gone))
-        # Round 16: dedicated Q-style mouse grip paw (three short fingers hanging
-        # onto the mouse + thumb peeking on the inner side, wrist band collinear
-        # with the sleeve, no palm line); declared tip_src is the contact point.
+        # Round 16/17: dedicated Q-style mouse grip paw (three short fingers
+        # fanning OUTWARD onto the mouse + thumb peeking on the inner side, wrist
+        # band collinear with the sleeve, no palm line); declared tip_src is the
+        # contact point.
         for side in ('left', 'right'):
             mv = meta['arms'][side]['variants']['mouse_rig']
             self.assertEqual(mv['file'], f'arm_{side}_mouse_rig.png')

@@ -326,8 +326,11 @@ def _assert_mouse_grip_arm(tpl, b, tag):
     f = float(b['finger_deg'])
     assert abs(((f + float(tpl.wrist_axis_off_deg) - chord_deg + 180.0) % 360.0) - 180.0) < 0.02, (
         tag, 'aligned finger angle', f, tpl.wrist_axis_off_deg, chord_deg)
-    # the grip paw bakes a visible hang toward the palm side (three short fingers on the mouse)
+    # the grip paw bakes a visible finger fan OUTWARD of the cuff axis (round 17:
+    # "摸滑鼠的手指朝外，不要往内凹") — the off angle points away from the thumb side.
     assert 10.0 <= abs(float(tpl.wrist_axis_off_deg)) <= 25.0, (tag, tpl.wrist_axis_off_deg)
+    out_sign = -1.0 if tag.startswith('left') else 1.0
+    assert float(tpl.wrist_axis_off_deg) * out_sign < 0.0, (tag, 'mouse fingers must fan outward', tpl.wrist_axis_off_deg)
 
 
 for side in ('left', 'right'):
@@ -346,9 +349,9 @@ for side in ('left', 'right'):
         _, _, b = tpl_type[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
                                         style=r.TYPE_ARM_STYLE)
         _assert_straight_arm(b, f'{side}_type_off{Koff}')
-    # Round 16: mouse grip paw (dedicated 'mouse_rig' art) is aligned to the
+    # Round 16/17: mouse grip paw (dedicated 'mouse_rig' art) is aligned to the
     # straight chord again — zero wrist kink, no forced palm-down angle, no
-    # ball-joint cap; the paw itself bakes the finger hang toward the mouse.
+    # ball-joint cap; the paw itself bakes the finger fan OUTWARD toward the mouse.
     for Koff in ((-151, 394), (-81, 444), (120, 420), (-30, 390)):
         _, _, b = tpl_mouse[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
                                          style=r.MOUSE_ARM_STYLE)
@@ -407,11 +410,12 @@ for side, tpl, S, out_sign in (('left', tpl_mouse['left'], S_left, -1.0),
         _, _, b_m = tpl.render(S, K, side, style=ms)
         _assert_mouse_grip_arm(tpl, b_m, f'{side}_mouse_grip')
         # Mouse-side targets (chord ~48-50 deg off vertical): the aligned sleeve
-        # keeps the wrist dead straight; the baked finger hang tilts the visible
-        # fingers toward the palm/thumb side so they hang down onto the mouse button.
+        # keeps the wrist dead straight; round 17 bakes the fingers fanning
+        # OUTWARD of the cuff axis (away from the thumb / body centre), so the
+        # visible fingers lean out past the arm line instead of curling in.
         chord = math.degrees(math.atan2(b_m['W_sleeve'][0] - S[0], b_m['W_sleeve'][1] - S[1]))
         if abs(chord) > 40.0:
-            assert float(tpl.wrist_axis_off_deg) * out_sign > 10.0, (side, K, tpl.wrist_axis_off_deg)
+            assert float(tpl.wrist_axis_off_deg) * out_sign < -10.0, (side, K, tpl.wrist_axis_off_deg)
             assert abs(_wrist_kink_deg(b_m)) < 0.05, (side, K, _wrist_kink_deg(b_m))
 print('PASS straight-arm alignment (round 11): zero wrist kink for ALL keys; mouse grip paw (round 16): straight sleeve S->W_sleeve, cuff axis == chord (zero wrist kink), no ball cap, fingers hang from chord by baked paw offset')
 

@@ -1146,8 +1146,9 @@ def _mouse_arm_templates(meta: dict) -> dict:
     Round 16: the paw comes from the dedicated ``mouse_rig`` variant art (built
     by ``_build_loonbao_idle_assets.build_mouse_rig_arms``): the original
     reference sleeve with a hand-drawn Q grip paw baked onto the wrist — wrist
-    band collinear with the sleeve, three short fingers hanging toward the palm
-    side, thumb peeking out on the inner side, NO cap arc across the palm. The
+    band collinear with the sleeve, three short fingers fanning OUTWARD of the
+    cuff axis (round 17: away from the thumb / body centre, never curling in),
+    thumb peeking out on the inner side, NO cap arc across the palm. The
     declared ``tip_src`` (middle fingertip contact point, canvas coords) keeps
     the fingertip exactly on the mouse button. Falls back to the shared ``type``
     sleeve for old meta files that do not ship the variant yet.
