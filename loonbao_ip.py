@@ -93,20 +93,46 @@ _SLEEP_HOLD_END = 2.75
 _SLEEP_CLOSE_DUR = 0.45
 _SLEEP_TILT_DEG = 4.2
 
-# Dozing head-nod cycle (seconds): slow droop down -> short hold -> quick jerk
-# back upright -> rest. The head/shoulders translate rigidly down; hips stay
-# planted on the floor so the torso absorbs the small offset.
-_DOZE_NOD_PERIOD = 2.4
-_DOZE_NOD_DROOP_S = 0.92
-_DOZE_NOD_HOLD_S = 1.04
-_DOZE_NOD_LIFT_S = 1.28
+# Round 23 (打瞌睡：整顆頭往下 + 慢慢下沉→突然用力點頭→恢復，重複隨機 3 或 4 次):
+# One nod cycle (seconds):
+#   0 .. SLOW_S                慢慢慢慢往下: drowsy accelerating sink 0 -> SLOW_LVL
+#   .. +SNAP_S                 突然用力的往下點一下: 4-5 frames snap -> SNAP_OVER
+#   .. +SETTLE_S               tiny settle hold at full drop (1.0)
+#   .. +RECOVER_S              恢復正常: ease-out lift back upright 1.0 -> 0
+#   .. +REBOUND_S/+SETTLE_BACK_S  tiny rebound above upright (-REBOUND) and settle
+#   .. PERIOD                  upright pause before the next cycle
+# A doze episode repeats the cycle a random 3 or 4 times (_DOZE_NOD_COUNTS,
+# rolled once per episode in _sleep_state) and then falls into the steady
+# deep-sleep pose (head tilt + Zzz + drool, no more nodding).
+_DOZE_NOD_PERIOD = 2.6
+_DOZE_NOD_SLOW_S = 1.30
+_DOZE_NOD_SLOW_LVL = 0.42
+_DOZE_NOD_SNAP_S = 0.16
+_DOZE_NOD_SNAP_OVER = 1.06
+_DOZE_NOD_SETTLE_S = 0.07
+_DOZE_NOD_RECOVER_S = 0.48
+_DOZE_NOD_REBOUND = -0.035
+_DOZE_NOD_REBOUND_S = 0.11
+_DOZE_NOD_SETTLE_BACK_S = 0.12
+_DOZE_NOD_COUNTS = (3, 4)
+_DOZE_NOD_DEEP_FADE_S = 0.55
 _DOZE_NOD_FRAC = 0.055
 _DOZE_DROOL_PERIOD = 2.2
 _TAIL_BEND_ROOT_SRC_X = 1085.0  # visible tail base exits body here; shear pivot
-# Only the head itself nods: full displacement above NOD_TOP, fading out before
-# the shoulders so the torso, hands and mouse prop stay planted.
-_DOZE_NOD_RIGID_SRC_Y = 780.0
-_DOZE_NOD_FIXED_SRC_Y = 900.0
+# Round 23 (整顆頭一起往下，臉頰/下巴不能留在原地): the rigid head block is no
+# longer cut at y=780 (which sat in the middle of the cheeks and squashed the
+# lower face). Rows above NOD_RIGID are the WHOLE head (forehead -> cheek
+# bottom -> chin ink line, lowest ink row 946); the rigid zone must also cover
+# the head's own downward travel (nod <= 0.055*1156*1.06 = 67.4 src px), so it
+# reaches 1016. The offset is absorbed only by the collar / upper-belly band
+# 1016 -> 1060 (squeezed under the chin), below that the body is untouched.
+_DOZE_NOD_RIGID_SRC_Y = 1016.0
+_DOZE_NOD_FIXED_SRC_Y = 1060.0
+# Dizzy bob keeps the legacy r13 band (top of the head / hold target only,
+# fading out before the shoulders) so the accepted dizzy animation is unchanged
+# bit-for-bit (nod there is an UPWARD bob [-8, 0] px, see _DIZZY_BOB_PX).
+_DIZZY_NOD_RIGID_SRC_Y = 780.0
+_DIZZY_NOD_FIXED_SRC_Y = 900.0
 # Floating Z anchor (source-canvas coords): just beside the upper-right of the head.
 _SLEEP_Z_SRC = (900.0, 350.0)
 
@@ -652,42 +678,88 @@ def _keyed(keys, t: float) -> float:
 
 
 def _sleep_state(pet, now: float, dozing: bool) -> tuple[float, float]:
-    """(seconds since sleep began, deep-sleep weight after eyes fully close)."""
+    """(seconds since sleep began, deep-sleep weight after the last nod cycle).
+
+    Round 23: each doze-off episode repeats the nod cycle a random 3 or 4
+    times (rolled once when the episode starts). Deep sleep (head tilt, Zzz,
+    drool) only begins after the final nod has recovered upright.
+    """
     state = pet.__dict__.setdefault('_loonbao_sleep_state', {})
     if not dozing:
         state.clear()
         return 0.0, 0.0
     if 't0' not in state:
         state['t0'] = now
-    t = max(0.0, now - state['t0'])
-    deep = float(rig.smoothstep(max(0.0, min(1.0, (t - 3.05) / 0.55))))
+        state['nods'] = random.choice(_DOZE_NOD_COUNTS)
+    t = max(0.0, now - float(state['t0']))
+    t_deep = float(state.get('nods', _DOZE_NOD_COUNTS[0])) * _DOZE_NOD_PERIOD
+    deep = float(rig.smoothstep(max(0.0, min(1.0, (t - t_deep) / _DOZE_NOD_DEEP_FADE_S))))
     return t, deep
 
 
-def _doze_nod(st: dict, sleep_t: float, deep: float = 0.0) -> float:
-    """Downward head/shoulder offset (window px) for the dozing nod loop.
+def _sleep_nods(pet) -> int:
+    """Number of nod cycles rolled for the current doze episode (3 or 4)."""
+    state = pet.__dict__.get('_loonbao_sleep_state') or {}
+    try:
+        n = int(state.get('nods') or _DOZE_NOD_COUNTS[0])
+    except Exception:
+        n = _DOZE_NOD_COUNTS[0]
+    return n if n in _DOZE_NOD_COUNTS else _DOZE_NOD_COUNTS[0]
 
-    0 while awake. Starts once dozing begins; each cycle slowly droops the
-    head down, holds a beat, then snaps back upright and rests. Hips are
-    planted, so ``_warp_body_image`` blends the offset through the torso.
-    """
-    if sleep_t <= 0.0:
+
+def _doze_cycle_w(cyc: float) -> float:
+    """Normalised head-drop amount (0 .. SNAP_OVER) inside one nod cycle."""
+    t = float(cyc)
+    if t <= 0.0:
         return 0.0
-    cyc = sleep_t % _DOZE_NOD_PERIOD
-    if cyc < _DOZE_NOD_DROOP_S:
-        w = float(rig.smoothstep(cyc / _DOZE_NOD_DROOP_S))
-    elif cyc < _DOZE_NOD_HOLD_S:
-        w = 1.0
-    elif cyc < _DOZE_NOD_LIFT_S:
-        w = 1.0 - float(rig.smoothstep(
-            (cyc - _DOZE_NOD_HOLD_S) / (_DOZE_NOD_LIFT_S - _DOZE_NOD_HOLD_S)))
-    else:
-        w = 0.0
-    onset = float(rig.smoothstep(min(1.0, max(0.0, sleep_t / 0.55))))
+    if t < _DOZE_NOD_SLOW_S:
+        # 慢慢慢慢往下: drowsy sink that keeps accelerating (u^2.6).
+        return _DOZE_NOD_SLOW_LVL * (t / _DOZE_NOD_SLOW_S) ** 2.6
+    t -= _DOZE_NOD_SLOW_S
+    if t < _DOZE_NOD_SNAP_S:
+        # 突然用力往下點一下: accelerating snap with a tiny overshoot.
+        u = t / _DOZE_NOD_SNAP_S
+        return _DOZE_NOD_SLOW_LVL + (_DOZE_NOD_SNAP_OVER - _DOZE_NOD_SLOW_LVL) * (u ** 2.3)
+    t -= _DOZE_NOD_SNAP_S
+    if t < _DOZE_NOD_SETTLE_S:
+        u = t / _DOZE_NOD_SETTLE_S
+        return _DOZE_NOD_SNAP_OVER + (1.0 - _DOZE_NOD_SNAP_OVER) * float(rig.smoothstep(u))
+    t -= _DOZE_NOD_SETTLE_S
+    if t < _DOZE_NOD_RECOVER_S:
+        # 恢復正常: spring back upright, decelerating into rest.
+        u = t / _DOZE_NOD_RECOVER_S
+        return math.sin((1.0 - u) * math.pi * 0.5)
+    t -= _DOZE_NOD_RECOVER_S
+    if t < _DOZE_NOD_REBOUND_S:
+        u = t / _DOZE_NOD_REBOUND_S
+        return _DOZE_NOD_REBOUND * float(rig.smoothstep(u))
+    t -= _DOZE_NOD_REBOUND_S
+    if t < _DOZE_NOD_SETTLE_BACK_S:
+        u = t / _DOZE_NOD_SETTLE_BACK_S
+        return _DOZE_NOD_REBOUND * (1.0 - float(rig.smoothstep(u)))
+    return 0.0
+
+
+def _doze_nod(st: dict, sleep_t: float, deep: float = 0.0, nods=None) -> float:
+    """Downward WHOLE-HEAD offset (window px) for the dozing nod cycle.
+
+    Round 23 (整顆頭往下 + 慢慢沉→突然用力點一下→恢復): each cycle slowly sinks
+    the head, then snaps it hard down, then lifts back upright with a tiny
+    rebound and rests. ``nods`` (3 or 4 for the episode) caps how many cycles
+    run: once the last one has recovered the offset is 0 and the deep-sleep
+    pose takes over. ``deep`` is kept for API compatibility (no amplitude
+    scaling any more). Every row of the head is translated by the same
+    offset in ``_warp_body_image`` — face layers ride the same rigid nod.
+    """
+    t = float(sleep_t)
+    if t <= 0.0:
+        return 0.0
+    count = int(nods) if nods is not None else _DOZE_NOD_COUNTS[0]
+    if count > 0 and t >= count * _DOZE_NOD_PERIOD:
+        return 0.0
+    w = _doze_cycle_w(t % _DOZE_NOD_PERIOD)
     amp = max(4.0, float(st.get('char_h', 200.0)) * _DOZE_NOD_FRAC)
-    # Fully asleep: keep a slightly shallower nod under the fixed sleep tilt.
-    amp *= (1.0 - 0.18 * max(0.0, min(1.0, float(deep))))
-    return amp * w * onset
+    return amp * w
 
 
 def _lid_cover(pet, now: float, dozing: bool, sleep_t: float = 0.0) -> float:
@@ -944,14 +1016,16 @@ def _waist_point(st: dict, ang: float, pt):
     return wx + ca * dx - sa * dy, wy + sa * dx + ca * dy
 
 
-def _warp_body_image(st: dict, ang: float, nod: float = 0.0):
+def _warp_body_image(st: dict, ang: float, nod: float = 0.0, nod_band=None):
     """Render the body with planted hips + deforming torso + rigid head.
 
     Inverse-warp of the cached scaled body layer: displacement grows smoothly
     from 0 at HIPS_FIXED to a full rigid rotation above UPPER_RIGID, so only
     the torso skin between those rows bends/stretches; the head keeps its
     exact original silhouette (no shear, squash or stretch). ``nod`` shifts
-    the rigid upper body straight down by that many window pixels.
+    the rigid upper body straight down by that many window pixels; ``nod_band``
+    = (rigid_src_y, fixed_src_y) selects which rows ride the nod (doze: whole
+    head, round 23) and where the offset is absorbed again.
     """
     pm = st['body']
     img = pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
@@ -979,10 +1053,14 @@ def _warp_body_image(st: dict, ang: float, nod: float = 0.0):
         px = wx + ca * dx - sa * dy
         py = wy + sa * dx + ca * dy
     if abs(nod) > 1e-4:
-        # Head-only nod weight: the arms/shoulders stay planted while the head
-        # translates down; the narrow neck band absorbs the offset.
-        y_nod_top = _DOZE_NOD_RIGID_SRC_Y * k
-        y_nod_bot = _DOZE_NOD_FIXED_SRC_Y * k
+        # Round 23 (整顆頭往下): the rigid block covers the WHOLE head (down to
+        # and including its own travel) so forehead, cheeks, chin and every face
+        # layer move down together; only the collar / upper-belly band
+        # (y_nod_top -> y_nod_bot) is squeezed under the chin; the arms and the
+        # floor stay planted. Dizzy bob keeps its legacy band (top of head only).
+        band = nod_band or (_DIZZY_NOD_RIGID_SRC_Y, _DIZZY_NOD_FIXED_SRC_Y)
+        y_nod_top = float(band[0]) * k
+        y_nod_bot = float(band[1]) * k
         tn = np.clip((y_nod_bot - py) / max(1.0, y_nod_bot - y_nod_top), 0.0, 1.0)
         wn = tn * tn * (3.0 - 2.0 * tn)
         py = py - float(nod) * wn
@@ -1911,7 +1989,7 @@ def _scene_params(pet, st: dict, now: float):
 
     # Sleep progression (dozing only): half-lid -> hold 1.5s -> close -> deep.
     sleep_t, sleep_deep = _sleep_state(pet, now, dozing)
-    nod_px = _doze_nod(st, sleep_t, sleep_deep) if dozing else 0.0
+    nod_px = _doze_nod(st, sleep_t, sleep_deep, _sleep_nods(pet)) if dozing else 0.0
     if dozing:
         sway_deg += _SLEEP_TILT_DEG * sleep_deep
 
@@ -1983,6 +2061,10 @@ def _scene_params(pet, st: dict, now: float):
     P['dizzy_w'] = dizzy_w
     P['sway_deg'] = sway_deg
     P['nod_px'] = nod_px
+    # Round 23: doze nods move the WHOLE head (band 1016 -> 1060); the dizzy
+    # bob keeps its legacy r13 band so that animation is untouched.
+    P['nod_band'] = ((_DOZE_NOD_RIGID_SRC_Y, _DOZE_NOD_FIXED_SRC_Y) if dozing
+                     else (_DIZZY_NOD_RIGID_SRC_Y, _DIZZY_NOD_FIXED_SRC_Y))
     # Exit fades dw 1->0; fold it into raise so the same keyframe rig lowers
     # the paws smoothly back to rest instead of freezing then popping.
     P['dizzy_raise'] = dizzy_raise * dizzy_w
@@ -2323,7 +2405,7 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     # grip paw is drawn in front after the face layers below.
     _draw_loonbao_sign(pet, p, st, front=False)
     if abs(ang) > 0.04 or abs(nod) > 0.05:
-        warped = _warp_body_image(st, ang, nod)
+        warped = _warp_body_image(st, ang, nod, P.get('nod_band'))
         p.drawImage(QPointF(st['dx'], st['dy']), warped)
     else:
         p.drawPixmap(QPointF(st['dx'], st['dy']), st['body'])
@@ -2446,13 +2528,15 @@ def _dizzy_hold_offset_src(st: dict, ang: float, nod: float):
     """Round 13: head-bone nod translation expressed in the torso-frame source px.
 
     Body warp (``_warp_body_image``) moves the rigid head — rows above
-    ``_DOZE_NOD_RIGID_SRC_Y`` = 780, which contains ``head_sides`` and the hold
+    ``_DOZE_NOD_RIGID_SRC_Y`` (round 23: 1016, the whole head incl. cheeks and
+    chin; it was 780 before), which contains ``head_sides`` and the hold
     target — straight down by ``nod`` *window* px AFTER the rigid waist rotation,
-    while the shoulders (src y 946, below ``_DOZE_NOD_FIXED_SRC_Y`` = 900) do NOT
-    nod at all. ``_draw_dizzy_arms`` paints in the torso frame (waist rotation,
-    no nod) so the sleeve root stays welded to the shoulder/armpit on the body;
-    to make the palm ride the head instead, its target is pre-shifted by
-    ``R(-ang)·(0, nod)`` mapped back to source px. Only the paw end moves.
+    while the shoulders (hug root src y ~1020+, at/below the blend band
+    1016 -> 1060) do NOT nod. ``_draw_dizzy_arms`` paints in the torso frame
+    (waist rotation, no nod) so the sleeve root stays welded to the
+    shoulder/armpit on the body; to make the palm ride the head instead, its
+    target is pre-shifted by ``R(-ang)·(0, nod)`` mapped back to source px.
+    Only the paw end moves.
     """
     s = float(st['scale'])
     if abs(float(nod)) <= 1e-4:

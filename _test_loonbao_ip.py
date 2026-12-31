@@ -213,6 +213,7 @@ class LoonbaoTests(unittest.TestCase):
         self.assertEqual(loonbao_ip._lid_cover(d, 10.45, False), 0.0)
         # Dozing: 0->0.5 over 1.25s, hold ~1.5s, then 0.5->1.0.
         d2 = DummyPet()
+        loonbao_ip.random.seed(7)
         t, deep = loonbao_ip._sleep_state(d2, 100.0, True)
         self.assertEqual((t, deep), (0.0, 0.0))
         self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0, True, 0.0), 0.0)
@@ -220,10 +221,30 @@ class LoonbaoTests(unittest.TestCase):
         self.assertAlmostEqual(half, 0.5, places=3)
         self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 102.60, True, 2.60), 0.5, places=3)
         self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 103.20, True, 3.20), 1.0, places=3)
-        _, deep = loonbao_ip._sleep_state(d2, 104.2, True)
+        # Round 23: deep sleep (tilt/Zzz) only starts after the episode's final
+        # nod cycle (3 or 4, rolled once when the episode starts).
+        nods = loonbao_ip._sleep_nods(d2)
+        self.assertIn(nods, (3, 4))
+        self.assertEqual(d2._loonbao_sleep_state['nods'], nods)
+        t_deep = nods * loonbao_ip._DOZE_NOD_PERIOD
+        self.assertEqual(loonbao_ip._sleep_state(d2, 100.0 + t_deep - 0.01, True)[1], 0.0)
+        self.assertAlmostEqual(loonbao_ip._sleep_state(d2, 100.0 + 1.0, True)[1], 0.0)
+        _, deep = loonbao_ip._sleep_state(d2, 100.0 + t_deep + 0.60, True)
         self.assertGreater(deep, 0.9)
+        # Episodes roll 3 or 4 (both outcomes occur) and the count stays fixed
+        # for the whole episode.
+        seen = set()
+        for seed in range(24):
+            dx = DummyPet()
+            loonbao_ip.random.seed(seed)
+            loonbao_ip._sleep_state(dx, 50.0, True)
+            n1 = loonbao_ip._sleep_nods(dx)
+            seen.add(n1)
+            loonbao_ip._sleep_state(dx, 53.4, True)
+            self.assertEqual(loonbao_ip._sleep_nods(dx), n1)
+        self.assertEqual(seen, {3, 4})
         # Wake clears the sleep state.
-        self.assertEqual(loonbao_ip._sleep_state(d2, 104.3, False), (0.0, 0.0))
+        self.assertEqual(loonbao_ip._sleep_state(d2, 100.0 + t_deep + 1.0, False), (0.0, 0.0))
         # Mouse-reach keyframes: anticipation -> overshoot -> settle -> ease out.
         d3 = DummyPet()
         w = loonbao_ip._mouse_pose(d3, 0.0, True)
@@ -317,16 +338,46 @@ class LoonbaoTests(unittest.TestCase):
         flesh = ((mouth_px[:, 0] > 180) & (mouth_px[:, 1] > 70) & (mouth_px[:, 1] < 130)
                  & (mouth_px[:, 2] > 70) & (mouth_px[:, 2] < 130))
         self.assertGreater(int(flesh.sum()), 300)
-        # Dozing nod loop: planted start, droops down, snaps back up, repeats.
+        # Round 23 doze nod: slow accelerating sink -> sudden hard nod with a tiny
+        # overshoot -> settle -> recover upright + tiny rebound -> upright rest;
+        # the cycle repeats and stops after the episode's 3 or 4 nods.
         st_fake = {'char_h': 200.0}
-        nod_vals = [loonbao_ip._doze_nod(st_fake, t, 0.0)
-                    for t in (0.0, 0.3, 0.95, 1.02, 1.28, 2.39, 3.3)]
-        self.assertEqual(nod_vals[0], 0.0)
-        self.assertGreater(nod_vals[2], 5.0)
-        self.assertAlmostEqual(nod_vals[2], nod_vals[3], places=2)
-        self.assertLess(nod_vals[4], 0.3)
-        self.assertLess(nod_vals[5], 0.3)
-        self.assertGreater(nod_vals[6], 5.0)
+        amp = max(4.0, 200.0 * loonbao_ip._DOZE_NOD_FRAC)
+        P = loonbao_ip._DOZE_NOD_PERIOD
+        S = loonbao_ip._DOZE_NOD_SLOW_S
+        N = loonbao_ip._DOZE_NOD_SNAP_S
+        R = loonbao_ip._DOZE_NOD_RECOVER_S
+        t_settle = S + N + loonbao_ip._DOZE_NOD_SETTLE_S * 0.99
+        t_rebound = S + N + loonbao_ip._DOZE_NOD_SETTLE_S + R + \
+            loonbao_ip._DOZE_NOD_REBOUND_S * 0.99
+        q = lambda t, n=4: loonbao_ip._doze_nod(st_fake, t, 0.0, n)
+        self.assertEqual(q(0.0), 0.0)
+        self.assertLess(q(0.45), q(0.90))
+        self.assertLess(q(0.90), q(S - 1e-4))
+        self.assertAlmostEqual(q(S - 1e-4), amp * loonbao_ip._DOZE_NOD_SLOW_LVL, places=2)
+        # Sudden hard nod: most of the drop happens inside SNAP_S (~5 frames @30fps).
+        self.assertAlmostEqual(q(S + N - 1e-4), amp * loonbao_ip._DOZE_NOD_SNAP_OVER, delta=0.05)
+        self.assertGreater(q(S + N - 1e-4) - q(S), 0.45 * amp)
+        self.assertLess(q(S + N * 0.45) - q(S), q(S + N - 1e-4) - q(S + N * 0.45))
+        self.assertAlmostEqual(q(t_settle), amp, places=2)
+        self.assertAlmostEqual(q(S + N + loonbao_ip._DOZE_NOD_SETTLE_S + R * 0.5), amp * 0.7071, places=2)
+        self.assertAlmostEqual(q(t_rebound), amp * loonbao_ip._DOZE_NOD_REBOUND, places=2)
+        self.assertEqual(q(P - 0.01), 0.0)       # upright pause before next cycle
+        self.assertAlmostEqual(q(P + t_settle), amp, places=2)   # cycle repeats
+        self.assertAlmostEqual(q(2 * P + t_settle), amp, places=2)
+        # Nod count cap: after the last cycle nothing moves any more.
+        self.assertAlmostEqual(q(3 * P + t_settle, 4), amp, places=2)
+        self.assertEqual(q(4 * P + 0.05, 4), 0.0)
+        self.assertGreater(q(2 * P + 0.05, 3), 0.0)
+        self.assertEqual(q(3 * P + 0.05, 3), 0.0)
+        self.assertAlmostEqual(q(P + 0.05, 3), q(0.05, 3), places=9)
+        # Amplitude is fixed in src px (frac * content height), peak <= 68 src px,
+        # which is exactly what the rigid head band (1016 -> 1060) is sized for.
+        self.assertGreater(loonbao_ip._DOZE_NOD_RIGID_SRC_Y, 946.0 + 67.5)  # below chin ink + max travel
+        self.assertGreater(loonbao_ip._DOZE_NOD_FIXED_SRC_Y, loonbao_ip._DOZE_NOD_RIGID_SRC_Y)
+        # Dizzy bob keeps the legacy r13 band (head top only).
+        self.assertEqual((loonbao_ip._DIZZY_NOD_RIGID_SRC_Y, loonbao_ip._DIZZY_NOD_FIXED_SRC_Y),
+                         (780.0, 900.0))
         self.assertEqual(loonbao_ip._EXPR_PRESETS['dazed'], ('eyes_dazed', 'mouth_daze'))
         # Sleep drool = ONE small drop at the right corner (no long vertical bar).
         drool = np.array(Image.open(d / 'expr/mouth_sleep_drool.png').convert('RGBA'))
@@ -561,7 +612,7 @@ class LoonbaoTests(unittest.TestCase):
 
     def test_doze_nods_head_only_with_z_beside_head_and_untwisted_mouse_hand(self):
         from unittest.mock import patch
-        def frame(target):
+        def frame(sleep_t):
             pet = DummyPet(); pet.dozing = True
             def draw(now):
                 with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
@@ -571,12 +622,15 @@ class LoonbaoTests(unittest.TestCase):
                 return np.frombuffer(img.constBits(), np.uint8,
                                      count=315 * 386 * 4).reshape(386, 315, 4).copy()
             draw(200.0)
-            return draw(target)
-        # Deep-sleep nod maximum vs recovered upright: head moves, left arm/hand does not.
-        a, b = frame(205.95), frame(206.35)
-        head_d = np.abs(a[80:210, 55:165, 3].astype(int) - b[80:210, 55:165, 3].astype(int))
-        arm_d = np.abs(a[265:335, 58:95, 3].astype(int) - b[265:335, 58:95, 3].astype(int))
-        self.assertGreater(int((head_d > 20).sum()), 500)
+            return draw(200.0 + sleep_t)
+        # Round 23 nod peak vs upright pause (same first cycle): head moves,
+        # the resting arm/paw on the belly stays planted.
+        S = loonbao_ip._DOZE_NOD_SLOW_S; N = loonbao_ip._DOZE_NOD_SNAP_S
+        t_peak = S + N + loonbao_ip._DOZE_NOD_SETTLE_S * 0.99
+        a, b = frame(t_peak), frame(loonbao_ip._DOZE_NOD_PERIOD - 0.05)
+        head_d = np.abs(a[140:292, 55:175, 3].astype(int) - b[140:292, 55:175, 3].astype(int))
+        arm_d = np.abs(a[295:340, 60:96, 3].astype(int) - b[295:340, 60:96, 3].astype(int))
+        self.assertGreater(int((head_d > 20).sum()), 1200)
         self.assertLess(int((arm_d > 20).sum()), 5)
         st = loonbao_ip._assets(315, 386, 255)
         ox, oy = loonbao_ip._sleep_z_origin(st)
@@ -633,6 +687,82 @@ class LoonbaoTests(unittest.TestCase):
         touch, _, _ = loonbao_ip._mouse_target(pet, st)
         self.assertAlmostEqual(touch[0], 0.152 * 255 + (u - 0.5) * 34, places=3)
         self.assertAlmostEqual(touch[1], 0.905 * 386 + (v - 0.5) * 32, places=3)
+
+    def test_doze_nod_translates_whole_head_rigidly(self):
+        """Round 23 (整顆頭往下): forehead, cheeks, chin and face layers move together.
+
+        Before, the rigid nod zone stopped at src y 780 (middle of the cheeks)
+        and faded out by 900, so only the top of the head moved while the lower
+        cheeks / chin stayed -> the face squashed. Now every row above
+        _DOZE_NOD_RIGID_SRC_Y (1016 = chin ink bottom 946 + max nod travel)
+        shifts by exactly nod_px; the collar band 1016 -> 1060 absorbs it and
+        the arms / paws / feet stay planted.
+        """
+        from unittest.mock import patch
+        def render(pet, now):
+            with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+                painter = QPainter(pm); render_loonbao(pet, painter); painter.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            return np.frombuffer(img.constBits(), np.uint8,
+                                 count=315 * 386 * 4).reshape(386, 315, 4).copy()
+        pet = DummyPet(); pet.dozing = True
+        loonbao_ip.random.seed(11)
+        render(pet, 200.0)
+        st = loonbao_ip._assets(315, 386, 255)
+        P = loonbao_ip._DOZE_NOD_PERIOD
+        t_peak = (loonbao_ip._DOZE_NOD_SLOW_S + loonbao_ip._DOZE_NOD_SNAP_S
+                  + loonbao_ip._DOZE_NOD_SETTLE_S * 0.99)
+        nod = loonbao_ip._doze_nod(st, t_peak, 0.0, loonbao_ip._sleep_nods(pet))
+        self.assertGreater(nod, 8.0)
+        base = render(pet, 200.0 + P - 0.05)   # upright pause, same cycle 1, no tilt yet
+        peak = render(pet, 200.0 + t_peak)
+
+        def dark_runs(arr, x):
+            col = arr[130:350, x]
+            m = (col[:, 3] > 200) & (col[:, :3].max(axis=1) < 90)
+            ys = np.where(m)[0] + 130
+            runs = []
+            if len(ys):
+                s = p0 = int(ys[0])
+                for y in ys[1:]:
+                    if y != p0 + 1:
+                        runs.append((s, p0)); s = int(y)
+                    p0 = int(y)
+                runs.append((s, p0))
+            return runs
+        cx = int(round(st['center_x']))
+        rb, rp = dark_runs(base, cx), dark_runs(peak, cx)
+        self.assertGreaterEqual(len(rb), 5)
+        self.assertEqual(len(rb), len(rp))
+        shifts = [rp[i][0] - rb[i][0] for i in range(len(rb))]
+        # Horn tip, horn base, cheek arc, eye line and the CHIN ink line all move
+        # by the same nod; the belly / paw ink lines (trailing runs) stay put.
+        k = len(shifts) - 1
+        while k > 0 and shifts[k] == 0:
+            k -= 1
+        head_shifts, planted = shifts[:k + 1], shifts[k + 1:]
+        for sh in head_shifts:
+            self.assertLessEqual(abs(sh - nod), 1.2, (shifts, nod))
+        self.assertTrue(len(planted) >= 1 and all(s == 0 for s in planted), shifts)
+        self.assertGreaterEqual(len(head_shifts), 5)
+        # Silhouette: top of the head drops with the nod, feet never leave the floor.
+        ys_b = np.where((base[..., 3] > 128).any(axis=1))[0]
+        ys_p = np.where((peak[..., 3] > 128).any(axis=1))[0]
+        self.assertLessEqual(abs((int(ys_p.min()) - int(ys_b.min())) - nod), 1.2)
+        self.assertEqual(int(ys_b.max()), int(ys_p.max()))
+        # Face layers (eyes/cheek arc/mouth) ride along: mouth pink stays inside
+        # the same face rows relative to the chin (no drift).
+        # Arms / paws / belly bottom stay planted.
+        arm_d = np.abs(base[295:340, 60:96, 3].astype(int) - peak[295:340, 60:96, 3].astype(int))
+        self.assertLess(int((arm_d > 20).sum()), 5)
+        for w, h in ((360, 450), (684, 836)):
+            st2 = loonbao_ip._assets(w, h, int(w * 255 / 315))
+            amp_w = max(4.0, float(st2['char_h']) * loonbao_ip._DOZE_NOD_FRAC)
+            src_amp = amp_w / float(st2['scale'])
+            # nod in SOURCE pixels is window-independent and fits the rigid band.
+            self.assertLessEqual(src_amp * loonbao_ip._DOZE_NOD_SNAP_OVER, 68.0)
+            self.assertGreaterEqual(loonbao_ip._DOZE_NOD_RIGID_SRC_Y, 946.0 + src_amp * loonbao_ip._DOZE_NOD_SNAP_OVER)
 
     def test_loonbao_idle_sign_has_own_caption_not_axi_minigame(self):
         from types import SimpleNamespace
