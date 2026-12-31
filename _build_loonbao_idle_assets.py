@@ -264,6 +264,9 @@ MR_PAW = {
     # so the ink outline flows around it continuously (no broken segment).
     'th_root': 36.0, 'th_v': 34.0, 'th_tip_u': 60.0, 'th_tip_v': 54.0,
     'th_r0': 13.4, 'th_r1': 12.6,
+    # Round 19: baked wrist bend (deg toward +u about the palm centre) so that
+    # at the runtime mouse pose the three fingers hang vertically DOWN.
+    'hand_rot_deg': 70.0,
 }
 
 
@@ -353,13 +356,65 @@ def _mr_collar_poly(al, wc, wr, slope, row_top, row_bot=306.0):
     return pts
 
 
+_MR_BAND_K = 0.323   # tan(wrist band tilt) measured over the rig's band rows hy0..wr
+
+
+def _mr_hand_shift(paw):
+    """Round 19: +v slide that keeps the rotated hand below the wrist band rows.
+
+    The rig measures the wrist band slope from the asset rows hy0..wr; in canvas
+    coordinates a pixel (u, v) is above the wrist row iff v < k*u (k = band
+    tilt). After the baked wrist bend the thumb would otherwise swing up into
+    those rows and collide with the sleeve's right edge (and corrupt the band
+    slope the rig reads from the art). Slide the whole hand along +v by the max
+    excess over that line (+ ink rim + margin).
+    """
+    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
+    if abs(phi) < 1e-9:
+        return 0.0
+    c, s = math.cos(phi), math.sin(phi)
+    pu, pv = paw['palm_u'], paw['palm_v']
+    k = _MR_BAND_K
+    kr = math.hypot(k, 1.0)
+    fmax = (k * pu - pv) + math.hypot(paw['r_palm'] * (k * c + s),
+                                      paw['palm_rv'] * (k * s - c))
+    comps = [(paw['th_root'], paw['th_v'], paw['th_r0']),
+             (paw['th_tip_u'], paw['th_tip_v'], paw['th_r1'])]
+    for (b, t, r0, r1) in paw['fingers']:
+        comps += [(b[0], b[1], r0), (t[0], t[1], r1)]
+    for (u, v, r) in comps:
+        du, dv = u - pu, v - pv
+        ur, vr = pu + du * c + dv * s, pv - du * s + dv * c
+        fmax = max(fmax, k * ur - vr + (r + MR_INK_R) * kr)
+    fmax += MR_INK_R * kr + 2.0
+    return max(0.0, fmax)
+
+
+def _mr_rot_uv(paw, u, v):
+    """Round 19: rotate a hand-frame point about the palm centre by hand_rot_deg.
+
+    Positive angle swings the palm/fingers/thumb toward +u (across the band,
+    the inner/thumb side) — the wrist bend baked into the sprite so that at the
+    runtime mouse pose (sprite rotated to the shoulder->wrist chord) the three
+    fingers hang STRAIGHT DOWN onto the mouse button instead of splaying out.
+    Followed by the small +v slide from ``_mr_hand_shift``.
+    """
+    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
+    if abs(phi) < 1e-9:
+        return (u, v)
+    c, s = math.cos(phi), math.sin(phi)
+    du, dv = u - paw['palm_u'], v - paw['palm_v']
+    return (paw['palm_u'] + du * c + dv * s,
+            paw['palm_v'] - du * s + dv * c + _mr_hand_shift(paw))
+
+
 def _mr_tip_bbox(paw, wc, wr, slope):
     """Middle fingertip contact point (outer tip along the finger axis), bbox coords."""
     (bx, by), (tx, ty), _, r1 = paw['fingers'][1]
     length = math.hypot(tx - bx, ty - by)
     du, dv = (tx - bx) / length, (ty - by) / length
     rr = r1 + MR_INK_R
-    u, v = tx + du * rr, ty + dv * rr
+    u, v = _mr_rot_uv(paw, tx + du * rr, ty + dv * rr)
     (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
     return (wc + u * eu_x + v * ev_x, wr + u * eu_y + v * ev_y)
 
@@ -372,23 +427,59 @@ def _mr_build_paw_local(paw, band_poly, g):
     got crossed by the palm's ink rim and read as a broken-off segment
     ("大拇指中间有一截断掉"). Now it is a clear chubby thumb lobe sticking out
     on the +u (inner) side, seamlessly joined to the palm.
+
+    Round 19 (手指其实是垂直朝下的，你现在是往外撇的): the whole hand (palm +
+    three fingers + thumb) is drawn in its hand frame and then ROTATED about the
+    palm centre by paw['hand_rot_deg'] toward +u. The sprite is later rotated at
+    runtime so the wrist band continues the straight chord; with this baked
+    wrist-bend the finger fan ends up hanging vertically DOWN onto the mouse
+    button instead of tilting outward with the chord. The cuff stays in the
+    band frame (it must match the sleeve cut rows), and a convex-hull bridge
+    joins the cuff to the rotated palm.
     """
+    cu_p, pv, prv = paw['palm_u'], paw['palm_v'], paw['palm_rv']
+    r_p = paw['r_palm']
     fm = g.new()
     cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
-    v0, v1 = paw['flare_v0'], paw['flare_v1']
-    r_w, r_p = paw['r_wrist'], paw['r_palm']
-    cu_p = paw['palm_u']
-    vs = np.linspace(paw['flare_start'], v1, 49)
-    tt = np.clip((vs - v0) / max(1e-6, v1 - v0), 0.0, 1.0)
-    tt = tt * tt * (3.0 - 2.0 * tt)
-    rr = r_w + (r_p - r_w) * tt
-    cc = cu_p * tt
-    g.profile(fm, vs, cc - rr, cc + rr)
-    g.ell(fm, cu_p, paw['palm_v'], r_p, paw['palm_rv'])
-    g.cap(fm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
+
+    # hand mask in the unrotated hand frame
+    hm = g.new()
+    g.ell(hm, cu_p, pv, r_p, prv)
+    g.cap(hm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
           paw['th_r0'], paw['th_r1'])
     for (b, t, r0, r1) in paw['fingers']:
-        g.cap(fm, b, t, r0, r1)
+        g.cap(hm, b, t, r0, r1)
+
+    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
+    if abs(phi) > 1e-9:
+        # convex-hull bridge: cuff corners BELOW the wrist row (v >= 0 — the rows
+        # above v=0 stay pure band quad so the rig still measures the original
+        # wrist band slope) + rotated palm ellipse outline
+        th = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)
+        ex = cu_p + r_p * np.cos(th)
+        ey = pv + prv * np.sin(th)
+        bp = list(band_poly)
+        band_pts = []
+        for i in range(len(bp)):
+            (ua, va), (ub, vb) = bp[i], bp[(i + 1) % len(bp)]
+            for t in np.linspace(0.0, 1.0, 41):
+                u, v = ua + (ub - ua) * t, va + (vb - va) * t
+                if v >= 0.0:
+                    band_pts.append((u, v))
+        pts = [g.px(u, v) for (u, v) in band_pts]
+        pts += [g.px(*_mr_rot_uv(paw, x, y)) for x, y in zip(ex, ey)]
+        hull = cv2.convexHull(np.array(pts, np.int32))
+        cv2.fillPoly(fm, [hull], 255, cv2.LINE_AA)
+        # rotate the hand mask about the palm centre (pixel space, src->dst)
+        cx, cy = g.px(cu_p, pv)
+        c, s = math.cos(phi), math.sin(phi)
+        # +v leans toward +u: (du, dv) -> (du*c + dv*s, -du*s + dv*c);
+        # then slide down by _mr_hand_shift so the thumb clears the wrist rows
+        sh = _mr_hand_shift(paw) * g.ss
+        M = np.array([[c, s, cx - c * cx - s * cy],
+                      [-s, c, cy + s * cx - c * cy + sh]], np.float64)
+        hm = cv2.warpAffine(hm, M, (g.w, g.h), flags=cv2.INTER_LINEAR, borderValue=0)
+    fm = np.maximum(fm, hm)
     return _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK)
 
 
