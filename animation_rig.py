@@ -526,7 +526,8 @@ BONE_ARM_STYLE = {
     'arc_R_target_src': 600.0,     # target bend radius (src px): gentle slight bow (微微弯曲), never a big arc
     'arc_min_R_src': 155.0,        # hard floor on centreline bend radius (inner clearance >110 src px)
     'arc_bow_min_src': 14.0,       # minimum sagitta target (capped to 0.13*chord): keeps a slight bow, never stiff
-    'ink_boost_src': 1.7,          # outline stroke thickening (src px): original 8px ink -> ~11.4px before hand_scale
+    'ink_boost_src': 2.2,          # outline stroke thickening (src px): round 9 加粗 (原 8px -> ~12.4px before hand_scale)
+    'hand_ink_extra_src': 1.0,     # extra paw-only outline thickening (round 9 手的描边粗一些)
     'arc_bow_frac_max': 0.19,      # maximum outward sagitta as fraction of chord length
     'arc_psi1_min_in_deg': 18.0,   # wrist tangent tapers inward by >=18 deg vs chord (no cuff hook)
     'arc_psi1_max_in_deg': 34.0,   # wrist tangent tapers inward by <=34 deg vs chord (soft handle)
@@ -1193,29 +1194,36 @@ def clip_root_outside_silhouette(out, rect, sil, dx, dy, kx, shoulder,
 
 
 def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
-                             center_pts, pad_px=36.0, fade_px=24.0):
-    """Lay a straight sleeve root BEHIND the torso and IN FRONT of the belly (round 8).
+                             center_pts, pad_px=36.0, fade_px=24.0,
+                             mask_warp=None, front_pad_px=10.0,
+                             front_fade_px=30.0, exit_lead_px=46.0):
+    """Lay a straight sleeve root naturally on/behind the torso (round 9).
 
-    Replaces the hard ``clip_root_outside_silhouette`` cut (which left a white
-    step/破面 at the shoulder) and the long translucent root fade (which drew a
-    ghost sleeve over the chest). Layer logic, per sleeve pixel:
+    Two torso-depth modes are chosen from the centreline itself (per frame):
 
-      * inside the body but NOT on the white belly (yellow chest / shading /
-        line art): HIDDEN while the centreline has not yet emerged — the sleeve
-        never paints outlines across the chest and the flat root cap at S is
-        hidden too (no poke-out past the shoulder contour);
-      * outside the body silhouette (background): VISIBLE past a short root pad
-        — the sleeve emerges from behind the torso contour (edge = the contour's
-        own soft alpha, zero step, zero straight cut);
-      * on the white belly: VISIBLE — the arm lies in front of the belly;
-      * over the short band ``[t_vis - fade_px, t_vis]`` before the centreline
-        first reaches the belly or leaves the silhouette, the yellow cover fades
-        out; once proj >= t_vis everything is visible (the arm is fully in front
-        for the rest of its reach, e.g. over the lap to the keyboard).
+    * FRONT (the arm crosses the white belly or ends on the lap/torso, e.g.
+      central keys, Space-lap limbs, the poke retract toward the rest paw):
+      the arm lies IN FRONT of the torso. Its root blends out of the chest
+      colours over a short shoulder feather (``front_pad_px`` +
+      ``front_fade_px``) so the flat sleeve cap never shows as a straight cut
+      on the chest; belly pixels are fully visible; pixels outside the body
+      silhouette stay hidden near the shoulder (shoulder never pokes out of
+      the body) and only appear when the centreline reaches the contour exit
+      (bottom of the lap) — ``exit_lead_px`` lets the sleeve cross the contour
+      smoothly.
+    * BEHIND (mouse arm / outer keys that leave the torso sideways without
+      touching the belly): the round-8 layering — hidden over the yellow chest
+      and line art until the centreline emerges, visible outside the body
+      contour and on the belly, fully in front after ``t_vis``.
 
-    ``sil`` / ``belly`` are float32 0..1 source-canvas masks (body silhouette,
-    white belly); ``dx, dy, kx`` map ``rect`` space to source coords; ``out`` is
-    premultiplied RGBA uint8. Shared by every IP using the straight-arm rig.
+    ``mask_warp`` optionally follows the live torso lean/deformation
+    ``(ang_deg, waist_x, waist_y, y_rigid, y_fixed)`` in source coords (same
+    field as ``_warp_body_image``): the soft body masks are sampled through
+    the inverse lean transform so the silhouette/belly boundary stays aligned
+    with the actually drawn (leaned) body — no displaced shoulder cut while
+    the pet leans to the mouse. ``sil`` / ``belly`` are float32 0..1
+    source-canvas masks; ``dx, dy, kx`` map ``rect`` space to source coords;
+    ``out`` is premultiplied RGBA uint8.
     """
     if sil is None or belly is None or center_pts is None:
         return out
@@ -1230,18 +1238,30 @@ def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
     ux, uy = float(v[0] / vl), float(v[1] / vl)
     mh, mw = sil.shape[:2]
     inv_kx = 1.0 / max(1e-5, float(kx))
-    # Arc length where the centreline first reaches the belly or leaves the body.
+    # Arc length where the centreline reaches the belly / leaves the body.
     seg = np.hypot(np.diff(cp[:, 0]), np.diff(cp[:, 1]))
     arc = np.concatenate([[0.0], np.cumsum(seg)])
     cxs = np.clip(np.rint((cp[:, 0] - dx) * inv_kx).astype(np.int32), 0, mw - 1)
     cys = np.clip(np.rint((cp[:, 1] - dy) * inv_kx).astype(np.int32), 0, mh - 1)
-    vis_c = (sil[cys, cxs] < 0.5) | (belly[cys, cxs] > 0.5)
+    sil_c = sil[cys, cxs]
+    bel_c = belly[cys, cxs]
+    out_c = sil_c < 0.5
+    t_out = float(arc[int(np.argmax(out_c))]) if bool(out_c.any()) else 1e9
+    bel_hit = bool((bel_c > 0.5).any())
+    target_in = bool(sil_c[-1] > 0.5)
+    front = bel_hit or target_in
+    vis_c = out_c | (bel_c > 0.5)
     t_vis = float(arc[int(np.argmax(vis_c))]) if bool(vis_c.any()) else 1e9
-    if t_vis >= 1e8:
-        # Arm that never leaves the yellow torso nor reaches the belly (e.g. a
-        # straight-down Space reach beside the belly): emerge in front a short
-        # distance below the shoulder (after the root pad), same gentle fade.
-        t_vis = float(pad_px) + 2.0 * float(fade_px)
+    if front:
+        lim = float(front_pad_px) + float(front_fade_px)
+        if t_out < 1e8:
+            lim = max(lim, t_out + float(fade_px))
+    else:
+        if t_vis >= 1e8:
+            # Arm that never leaves the yellow torso nor reaches the belly:
+            # emerge in front a short distance below the shoulder.
+            t_vis = float(pad_px) + 2.0 * float(fade_px)
+        lim = t_vis + float(fade_px)
     rx, ry, rw, rh = [float(q) for q in rect]
     oh, ow = out.shape[:2]
     qx = max(1e-5, float(ow) / max(1e-5, rw))
@@ -1254,7 +1274,6 @@ def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
     px_min = float(min((wx1[0] - np.float32(sx)) * np.float32(ux),
                        (wx1[-1] - np.float32(sx)) * np.float32(ux)))
     row_proj = (wy1 - np.float32(sy)) * np.float32(uy)
-    lim = t_vis + float(fade_px)
     active = np.nonzero(row_proj + px_min < lim + 0.5)[0]
     if active.size == 0:
         return out
@@ -1266,6 +1285,32 @@ def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
     # Bilinear sample of both soft masks at pixel source coords.
     fx = np.broadcast_to((wx - np.float32(dx)) * np.float32(inv_kx), (y1 - y0, ow)).astype(np.float32)
     fy = np.broadcast_to((wy - np.float32(dy)) * np.float32(inv_kx), (y1 - y0, ow)).astype(np.float32)
+    if mask_warp is not None:
+        ang_w, wx_m, wy_m, y_rig, y_fix = [float(q) for q in mask_warp]
+        if abs(ang_w) > 0.04:
+            # arm-local s -> rigidly rotated q (arms rotate around the waist like
+            # the rigid upper body) -> inverse torso-warp source p (body image at
+            # q is sampled from p) so masks line up with the live leaned body.
+            ar = math.radians(ang_w)
+            car, sar = math.cos(ar), math.sin(ar)
+            wxm, wym = np.float32(wx_m), np.float32(wy_m)
+            dxq = fx - wxm
+            dyq = fy - wym
+            qx2 = wxm + np.float32(car) * dxq - np.float32(sar) * dyq
+            qy2 = wym + np.float32(sar) * dxq + np.float32(car) * dyq
+            px2, py2 = qx2, qy2
+            span = np.float32(max(1.0, y_fix - y_rig))
+            for _ in range(2):
+                ttw = np.clip((np.float32(y_fix) - py2) / span, 0.0, 1.0).astype(np.float32)
+                wgt = (ttw * ttw * (np.float32(3.0) - np.float32(2.0) * ttw)).astype(np.float32)
+                aa = (np.float32(-ar) * wgt).astype(np.float32)
+                ca, sa = np.cos(aa), np.sin(aa)
+                ddx = qx2 - wxm
+                ddy = qy2 - wym
+                px2 = wxm + ca * ddx - sa * ddy
+                py2 = wym + sa * ddx + ca * ddy
+            fx = px2.astype(np.float32)
+            fy = py2.astype(np.float32)
     x0i = np.floor(fx).astype(np.int32); y0i = np.floor(fy).astype(np.int32)
     ax = (fx - x0i).astype(np.float32); ay = (fy - y0i).astype(np.float32)
     x0c = np.clip(x0i, 0, mw - 1); x1c = np.clip(x0i + 1, 0, mw - 1)
@@ -1277,19 +1322,31 @@ def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
 
     silv = _bil(sil).astype(np.float32)
     belv = _bil(belly).astype(np.float32)
-    visible = np.clip(belv + (1.0 - silv), 0.0, 1.0)
-    # Small root pad: hide everything (incl. the flat cap corners) right at S.
-    pad = np.clip(proj / np.float32(max(1e-3, float(pad_px))), 0.0, 1.0)
-    pad_ramp = (pad * pad * (np.float32(3.0) - np.float32(2.0) * pad)).astype(np.float32)
-    # Yellow-chest cover inside the body (not belly): fully hidden before the
-    # emergence zone, fading out only over the short band [t_vis-fade, t_vis]
-    # that ends exactly where the centreline meets the belly / leaves the body.
-    cover = (silv * (1.0 - belv)).astype(np.float32)
-    z = np.clip((np.float32(t_vis) - proj) / np.float32(max(1e-3, float(fade_px))), 0.0, 1.0)
-    zone = (z * z * (np.float32(3.0) - np.float32(2.0) * z)).astype(np.float32)
-    # (all rows in the ROI are processed; the zone ends at t_vis + fade_px)
-    keep_yellow = (1.0 - cover * zone).astype(np.float32)
-    keep = (pad_ramp * np.maximum(visible, keep_yellow)).astype(np.float32)
+
+    def _ss(u):
+        u = np.clip(u, 0.0, 1.0).astype(np.float32)
+        return (u * u * (np.float32(3.0) - np.float32(2.0) * u)).astype(np.float32)
+
+    # Outside-contour visibility (both modes): hidden near the shoulder; the
+    # sleeve only appears once it reaches the torso contour exit (lead by the
+    # sleeve half-width so it crosses the contour smoothly, never pokes out at
+    # the neck/shoulder gap while the centreline is still inside the torso).
+    if t_out < 1e8:
+        out_ramp = _ss((proj - np.float32(t_out - float(exit_lead_px))) / np.float32(max(1e-3, float(fade_px))))
+    else:
+        out_ramp = np.zeros_like(proj)
+    outside = (1.0 - silv).astype(np.float32)
+    if front:
+        sh = _ss((proj - np.float32(front_pad_px)) / np.float32(max(1e-3, float(front_fade_px))))
+        keep = sh * np.clip(silv + outside * out_ramp, 0.0, 1.0).astype(np.float32)
+    else:
+        pad = np.clip(proj / np.float32(max(1e-3, float(pad_px))), 0.0, 1.0)
+        pad_ramp = _ss(pad)
+        z = np.clip((np.float32(t_vis) - proj) / np.float32(max(1e-3, float(fade_px))), 0.0, 1.0)
+        zone = _ss(z)
+        post = (1.0 - zone).astype(np.float32)
+        pre = np.maximum(belv, outside * out_ramp).astype(np.float32)
+        keep = pad_ramp * np.clip(pre + post, 0.0, 1.0).astype(np.float32)
     keep = np.clip(keep, 0.0, 1.0).astype(np.float32)
     sub = out[y0:y1].astype(np.float32) * keep[:, :, None]
     res[y0:y1] = np.clip(np.rint(sub), 0, 255).astype(np.uint8)
@@ -1365,6 +1422,15 @@ class BoneArmTemplate:
         # band widths, strip rectification and paw tip are all derived from the
         # thickened art so cuff width matching stays exact automatically.
         arr = thicken_ink_stroke(arr, float(st.get('ink_boost_src', 0.0) or 0.0))
+        _extra_paw = float(st.get('hand_ink_extra_src', 0.0) or 0.0)
+        if _extra_paw > 0.01:
+            # Round 9 手的描边粗一些: extra ink growth on the paw rows only
+            # (rows >= wrist_row), so the wrist-band width measurement and the
+            # sleeve strip stay untouched; the thicker paw stroke + thicker
+            # main boost keeps hand vs sleeve outline weight even.
+            _wr_i = int(wrist_row)
+            arr = arr.copy()
+            arr[_wr_i:] = thicken_ink_stroke(arr[_wr_i:], _extra_paw)
         self.h, self.w = int(arr.shape[0]), int(arr.shape[1])
         self.wr = int(wrist_row)
         self.wc = float(wrist_center)

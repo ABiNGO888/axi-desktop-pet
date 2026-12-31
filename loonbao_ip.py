@@ -1237,6 +1237,28 @@ def _body_silhouette() -> np.ndarray:
     return _BODY_SILHOUETTE_CACHE
 
 
+def _reveal_mask_warp(st: dict, ang_body: float):
+    """Mask-warp tuple for ``reveal_straight_arm_root`` (round 9 lean alignment).
+
+    While the pet leans / sways (``_warp_body_image`` inside the torso bend
+    zone y=upper_rigid..hips, rigid waist rotation above), the raw body masks
+    no longer match the drawn body — the reveal boundary would cut the sleeve
+    across the chest. Returns ``(ang, waist_x, waist_y, y_rigid, y_fixed)`` in
+    source-canvas coords (same field as the body warp) or None when upright.
+    """
+    try:
+        ang = float(ang_body or 0.0)
+    except Exception:
+        ang = 0.0
+    if abs(ang) <= 0.04:
+        return None
+    scale = max(1e-6, float(st['scale']))
+    wx = (float(st['center_x']) - float(st['dx'])) / scale
+    waist, upper, hips = rig.skeleton_spine(
+        st['meta'], _WAIST_SRC_Y, _UPPER_RIGID_SRC_Y, _HIPS_FIXED_SRC_Y)
+    return (ang, float(wx), float(waist), float(upper), float(hips))
+
+
 def _type_arm_pose(S, T, hand_len, angle_deg):
     """Axi-style continuous limb: fixed shoulder, palm ends exactly at T."""
     a = math.radians(angle_deg)
@@ -1384,7 +1406,8 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     arr_u8 = rig.reveal_straight_arm_root(
         arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
         0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
-        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_MOUSE_SHOULDER_FADE_PX)
+        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_MOUSE_SHOULDER_FADE_PX,
+        mask_warp=_reveal_mask_warp(st, ang_body))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -1587,7 +1610,8 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     arr_u8 = rig.reveal_straight_arm_root(
         arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
         0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
-        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_TYPE_SHOULDER_FADE_PX)
+        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_TYPE_SHOULDER_FADE_PX,
+        mask_warp=_reveal_mask_warp(st, ang_body))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
