@@ -558,6 +558,78 @@ class IdleSceneTests(unittest.TestCase):
                 self.assertEqual(kw.get('fade_px'), loonbao_ip._ARM_ROOT_FADE_PX)
                 self.assertEqual(kw.get('pad_px'), 0.0)
 
+    def test_dizzy_shoulder_stays_on_torso_and_paw_follows_head_nod(self):
+        """Round 13: two-anchor skeleton — shoulder/armpit welded to torso, paw welded to head.
+
+        Body warp (``_warp_body_image``) nods ONLY the head (src rows <= 780:
+        head_sides + hold target) down by ``nod_px`` window px after the waist
+        rotation; the shoulders (y 946) do not move. So the dizzy arms must be
+        painted in the torso frame (nod=0) with the hold target shifted by
+        R(-ang)*(0, nod) in src px — never translate the whole arm layer.
+        """
+        from unittest.mock import patch
+        import animation_rig as rig
+        st = loonbao_ip._assets(315, 386, 255)
+        meta = loonbao_ip._load_meta()
+        scale = st['scale']
+        ang_max = loonbao_ip._DIZZY_SWAY_DEG
+        nod_max = 2.0 * loonbao_ip._DIZZY_BOB_PX   # (cos(phase)-1)*bob at phase=pi -> -8 px
+        orig_render = rig.BoneArmTemplate.render
+        orig_apply = loonbao_ip._apply_waist_rigid
+        sgn = {'left': -1.0, 'right': 1.0}
+        for ang, nod in ((0.0, 0.0), (0.0, -nod_max), (ang_max, -nod_max),
+                         (-ang_max, -nod_max), (2.0, -3.0)):
+            seen = []
+            applied = []
+
+            def spy_render(tpl, S_src, K_src, side, *args, **kwargs):
+                arr_u8, rect, bones = orig_render(tpl, S_src, K_src, side, *args, **kwargs)
+                seen.append((side, tuple(float(v) for v in S_src), tuple(float(v) for v in K_src), bones))
+                return arr_u8, rect, bones
+
+            def spy_apply(painter, stt, ang_, nod_=0.0):
+                applied.append((float(ang_), float(nod_)))
+                return orig_apply(painter, stt, ang_, nod_)
+
+            with patch.object(rig.BoneArmTemplate, 'render', spy_render), \
+                 patch.object(loonbao_ip, '_apply_waist_rigid', spy_apply):
+                pm = QPixmap(315, 386)
+                pnt = QPainter(pm)
+                loonbao_ip._draw_dizzy_arms(pnt, st, 1.0,
+                                            {'dizzy_raise': 1.0, 'sway_deg': ang, 'nod_px': nod})
+                pnt.end()
+            self.assertEqual(len(seen), 2)
+            # 1) painter runs in the torso frame: the head nod is NOT applied to the arm layer
+            #    (before round 13 the whole arm layer was translated by nod -> root slid off the armpit).
+            self.assertEqual(len(applied), 1)
+            self.assertAlmostEqual(applied[0][0], ang, places=6)
+            self.assertEqual(applied[0][1], 0.0)
+            # 2) per-frame hold offset in torso-frame src px = R(-ang)*(0, nod) / scale.
+            a_rad = math.radians(ang)
+            exp_off = np.array([nod * math.sin(a_rad) / scale, nod * math.cos(a_rad) / scale], dtype=float)
+            for side, S, K, b in seen:
+                sh = meta['skeleton']['arms'][side]['shoulder']
+                hs = meta['skeleton']['head_sides'][side]
+                # Shoulder anchor NEVER moves with the head nod: fixed meta shoulder on the body.
+                self.assertAlmostEqual(S[0], float(sh[0]), places=5)
+                self.assertAlmostEqual(S[1], float(sh[1]), places=5)
+                self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
+                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]), places=4)
+                # Paw target = hold target + head-nod offset; the rigid paw tip lands on it.
+                expK = np.array([float(hs[0]) + sgn[side] * rig.HUG_ARM_STYLE['hug_reach_out_src'],
+                                 float(hs[1]) - rig.HUG_ARM_STYLE['hug_reach_up_src']], dtype=float) + exp_off
+                self.assertLess(float(np.hypot(K[0] - expK[0], K[1] - expK[1])), 1e-3, (side, K, expK))
+                self.assertLess(math.hypot(b['tip_actual'][0] - expK[0], b['tip_actual'][1] - expK[1]), 0.05)
+                # Still a single smooth C1 arc, rigid paw 0.80, when the target moves under the nod.
+                self.assertLess(float(b['kappa_max']), 1.0 / 40.0)
+                self.assertAlmostEqual(float(b['hand_scale_effective']),
+                                       float(rig.HUG_ARM_STYLE['hand_scale']), places=6)
+            # 3) the offset is expressed in the torso frame: at ang=0 it is pure vertical nod/scale.
+            if abs(ang) < 1e-9 and abs(nod) > 1e-6:
+                self.assertAlmostEqual(exp_off[0], 0.0, places=9)
+                self.assertLess(exp_off[1], 0.0)   # nod<0 (head bobs up) -> paw target moves up (src y decreases)
+                self.assertAlmostEqual(exp_off[1] * scale, nod, places=6)
+
     def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
         st = loonbao_ip._assets(315, 386, 255)
         sx0, sy0, sx1, sy1 = 420, 520, 1120, 880

@@ -150,6 +150,14 @@ for side in ('left', 'right'):
     raw_len = math.hypot(hs[0] - S0[0], hs[1] - S0[1])
     hold_len = math.hypot(K_end[0] - S0[0], K_end[1] - S0[1])
     assert 1.06 < hold_len / raw_len < 1.20, (side, hold_len, raw_len)
+    # Round 13: hold_offset moves ONLY the paw (hold) end — the rest tip (u=0) and
+    # shoulder S are untouched (two-anchor skeleton: shoulder on torso, paw on head).
+    K_rest0, _, _ = r.hug_bone_params(meta_lb, side, 0.0)
+    K_rest_off, _, _ = r.hug_bone_params(meta_lb, side, 0.0, hold_offset=(-10.0, 48.0))
+    assert np.allclose(K_rest0, K_rest_off, atol=1e-9), (side, K_rest0, K_rest_off)
+    assert np.allclose(K_rest0, r.skeleton_arm(meta_lb, side)['rest_tip'], atol=1e-4)
+    K_off, _, _ = r.hug_bone_params(meta_lb, side, 1.0, hold_offset=(-10.0, 48.0))
+    assert np.allclose(np.asarray(K_off) - K_end, (-10.0, 48.0), atol=1e-6), (side, K_off, K_end)
 print('PASS curved hug hug_bone_params: head_sides+reach endpoint, hand_scale=0.80 constant, C1 curvature bounded')
 
 # ---- Cross-engine PIXEL contract for rigid paw placement (Pillow vs OpenCV) ----

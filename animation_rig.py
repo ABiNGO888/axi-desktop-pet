@@ -990,7 +990,7 @@ MOUSE_ARM_STYLE = {
 }
 
 
-def hug_bone_params(meta, side, t, style=None):
+def hug_bone_params(meta, side, t, style=None, hold_offset=(0.0, 0.0)):
     """Curved hold-head keyframe target (K_src, finger_deg, elbow_offset) in source coords.
 
     Every anchor is derived from ``meta.skeleton`` via ``skeleton_arm`` and
@@ -1002,6 +1002,14 @@ def hug_bone_params(meta, side, t, style=None):
         head from outside instead of cutting straight across the face/chin.
     Between 0 and 1 the fingertip swings on an outward polar arc around the fixed
     shoulder with monotonically growing radius (never crosses belly, never stubs).
+
+    Round 13 (暈頭轉向：兩端分開的骨骼): ``hold_offset`` (canvas src px) moves ONLY
+    the hold (paw-on-head) endpoint — the shoulder anchor S never moves. Callers
+    pass the head-bone displacement expressed in the torso frame (e.g. the head
+    nod translation) so the palm rides with the head while the sleeve root stays
+    pinned to the body shoulder; the single-arc solve re-fits length/curvature
+    from S to the moved target every frame. At t=0 the offset has no effect
+    (rest tip is unchanged), so the rest pose still lines up with the rest arms.
     """
     st = dict(HUG_ARM_STYLE)
     if style:
@@ -1019,6 +1027,11 @@ def hug_bone_params(meta, side, t, style=None):
     hold_K = np.asarray(hs, dtype=np.float64) + np.array(
         [sign * float(st.get('hug_reach_out_src', 0.0)),
          -abs(float(st.get('hug_reach_up_src', 0.0)))], dtype=np.float64)
+    # Round 13: head-bone offset (only the paw end follows the head).
+    off = np.asarray(hold_offset if hold_offset is not None else (0.0, 0.0), dtype=np.float64)
+    if off.shape != (2,):
+        off = np.zeros(2, dtype=np.float64)
+    hold_K = hold_K + off
 
     u = smoothstep(max(0.0, min(1.0, float(t))))
     rv = rest_tip - S

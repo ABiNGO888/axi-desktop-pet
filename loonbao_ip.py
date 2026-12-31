@@ -2407,6 +2407,26 @@ def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL,
     return wx, wy, hold_ang * ang_u
 
 
+def _dizzy_hold_offset_src(st: dict, ang: float, nod: float):
+    """Round 13: head-bone nod translation expressed in the torso-frame source px.
+
+    Body warp (``_warp_body_image``) moves the rigid head — rows above
+    ``_DOZE_NOD_RIGID_SRC_Y`` = 780, which contains ``head_sides`` and the hold
+    target — straight down by ``nod`` *window* px AFTER the rigid waist rotation,
+    while the shoulders (src y 946, below ``_DOZE_NOD_FIXED_SRC_Y`` = 900) do NOT
+    nod at all. ``_draw_dizzy_arms`` paints in the torso frame (waist rotation,
+    no nod) so the sleeve root stays welded to the shoulder/armpit on the body;
+    to make the palm ride the head instead, its target is pre-shifted by
+    ``R(-ang)·(0, nod)`` mapped back to source px. Only the paw end moves.
+    """
+    s = float(st['scale'])
+    if abs(float(nod)) <= 1e-4:
+        return (0.0, 0.0)
+    a = math.radians(float(ang))
+    n = float(nod)
+    return (n * math.sin(a) / s, n * math.cos(a) / s)
+
+
 def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     """Curved hold-head arms cupping the head sides from the fixed skeleton shoulders.
 
@@ -2431,20 +2451,38 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     torso outline at every raise angle. No shoulder socket either: the raised
     sleeve itself covers the shoulder corner, while the rest-arm socket patch
     would leave a stray floating ink dash on the chest beside the sleeve.
+
+    Round 13 (暈頭轉向 — 兩端分開的骨骼): the shoulder end and the paw end belong
+    to two different bones and are solved separately every frame:
+      * shoulder / armpit end → torso bone: painter uses the waist rigid
+        transform WITHOUT the doze/dizzy head nod (``nod=0``), so the sleeve
+        root always stays welded to the shoulder on the body (胳肢窩不脫開);
+      * paw end → head bone: the hold target is shifted by the head's nod
+        displacement expressed in the torso frame (``_dizzy_hold_offset_src``),
+        so the palms keep hugging the head while it bobs and sways;
+      * the single-arc rig re-solves S → moved K each frame (length, elbow
+        swing and curvature adapt), instead of sliding the whole pasted arm
+        layer rigidly with the head.
     """
     a = max(0.0, min(1.0, float(alpha)))
     if a <= 0.005:
         return
     raise_w = max(0.0, min(1.0, float(P.get('dizzy_raise', 1.0))))
+    ang = _lean_angle(st, P)
+    nod = float(P.get('nod_px') or 0.0)
+    hold_off = _dizzy_hold_offset_src(st, ang, nod)
     p.save()
-    _apply_waist_rigid(p, st, _lean_angle(st, P), float(P.get('nod_px') or 0.0))
+    # Torso frame (rotation only): the shoulder root stays on the body; the
+    # head nod is applied to the paw target via hold_off instead of translating
+    # the whole arm layer (that used to slide the shoulder root off the armpit).
+    _apply_waist_rigid(p, st, ang, 0.0)
     p.setOpacity(a)
     dx, dy, scale = st['dx'], st['dy'], st['scale']
     tpls = _hug_arm_templates(st['meta'])
     for side in ('left', 'right'):
         S_src = tuple(float(v) for v in rig.skeleton_arm(st['meta'], side)['shoulder'])
         K_src, finger_deg, elbow_offset = rig.hug_bone_params(
-            st['meta'], side, raise_w, style=rig.HUG_ARM_STYLE)
+            st['meta'], side, raise_w, style=rig.HUG_ARM_STYLE, hold_offset=hold_off)
         arr_u8, (x0, y0), bones = tpls[side].render(
             S_src, K_src, side, style=rig.HUG_ARM_STYLE,
             finger_deg=finger_deg, elbow_offset=elbow_offset)
