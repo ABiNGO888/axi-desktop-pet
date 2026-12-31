@@ -241,7 +241,19 @@ def build_type_arms():
 # collar polygon is fitted to the original sleeve rows right above the cut so
 # the junction is seamless.
 MR_SS = 4
-MR_INK_R = 5.2
+# Round 20 (手与手臂出现不均匀，黑描边休整): the baked grip paw's ink rim was 5.2
+# src px while the reference sleeve's own stroke is ~8.1 px perpendicular (8-9 px
+# horizontal runs on the 17.6 deg slanted rows) — after the shared template
+# boost (mouse preset ink_boost_src 3.6 grows ink 3.6 px on each side) the paw
+# rendered ~3 px thinner than the sleeve beside it. MR_INK_R now equals the
+# sleeve stroke so hand and arm come out the same weight.
+MR_INK_R = 9.0
+# Round 20: the collar pad / rim radius that reproduced the raw sleeve band rows
+# exactly in r16-r18 (band rows hy0..wr stay bit-identical so the rig still reads
+# the true wrist-band slope & centre); the paw rim ramps from this to MR_INK_R
+# over v = MR_RIM_V0 .. MR_RIM_V1 so the heavier stroke blends in below the wrist.
+MR_BAND_INK = 5.2
+MR_RIM_V0, MR_RIM_V1 = 14.0, 30.0
 MR_FILL = (253, 204, 70, 255)
 MR_INK = (38, 32, 25, 255)
 MR_GRID = (-115, 125, -60, 165)      # u0, u1, v0, v1
@@ -264,9 +276,6 @@ MR_PAW = {
     # so the ink outline flows around it continuously (no broken segment).
     'th_root': 36.0, 'th_v': 34.0, 'th_tip_u': 60.0, 'th_tip_v': 54.0,
     'th_r0': 13.4, 'th_r1': 12.6,
-    # Round 19: baked wrist bend (deg toward +u about the palm centre) so that
-    # at the runtime mouse pose the three fingers hang vertically DOWN.
-    'hand_rot_deg': 70.0,
 }
 
 
@@ -311,12 +320,26 @@ class _MrGrid:
                 m[iy, x0:x1] = 255
 
 
-def _mr_cell_rgba(mask, ss, ink_r, fill, ink):
+def _mr_cell_rgba(mask, ss, ink_r, fill, ink, ink_r_rows=None):
     """Hi-res mask -> premultiplied float RGBA with an ink rim (same rim model as _cell_rgba_hi)."""
     m = mask.astype(np.float32) / 255.0
     core = (mask >= 128).astype(np.uint8)
-    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(2 * ink_r * ss + 1)),) * 2)
-    ink_a = np.maximum(cv2.dilate(core, k).astype(np.float32), m)
+    if ink_r_rows is None:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(2 * ink_r * ss + 1)),) * 2)
+        ink_a = np.maximum(cv2.dilate(core, k).astype(np.float32), m)
+    else:
+        # Round 20: per-row rim radius (hi-res px). Distance transform gives the
+        # exact radial distance to the core mask, so the rim stays round and its
+        # thickness can ramp smoothly row by row (band rows = MR_BAND_INK,
+        # paw/hand rows = MR_INK_R) without any kernel staircase.
+        dist = cv2.distanceTransform((1 - core).astype(np.uint8), cv2.DIST_L2, 5)
+        rad = np.asarray(ink_r_rows, dtype=np.float32).reshape(-1, 1)
+        rim = np.clip(rad + 0.5 - dist, 0.0, 1.0)
+        # keep r16-r18's exact band rim (dilate radius MR_BAND_INK) as the
+        # floor so wrist-band rows stay bit-identical to the ratified r18 asset
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(2 * MR_BAND_INK * ss + 1)),) * 2)
+        base = cv2.dilate(core, k).astype(np.float32)
+        ink_a = np.maximum(np.maximum(base, rim), m)
     out = np.zeros((*m.shape, 4), np.float32)
     ic = np.array(ink[:3], np.float32) / 255.0
     fc = np.array(fill[:3], np.float32) / 255.0
@@ -352,60 +375,8 @@ def _mr_collar_poly(al, wc, wr, slope, row_top, row_bot=306.0):
     for x, y, sgn in ((a_l + b_l * row_top, row_top, +1), (a_r + b_r * row_top, row_top, -1),
                       (a_r + b_r * row_bot, row_bot, -1), (a_l + b_l * row_bot, row_bot, +1)):
         u, v = inv(x, y)
-        pts.append((u + sgn * MR_INK_R, v))
+        pts.append((u + sgn * MR_BAND_INK, v))
     return pts
-
-
-_MR_BAND_K = 0.323   # tan(wrist band tilt) measured over the rig's band rows hy0..wr
-
-
-def _mr_hand_shift(paw):
-    """Round 19: +v slide that keeps the rotated hand below the wrist band rows.
-
-    The rig measures the wrist band slope from the asset rows hy0..wr; in canvas
-    coordinates a pixel (u, v) is above the wrist row iff v < k*u (k = band
-    tilt). After the baked wrist bend the thumb would otherwise swing up into
-    those rows and collide with the sleeve's right edge (and corrupt the band
-    slope the rig reads from the art). Slide the whole hand along +v by the max
-    excess over that line (+ ink rim + margin).
-    """
-    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
-    if abs(phi) < 1e-9:
-        return 0.0
-    c, s = math.cos(phi), math.sin(phi)
-    pu, pv = paw['palm_u'], paw['palm_v']
-    k = _MR_BAND_K
-    kr = math.hypot(k, 1.0)
-    fmax = (k * pu - pv) + math.hypot(paw['r_palm'] * (k * c + s),
-                                      paw['palm_rv'] * (k * s - c))
-    comps = [(paw['th_root'], paw['th_v'], paw['th_r0']),
-             (paw['th_tip_u'], paw['th_tip_v'], paw['th_r1'])]
-    for (b, t, r0, r1) in paw['fingers']:
-        comps += [(b[0], b[1], r0), (t[0], t[1], r1)]
-    for (u, v, r) in comps:
-        du, dv = u - pu, v - pv
-        ur, vr = pu + du * c + dv * s, pv - du * s + dv * c
-        fmax = max(fmax, k * ur - vr + (r + MR_INK_R) * kr)
-    fmax += MR_INK_R * kr + 2.0
-    return max(0.0, fmax)
-
-
-def _mr_rot_uv(paw, u, v):
-    """Round 19: rotate a hand-frame point about the palm centre by hand_rot_deg.
-
-    Positive angle swings the palm/fingers/thumb toward +u (across the band,
-    the inner/thumb side) — the wrist bend baked into the sprite so that at the
-    runtime mouse pose (sprite rotated to the shoulder->wrist chord) the three
-    fingers hang STRAIGHT DOWN onto the mouse button instead of splaying out.
-    Followed by the small +v slide from ``_mr_hand_shift``.
-    """
-    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
-    if abs(phi) < 1e-9:
-        return (u, v)
-    c, s = math.cos(phi), math.sin(phi)
-    du, dv = u - paw['palm_u'], v - paw['palm_v']
-    return (paw['palm_u'] + du * c + dv * s,
-            paw['palm_v'] - du * s + dv * c + _mr_hand_shift(paw))
 
 
 def _mr_tip_bbox(paw, wc, wr, slope):
@@ -414,7 +385,7 @@ def _mr_tip_bbox(paw, wc, wr, slope):
     length = math.hypot(tx - bx, ty - by)
     du, dv = (tx - bx) / length, (ty - by) / length
     rr = r1 + MR_INK_R
-    u, v = _mr_rot_uv(paw, tx + du * rr, ty + dv * rr)
+    u, v = tx + du * rr, ty + dv * rr
     (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
     return (wc + u * eu_x + v * ev_x, wr + u * eu_y + v * ev_y)
 
@@ -427,60 +398,31 @@ def _mr_build_paw_local(paw, band_poly, g):
     got crossed by the palm's ink rim and read as a broken-off segment
     ("大拇指中间有一截断掉"). Now it is a clear chubby thumb lobe sticking out
     on the +u (inner) side, seamlessly joined to the palm.
-
-    Round 19 (手指其实是垂直朝下的，你现在是往外撇的): the whole hand (palm +
-    three fingers + thumb) is drawn in its hand frame and then ROTATED about the
-    palm centre by paw['hand_rot_deg'] toward +u. The sprite is later rotated at
-    runtime so the wrist band continues the straight chord; with this baked
-    wrist-bend the finger fan ends up hanging vertically DOWN onto the mouse
-    button instead of tilting outward with the chord. The cuff stays in the
-    band frame (it must match the sleeve cut rows), and a convex-hull bridge
-    joins the cuff to the rotated palm.
     """
-    cu_p, pv, prv = paw['palm_u'], paw['palm_v'], paw['palm_rv']
-    r_p = paw['r_palm']
     fm = g.new()
     cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
-
-    # hand mask in the unrotated hand frame
-    hm = g.new()
-    g.ell(hm, cu_p, pv, r_p, prv)
-    g.cap(hm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
+    v0, v1 = paw['flare_v0'], paw['flare_v1']
+    r_w, r_p = paw['r_wrist'], paw['r_palm']
+    cu_p = paw['palm_u']
+    vs = np.linspace(paw['flare_start'], v1, 49)
+    tt = np.clip((vs - v0) / max(1e-6, v1 - v0), 0.0, 1.0)
+    tt = tt * tt * (3.0 - 2.0 * tt)
+    rr = r_w + (r_p - r_w) * tt
+    cc = cu_p * tt
+    g.profile(fm, vs, cc - rr, cc + rr)
+    g.ell(fm, cu_p, paw['palm_v'], r_p, paw['palm_rv'])
+    g.cap(fm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
           paw['th_r0'], paw['th_r1'])
     for (b, t, r0, r1) in paw['fingers']:
-        g.cap(hm, b, t, r0, r1)
-
-    phi = math.radians(float(paw.get('hand_rot_deg', 0.0)))
-    if abs(phi) > 1e-9:
-        # convex-hull bridge: cuff corners BELOW the wrist row (v >= 0 — the rows
-        # above v=0 stay pure band quad so the rig still measures the original
-        # wrist band slope) + rotated palm ellipse outline
-        th = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)
-        ex = cu_p + r_p * np.cos(th)
-        ey = pv + prv * np.sin(th)
-        bp = list(band_poly)
-        band_pts = []
-        for i in range(len(bp)):
-            (ua, va), (ub, vb) = bp[i], bp[(i + 1) % len(bp)]
-            for t in np.linspace(0.0, 1.0, 41):
-                u, v = ua + (ub - ua) * t, va + (vb - va) * t
-                if v >= 0.0:
-                    band_pts.append((u, v))
-        pts = [g.px(u, v) for (u, v) in band_pts]
-        pts += [g.px(*_mr_rot_uv(paw, x, y)) for x, y in zip(ex, ey)]
-        hull = cv2.convexHull(np.array(pts, np.int32))
-        cv2.fillPoly(fm, [hull], 255, cv2.LINE_AA)
-        # rotate the hand mask about the palm centre (pixel space, src->dst)
-        cx, cy = g.px(cu_p, pv)
-        c, s = math.cos(phi), math.sin(phi)
-        # +v leans toward +u: (du, dv) -> (du*c + dv*s, -du*s + dv*c);
-        # then slide down by _mr_hand_shift so the thumb clears the wrist rows
-        sh = _mr_hand_shift(paw) * g.ss
-        M = np.array([[c, s, cx - c * cx - s * cy],
-                      [-s, c, cy + s * cx - c * cy + sh]], np.float64)
-        hm = cv2.warpAffine(hm, M, (g.w, g.h), flags=cv2.INTER_LINEAR, borderValue=0)
-    fm = np.maximum(fm, hm)
-    return _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK)
+        g.cap(fm, b, t, r0, r1)
+    # Round 20: ink rim radius per grid row — MR_BAND_INK on the wrist band /
+    # collar (keeps the r18 band geometry & silhouette) ramping to MR_INK_R
+    # (== sleeve stroke) over the palm and fingers so hand and sleeve match.
+    vv = g.v0 + (np.arange(g.h, dtype=np.float64) + 0.5) / g.ss
+    t = np.clip((vv - MR_RIM_V0) / max(1e-6, MR_RIM_V1 - MR_RIM_V0), 0.0, 1.0)
+    t = t * t * (3.0 - 2.0 * t)
+    ink_rows = (MR_BAND_INK + (MR_INK_R - MR_BAND_INK) * t) * g.ss
+    return _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK, ink_r_rows=ink_rows)
 
 
 def build_mouse_rig_arms():
