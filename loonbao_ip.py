@@ -1270,6 +1270,76 @@ def _draw_shoulder_socket(p: QPainter, st: dict, side: str) -> None:
     p.drawImage(QRectF(dx + x0 * scale, dy + y0 * scale, w * scale, h * scale), img)
 
 
+# ---------------------------------------------------------------------------
+# Round 21 (手臂出框): typing sleeve must stay inside the body frame.
+# The sleeve is ONE straight tube from the fixed shoulder to the key cap.  On
+# the right side the shoulder sits right at the torso outline, so keys at the
+# far right of the (mirrored) keyboard used to drag the whole arm OUTSIDE the
+# body silhouette, hanging over the transparent desktop (出框).  A key whose
+# chord would cross the body outline above the keyboard top is simply not
+# pressed — same rule as the round-15 reach cap (按不到的就不按了).
+# Rows below the keyboard top are not checked: there the arm is drawn on top
+# of the keyboard prop (wider than the body), so nothing shows over desktop.
+_FRAME_TOL_SRC = 8.0            # sleeve root band hugs the shoulder edge (~1-3 src px)
+_FRAME_SLEEVE_HALF_SRC = 53.0   # measured half width of the type-arm sleeve incl. ink
+_FRAME_YMAX_SRC = 1336.0        # keyboard-top row in source canvas (same at any window size)
+_FRAME_SIL = None
+
+
+def _body_frame_silhouette():
+    """Per-source-row [L, R] of the opaque body layer for rows above the keyboard top."""
+    global _FRAME_SIL
+    if _FRAME_SIL is not None:
+        return _FRAME_SIL or None
+    try:
+        meta = _load_meta()
+        img = QImage(str(_IP_DIR / meta['layers']['body'])).convertToFormat(QImage.Format_Alpha8)
+        if img.isNull():
+            _FRAME_SIL = False
+            return None
+        h, w = img.height(), img.width()
+        bpl = img.bytesPerLine()
+        arr = np.frombuffer(bytes(img.constBits()), dtype=np.uint8, count=h * bpl).reshape(h, bpl)[:, :w]
+        ymax = min(h, int(_FRAME_YMAX_SRC) + 1)
+        left = np.full(ymax, -1, dtype=np.int32)
+        right = np.full(ymax, -1, dtype=np.int32)
+        for y in range(ymax):
+            xs = np.nonzero(arr[y] > 40)[0]
+            if xs.size:
+                left[y] = int(xs[0])
+                right[y] = int(xs[-1])
+        _FRAME_SIL = (left, right)
+    except Exception:
+        _FRAME_SIL = False
+    return _FRAME_SIL or None
+
+
+def _type_target_out_of_frame(side, s0, kx, ky):
+    """True when the straight shoulder→key sleeve would hang outside the body outline."""
+    sil = _body_frame_silhouette()
+    if sil is None:
+        return False
+    left, right = sil
+    sx, sy = float(s0[0]), float(s0[1])
+    kx, ky = float(kx), float(ky)
+    y0 = int(sy) + 50
+    y1 = min(int(ky), len(left) - 1)
+    if y1 <= y0 or ky <= sy + 1e-3:
+        return False
+    for y in range(y0, y1 + 1, 6):
+        if right[y] < 0:
+            continue
+        t = (y - sy) / (ky - sy)
+        xc = sx + (kx - sx) * t
+        if side == 'right':
+            excess = xc + _FRAME_SLEEVE_HALF_SRC - float(right[y])
+        else:
+            excess = float(left[y]) - (xc - _FRAME_SLEEVE_HALF_SRC)
+        if excess > _FRAME_TOL_SRC:
+            return True
+    return False
+
+
 def _clip_arm_root(arr_u8, rect, S_src, pts):
     """Round 11b: keep the sleeve's root cap inside the body silhouette.
 
@@ -1599,18 +1669,21 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     # TYPE_ARM_STYLE['max_reach_src'] from this arm's fixed shoulder is simply not
     # pressed — the arm stays at rest (or keeps retracting an earlier poke) instead
     # of stretching across the whole body to slam a far key.
+    # Round 21 (手臂出框): a key whose straight shoulder→key sleeve would hang
+    # OUTSIDE the body outline (over the transparent desktop) is skipped the same
+    # way — the arm only ever reaches keys that stay inside the body frame.
     if mode == 'type' and target is not None:
         _cap = float(rig.TYPE_ARM_STYLE.get('max_reach_src', 0.0) or 0.0)
-        if _cap > 0.0:
-            _s0 = rig.skeleton_arm(st['meta'], side)['shoulder']
-            _kx = (float(target[0]) - dx) / scale
-            _ky = (float(target[1]) - dy) / scale
-            if math.hypot(_kx - float(_s0[0]), _ky - float(_s0[1])) > _cap:
-                mode = None
-                target = None
-                type_code = None
-                idle_tinfo = None
-                press = 0.0
+        _s0 = rig.skeleton_arm(st['meta'], side)['shoulder']
+        _kx = (float(target[0]) - dx) / scale
+        _ky = (float(target[1]) - dy) / scale
+        if ((_cap > 0.0 and math.hypot(_kx - float(_s0[0]), _ky - float(_s0[1])) > _cap)
+                or _type_target_out_of_frame(side, _s0, _kx, _ky)):
+            mode = None
+            target = None
+            type_code = None
+            idle_tinfo = None
+            press = 0.0
 
     p.save()
     # Arms follow body lean/tilt but never the doze nod: only the head nods.
