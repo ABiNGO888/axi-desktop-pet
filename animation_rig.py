@@ -960,7 +960,9 @@ HUG_ARM_STYLE = {
     # sits lower on the shoulder instead of right under the chin.
     # Round 15: the canonical shoulder itself moved down 40 src px (y 946 -> 986),
     # so the extra hug drop shrinks to 10 to keep the round-14 hold anchor at 996.
-    'hug_anchor_drop_src': 10.0,
+    # Round 16 (肩膀又掉得太下来了，再上去一点): canonical shoulder raised to 970,
+    # hug drop = 26 keeps the same round-14/15 hold anchor y = 996.
+    'hug_anchor_drop_src': 26.0,
     # Round 15 ink: 0.80 scale hug arm gets the same rendered outline (~12.5 src)
     # as the untouched rest-arm artwork.
     'ink_boost_src': 4.4,
@@ -980,12 +982,12 @@ TYPE_ARM_STYLE = {
     'arc_straight': True,
     # Round 15 (手的长度要有限制，按不到的就不按了): the arm never stretches past
     # this chord length (src px, shoulder -> target). A key farther than this from
-    # its shoulder is simply not pressed (the hand stays at rest). 540 src =
+    # its shoulder is simply not pressed (the hand stays at rest). 548 src =
     # 1.9x the rest arm (285 src) — the same reach the mouse arm uses (461-533),
-    # covers 29 left-hand / 50 right-hand keys incl. every home-row letter; only
-    # far cross-body keys (Tab, Digit1, Enter, Backspace when the mouse holds the
-    # other hand ...) are skipped.
-    'max_reach_src': 540.0,
+    # and still just enough for the outer right-hand Top-row key Q (541 src from
+    # the round-16 shoulder y=970) while far cross-body keys (Tab, Digit1,
+    # Enter, PrintScreen ...) are skipped.
+    'max_reach_src': 548.0,
     # Round 8: keys outside the central keyboard band splay fingers outward a
     # little (中央区域以外微微手指朝外); centre x / rest x are filled per call.
     'finger_out_band_src': 85.0,
@@ -1015,15 +1017,17 @@ MOUSE_ARM_STYLE = {
     # rotation is solved so its cuff axis continues the arm, leaving the fingers
     # pointing slightly OUTWARD onto the mouse button (微微朝外按在滑鼠键上).
     'arc_straight': True,
-    # Round 15 (手掌朝下 / 两个手指按在滑鼠键上): the mouse paw no longer follows
-    # the chord angle (that pointed the fingers left with the outer digit poking
-    # up). The paw is turned palm-down by a fixed angle (caller passes
-    # finger_deg = lean_dir * _MOUSE_HAND_OUT_DEG) and the wrist bends through a
-    # round ball-joint cap (wrist_ball_joint) so the straight sleeve outline
-    # flows continuously into the paw — no V notch.
-    'force_finger_deg': True,
-    'wrist_ball_joint': True,
-    'cuff_overlap_src': 0.0,
+    # Round 16 (手掌不会有那条线 / 大拇指+三根短指往下握住滑鼠): the mouse arm now
+    # uses its OWN drawn Q-style grip paw (meta variant 'mouse_rig', baked by
+    # _build_loonbao_idle_assets.build_mouse_rig_arms): the wrist band is drawn
+    # collinear with the sleeve, the three short fingers already hang ~26° toward
+    # the palm side and the thumb peeks out on the inner side. So the paw simply
+    # aligns to the straight chord again (zero wrist kink, no ball-joint cap arc
+    # across the palm, no forced finger angle) and only the shared cuff overlap
+    # hides the sleeve end under the opaque wrist band.
+    'force_finger_deg': False,
+    'wrist_ball_joint': False,
+    'cuff_overlap_src': 6.0,
     # Round 15 ink: mouse preset overrides the shared boost so the thinner
     # 0.80 sleeve/paw scales land at the same rendered ink as the rest arm.
     'ink_boost_src': 3.6,
@@ -1491,7 +1495,7 @@ class BoneArmTemplate:
       * a rigid original paw sprite rotated/translated at fixed hand_scale only.
     """
 
-    def __init__(self, rgba, wrist_row, wrist_center, style=None):
+    def __init__(self, rgba, wrist_row, wrist_center, style=None, tip_xy=None):
         st = _bstyle(style)
         arr = np.asarray(rgba, dtype=np.uint8)
         # Optional outline-stroke thickening (黑描线适中加粗) before any measurement:
@@ -1585,7 +1589,11 @@ class BoneArmTemplate:
         best_x = int(central[np.argmax(col_bot[central])])
         best_y = float(col_bot[best_x])
         # Bottom-most fingertip pixel centre in original crop coords (exact contact anchor).
+        # Round 16: a drawn paw variant may declare its main fingertip explicitly
+        # (``tip_xy`` in raw bbox coords) and skip the alpha-extent guess.
         self.paw_tip = (float(best_x), float(best_y))
+        if tip_xy is not None:
+            self.paw_tip = (float(tip_xy[0]), float(tip_xy[1]) - float(self.hy0))
         self.paw_pivot = (self.wc, float(self.wr - self.hy0))
 
         self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)

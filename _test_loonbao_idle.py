@@ -193,18 +193,18 @@ class IdleLogicTests(unittest.TestCase):
             self.assertAlmostEqual(ang, angle, places=5)
             self.assertAlmostEqual(kx, scale)
         # Unified rest-pose skeleton: shoulders sit on the resting arm top center,
-        # lowered by the round-15 drop (肩部稍微往下一些: y 946 -> 986, 40 src px)
-        # so the stretching arm root no longer cuts into the cheek; shared by rest,
-        # typing, mouse, hold-head and sign layers.
+        # lowered from y 946 to y 970 (round 16: 肩膀又掉太下来了、再上去一点 —
+        # 986 raised 16 src px) so the stretching arm root clears the cheek without
+        # sagging; shared by rest, typing, mouse, hold-head and sign layers.
         for side in ('left', 'right'):
             sh = meta['arms'][side]['shoulder']
             self.assertEqual(sh, meta['skeleton']['arms'][side]['shoulder'])
             self.assertEqual(sh, st['arms'][side]['shoulder_src'])
             self.assertGreaterEqual(sh[1], 935)
             self.assertLessEqual(sh[1], 990)
-        self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 986])
-        self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 986])
-        # Round 14 hold-head anchor stays at y 996: canonical 986 + hug drop 10.
+        self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 970])
+        self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 970])
+        # Round 16 hold-head anchor stays at y 996: canonical 970 + hug drop 26.
         self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'left', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
         self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'right', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
 
@@ -238,6 +238,25 @@ class IdleLogicTests(unittest.TestCase):
             # No old segmented typing layers remain on disk.
             for gone in ('type_upper', 'type_sleeve', 'type_hand'):
                 self.assertFalse((base / f'arm_{side}_{gone}.png').exists(), (side, gone))
+        # Round 16: dedicated Q-style mouse grip paw (three short fingers hanging
+        # onto the mouse + thumb peeking on the inner side, wrist band collinear
+        # with the sleeve, no palm line); declared tip_src is the contact point.
+        for side in ('left', 'right'):
+            mv = meta['arms'][side]['variants']['mouse_rig']
+            self.assertEqual(mv['file'], f'arm_{side}_mouse_rig.png')
+            with Image.open(base / mv['file']) as im:
+                self.assertEqual(im.mode, 'RGBA')
+                self.assertEqual(im.size, (1536, 1536))
+                arr = np.array(im)[..., 3]
+            ys, xs = np.where(arr > 20)
+            self.assertEqual(mv['bbox'], [int(xs.min()), int(ys.min()),
+                                          int(xs.max()) + 1, int(ys.max()) + 1])
+            self.assertEqual(mv['wrist_row'], 283)
+            self.assertGreaterEqual(mv['extend_src'], 0)
+        lmv = meta['arms']['left']['variants']['mouse_rig']
+        rmv = meta['arms']['right']['variants']['mouse_rig']
+        self.assertAlmostEqual(lmv['tip_src'][0] + rmv['tip_src'][0], 1540.0, places=2)
+        self.assertAlmostEqual(lmv['tip_src'][1], rmv['tip_src'][1], places=2)
         with Image.open(base / 'arms_crossed.png') as im:
             crossed = im.convert('RGBA')
         self.assertEqual(crossed.mode, 'RGBA')
@@ -734,8 +753,8 @@ class IdleSceneTests(unittest.TestCase):
         p.mouse_prop_pos = {'x': 0.14, 'y': 0.92}
         p._type_targets = {
             'left': {'active': False, 'target': None, 'code': None},
-            # Round 15 reach cap: target within max_reach_src (here src (795,1446),
-            # 485 src from the right shoulder) so the other hand still types.
+            # Round 16 reach cap: target within max_reach_src (here ~500 src from
+            # the right shoulder at y=970) so the other hand still types.
             'right': {'active': True, 'target': (110.0, 352.0), 'code': 'KeyL'},
         }
         p.hand_press = {'left': 0.0, 'right': 0.8}

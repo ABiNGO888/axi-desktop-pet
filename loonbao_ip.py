@@ -1141,23 +1141,31 @@ _MOUSE_ARM_TEMPLATES = None
 
 
 def _mouse_arm_templates(meta: dict) -> dict:
-    """Curved mouse-control templates: same clean original paw at fixed 0.80, slim sleeve 0.88.
+    """Straight mouse-control templates: shared two-bone rig on the drawn Q grip paw.
 
-    Built from the clean reference arm crop so wrist row / wrist centre / strip
-    half-width match BoneArmTemplate's geometry exactly; MOUSE_ARM_STYLE is in
-    shared animation_rig so every IP uses the same contract.
+    Round 16: the paw comes from the dedicated ``mouse_rig`` variant art (built
+    by ``_build_loonbao_idle_assets.build_mouse_rig_arms``): the original
+    reference sleeve with a hand-drawn Q grip paw baked onto the wrist — wrist
+    band collinear with the sleeve, three short fingers hanging toward the palm
+    side, thumb peeking out on the inner side, NO cap arc across the palm. The
+    declared ``tip_src`` (middle fingertip contact point, canvas coords) keeps
+    the fingertip exactly on the mouse button. Falls back to the shared ``type``
+    sleeve for old meta files that do not ship the variant yet.
     """
     global _MOUSE_ARM_TEMPLATES
     if _MOUSE_ARM_TEMPLATES is None:
         out = {}
         for side in ('left', 'right'):
-            tv = meta['arms'][side]['variants']['type']
+            variants = meta['arms'][side]['variants']
+            tv = variants.get('mouse_rig') or variants['type']
             full = Image.open(_IP_DIR / tv['file']).convert('RGBA')
             bx0, by0, bx1, by1 = tv['bbox']
             arr = np.array(full.crop((bx0, by0, bx1, by1)).convert('RGBA'))
+            tip = tv.get('tip_src')
+            tip_xy = (float(tip[0]) - bx0, float(tip[1]) - by0) if tip else None
             out[side] = rig.BoneArmTemplate(
                 arr, int(tv['wrist_row']), float(tv['wrist_center']),
-                style=rig.MOUSE_ARM_STYLE)
+                style=rig.MOUSE_ARM_STYLE, tip_xy=tip_xy)
         _MOUSE_ARM_TEMPLATES = out
     return _MOUSE_ARM_TEMPLATES
 
@@ -1461,8 +1469,6 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     tpl = _mouse_arm_templates(st['meta'])[side]
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
     K_src = ((float(T[0]) - float(dx)) / scale, (float(T[1]) - float(dy)) / scale)
-    r = max(0.0, min(1.0, float(reach)))
-    finger_win = r * float(lean_dir) * float(_MOUSE_HAND_OUT_DEG)
     if xf_arm is None:
         xf_local = QTransform()
         wx, wy = st['center_x'], st['waist_y']
@@ -1472,11 +1478,11 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
         xf_local.translate(-wx, -wy)
     else:
         xf_local = xf_arm
-    finger_local = _local_finger_deg_for_window(xf_local, finger_win)
     out_style = _arm_out_style(st, rig.MOUSE_ARM_STYLE, side)
+    # Round 16: the Q grip paw has its wrist bend baked in, so the shared rig
+    # aligns the cuff to the straight chord itself (no forced finger angle).
     arr_u8, (x0, y0), bones = tpl.render(
-        S_src, K_src, side, press=0.0, style=out_style,
-        finger_deg=finger_local)
+        S_src, K_src, side, press=0.0, style=out_style)
     # Straight sleeve: the paw rotation (hence the real window finger angle) is
     # solved from the chord so the cuff continues the arm with zero kink; log
     # the ACTUAL angle instead of the old fixed-outward hint.

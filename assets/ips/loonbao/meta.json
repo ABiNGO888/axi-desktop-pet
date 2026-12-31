@@ -44,11 +44,11 @@
     "ground_y": 1392,
     "arm_left_pivot": [
       591,
-      986
+      970
     ],
     "arm_right_pivot": [
       948,
-      986
+      970
     ],
     "tail_pivot": [
       1042,
@@ -362,7 +362,7 @@
       ],
       "shoulder": [
         591,
-        986
+        970
       ],
       "rest_tip": [
         578,
@@ -408,6 +408,22 @@
             105.0,
             129.0
           ]
+        },
+        "mouse_rig": {
+          "file": "arm_left_mouse_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            539,
+            935,
+            729,
+            1326
+          ],
+          "wrist_row": 283,
+          "wrist_center": 104.11,
+          "tip_src": [
+            706.37,
+            1312.71
+          ]
         }
       },
       "hand": {
@@ -431,7 +447,7 @@
       ],
       "shoulder": [
         948,
-        986
+        970
       ],
       "rest_tip": [
         965,
@@ -477,6 +493,22 @@
             84.0,
             108.0
           ]
+        },
+        "mouse_rig": {
+          "file": "arm_right_mouse_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            812,
+            935,
+            1002,
+            1326
+          ],
+          "wrist_row": 283,
+          "wrist_center": 84.89,
+          "tip_src": [
+            833.63,
+            1312.71
+          ]
         }
       },
       "hand": {
@@ -506,7 +538,7 @@
       "left": {
         "shoulder": [
           591,
-          986
+          970
         ],
         "rest_tip": [
           578,
@@ -516,7 +548,7 @@
       "right": {
         "shoulder": [
           948,
-          986
+          970
         ],
         "rest_tip": [
           965,

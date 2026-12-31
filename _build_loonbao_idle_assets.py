@@ -212,6 +212,243 @@ def build_type_arms():
 
 
 # ---------------------------------------------------------------------------
+# round 16: mouse-grip paw (Q版握鼠小手) baked onto the reference sleeve
+# ---------------------------------------------------------------------------
+# User's brief: the paw resting on the mouse is seen from the pet's side with
+# the hand leaning to the left — a little thumb peeks out on the inner side and
+# three SHORT chubby fingers hang down to hold the mouse; it is a Q version, so
+# plan the short fingers carefully. No cap arc across the palm ("手掌不会有那
+# 条线"), no wrist notch, ink weight identical to the reference paw.
+#
+# Geometry: everything is drawn in a local (u, v) frame attached to the wrist
+# band — +v runs along the band axis (the same tilt the original sleeve has at
+# the cut rows), +u is across the band toward the inner/thumb side. The pupil
+# is warped back to canvas pixels with an exact affine, starting at the wrist
+# row where the original reference paw started (hy0 = wrist_row - 14), and the
+# collar polygon is fitted to the original sleeve rows right above the cut so
+# the junction is seamless.
+MR_SS = 4
+MR_INK_R = 5.2
+MR_FILL = (253, 204, 70, 255)
+MR_THUMB_FILL = (250, 193, 57, 255)
+MR_INK = (38, 32, 25, 255)
+MR_GRID = (-115, 125, -60, 165)      # u0, u1, v0, v1
+MR_CUT_ROW = 228.0                   # collar polygon top row (above the cut, never copied)
+MR_PAW = {
+    # flare: wrist band half-width -> palm half-width (row-wise, no upward leak)
+    'flare_v0': 17.0, 'flare_v1': 42.0, 'flare_start': 8.0,
+    'r_wrist': 41.55, 'r_palm': 47.5,
+    'palm_u': 1.5, 'palm_v': 42.0, 'palm_rv': 16.5,
+    # three short fingers: root inside the palm -> tip, fill radii taper r0..r1
+    'fingers': [
+        ((-28.0, 42.0), (-25.0, 87.0), 13.0, 11.2),   # outer / pinky side (least rotated)
+        ((0.0, 44.0), (24.0, 94.0), 13.6, 11.8),      # middle (longest, contact finger)
+        ((25.0, 42.0), (58.0, 77.0), 13.0, 11.0),     # inner / index (most rotated)
+    ],
+    # thumb: plump stub behind the palm on the +u (inner) side, tip peeks out
+    'th_root': 36.0, 'th_v': 32.0, 'th_tip_u': 53.5, 'th_tip_v': 46.0,
+    'th_r0': 11.2, 'th_r1': 10.6,
+}
+
+
+class _MrGrid:
+    def __init__(self, u0, u1, v0, v1, ss=MR_SS):
+        self.u0, self.v0, self.ss = u0, v0, ss
+        self.w = int(round((u1 - u0) * ss))
+        self.h = int(round((v1 - v0) * ss))
+
+    def px(self, u, v):
+        return (int(round((u - self.u0) * self.ss)), int(round((v - self.v0) * self.ss)))
+
+    def new(self):
+        return np.zeros((self.h, self.w), np.uint8)
+
+    def circ(self, m, u, v, r):
+        cv2.circle(m, self.px(u, v), int(round(r * self.ss)), 255, -1, cv2.LINE_AA)
+
+    def ell(self, m, u, v, ru, rv):
+        cv2.ellipse(m, self.px(u, v), (int(round(ru * self.ss)), int(round(rv * self.ss))),
+                    0, 0, 360, 255, -1, cv2.LINE_AA)
+
+    def cap(self, m, p0, p1, r0, r1, steps=48):
+        p0 = np.array(p0, np.float64); p1 = np.array(p1, np.float64)
+        for i in range(steps + 1):
+            t = i / steps
+            p = p0 + (p1 - p0) * t
+            self.circ(m, p[0], p[1], r0 + (r1 - r0) * t)
+
+    def profile(self, m, vs, uLs, uRs):
+        """Exact per-row fill between interpolated [uL(v), uR(v)]."""
+        vs = np.asarray(vs, np.float64); uLs = np.asarray(uLs, np.float64); uRs = np.asarray(uRs, np.float64)
+        yy = self.v0 + (np.arange(self.h, dtype=np.float64) + 0.5) / self.ss
+        uL = np.interp(yy, vs, uLs, left=np.nan, right=np.nan)
+        uR = np.interp(yy, vs, uRs, left=np.nan, right=np.nan)
+        for iy in range(self.h):
+            if np.isnan(uL[iy]):
+                continue
+            x0 = max(0, int(round((uL[iy] - self.u0) * self.ss)))
+            x1 = min(self.w, int(round((uR[iy] - self.u0) * self.ss)))
+            if x1 > x0:
+                m[iy, x0:x1] = 255
+
+
+def _mr_cell_rgba(mask, ss, ink_r, fill, ink):
+    """Hi-res mask -> premultiplied float RGBA with an ink rim (same rim model as _cell_rgba_hi)."""
+    m = mask.astype(np.float32) / 255.0
+    core = (mask >= 128).astype(np.uint8)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(2 * ink_r * ss + 1)),) * 2)
+    ink_a = np.maximum(cv2.dilate(core, k).astype(np.float32), m)
+    out = np.zeros((*m.shape, 4), np.float32)
+    ic = np.array(ink[:3], np.float32) / 255.0
+    fc = np.array(fill[:3], np.float32) / 255.0
+    out[..., :3] = ic[None, None, :] * (1 - m[..., None]) + fc[None, None, :] * m[..., None]
+    out[..., 3] = ink_a
+    out[..., :3] *= out[..., 3:4]
+    return out
+
+
+def _mr_frame(slope, wc, wr):
+    """Local (u, v) <-> bbox pixel frame at the wrist band."""
+    ev_y = 1.0 / math.sqrt(1.0 + slope * slope)
+    ev_x = slope * ev_y
+    eu_x, eu_y = ev_y, -ev_x
+    return (eu_x, eu_y), (ev_x, ev_y)
+
+
+def _mr_collar_poly(al, wc, wr, slope, row_top, row_bot=306.0):
+    """Band-stub polygon in local (u, v) fitted to the original sleeve rows above the cut."""
+    rows, ls, rs = [], [], []
+    for r in range(256, 269):
+        xs = np.where(al[r] > 128)[0]
+        rows.append(float(r)); ls.append(float(xs.min())); rs.append(float(xs.max()))
+    b_l, a_l = np.polyfit(rows, ls, 1)
+    b_r, a_r = np.polyfit(rows, rs, 1)
+    (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
+
+    def inv(x, y):
+        dx, dy = x - wc, y - wr
+        return dx * eu_x + dy * eu_y, dx * ev_x + dy * ev_y
+
+    pts = []
+    for x, y, sgn in ((a_l + b_l * row_top, row_top, +1), (a_r + b_r * row_top, row_top, -1),
+                      (a_r + b_r * row_bot, row_bot, -1), (a_l + b_l * row_bot, row_bot, +1)):
+        u, v = inv(x, y)
+        pts.append((u + sgn * MR_INK_R, v))
+    return pts
+
+
+def _mr_tip_bbox(paw, wc, wr, slope):
+    """Middle fingertip contact point (outer tip along the finger axis), bbox coords."""
+    (bx, by), (tx, ty), _, r1 = paw['fingers'][1]
+    length = math.hypot(tx - bx, ty - by)
+    du, dv = (tx - bx) / length, (ty - by) / length
+    rr = r1 + MR_INK_R
+    u, v = tx + du * rr, ty + dv * rr
+    (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
+    return (wc + u * eu_x + v * ev_x, wr + u * eu_y + v * ev_y)
+
+
+def _mr_build_paw_local(paw, band_poly, g):
+    """Draw the grip paw in the local (u, v) grid -> premultiplied float RGBA clip."""
+    # thumb first (behind the palm): only its outer lobe peeks out on the +u side
+    tm = g.new()
+    g.cap(tm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
+          paw['th_r0'], paw['th_r1'])
+    # front paw: collar stub + flaring palm + row-wise flare + rounded bottom + fingers
+    fm = g.new()
+    cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
+    v0, v1 = paw['flare_v0'], paw['flare_v1']
+    r_w, r_p = paw['r_wrist'], paw['r_palm']
+    cu_p = paw['palm_u']
+    vs = np.linspace(paw['flare_start'], v1, 49)
+    tt = np.clip((vs - v0) / max(1e-6, v1 - v0), 0.0, 1.0)
+    tt = tt * tt * (3.0 - 2.0 * tt)
+    rr = r_w + (r_p - r_w) * tt
+    cc = cu_p * tt
+    g.profile(fm, vs, cc - rr, cc + rr)
+    g.ell(fm, cu_p, paw['palm_v'], r_p, paw['palm_rv'])
+    for (b, t, r0, r1) in paw['fingers']:
+        g.cap(fm, b, t, r0, r1)
+    thumb = _mr_cell_rgba(tm, MR_SS, MR_INK_R, MR_THUMB_FILL, MR_INK)
+    front = _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK)
+    out = front + thumb * (1.0 - front[..., 3:4])
+    return out
+
+
+def build_mouse_rig_arms():
+    """Round 16: bake the Q grip paw onto the reference sleeve -> arm_{side}_mouse_rig.png."""
+    import json
+    meta_path = IP / 'meta.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    tv_l = meta['arms']['left']['variants']['type']
+    bx0, by0, bx1, by1 = tv_l['bbox']
+    wr, wc = int(tv_l['wrist_row']), float(tv_l['wrist_center'])
+    hy0 = wr - 14                                     # paw crop top (same seam the rig uses)
+    full = np.array(Image.open(IP / tv_l['file']).convert('RGBA'))
+    arr = full[by0:by1, bx0:bx1]
+    al = arr[..., 3]
+    rows = np.arange(hy0, wr, dtype=np.float64)
+    cents = [(np.where(al[r] > 128)[0].min() + np.where(al[r] > 128)[0].max()) * 0.5 for r in range(hy0, wr)]
+    slope = float(np.polyfit(rows, np.asarray(cents), 1)[0])
+    band_poly = _mr_collar_poly(al, wc, wr, slope, MR_CUT_ROW)
+    (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
+    tip_rel = _mr_tip_bbox(MR_PAW, wc, wr, slope)
+
+    g = _MrGrid(*MR_GRID)
+    local = _mr_build_paw_local(MR_PAW, band_poly, g)
+
+    # affine local px -> bbox px, warped with the inverse map
+    fwd = np.array([[eu_x / g.ss, ev_x / g.ss, wc + eu_x * g.u0 + ev_x * g.v0],
+                    [eu_y / g.ss, ev_y / g.ss, wr + eu_y * g.u0 + ev_y * g.v0],
+                    [0.0, 0.0, 1.0]], dtype=np.float64)
+    inv = np.linalg.inv(fwd)[:2].astype(np.float64)
+    arm = arr.astype(np.float32) / 255.0
+    arm[..., :3] *= arm[..., 3:4]
+    h0, w0 = arm.shape[:2]
+    h_new = max(h0, wr + int(140 * ev_y) + 8)
+    if h_new > h0:
+        arm = np.concatenate([arm, np.zeros((h_new - h0, w0, 4), np.float32)], axis=0)
+    warped = cv2.warpAffine(local, inv, (w0, h_new), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    arm[hy0:] = warped[hy0:]                          # replace the old type paw below the seam
+    out = np.clip(np.rint(arm * 255.0), 0, 255)
+    alpha = out[..., 3:4] / 255.0
+    rgba = np.zeros_like(out, dtype=np.uint8)
+    nz = alpha[..., 0] > 0
+    rgba[..., :3][nz] = np.clip(np.rint(out[..., :3][nz] / alpha[nz]), 0, 255).astype(np.uint8)
+    rgba[..., 3] = out[..., 3]
+    canvas = Image.new('RGBA', (C, C), (0, 0, 0, 0))
+    canvas.paste(Image.fromarray(rgba, 'RGBA'), (bx0, by0))
+    canvas.save(IP / 'arm_left_mouse_rig.png')
+    mirror_rgba(canvas).save(IP / 'arm_right_mouse_rig.png')
+
+    for side in ('left', 'right'):
+        im = np.array(Image.open(IP / f'arm_{side}_mouse_rig.png').convert('RGBA'))
+        ys, xs = np.where(im[..., 3] > 8)
+        sbx0, sby0, sbx1, sby1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        swr = int(by0 + wr - sby0)
+        wc_rows = []
+        for ry in range(max(0, swr - 6), min(sby1 - sby0, swr + 3)):
+            nzr = np.where(im[sby0 + ry, :, 3] > 60)[0]
+            if len(nzr):
+                wc_rows.append((float(nzr.min()) + float(nzr.max())) * 0.5 - sbx0)
+        swc = float(np.mean(wc_rows)) if wc_rows else (sbx1 - sbx0) * 0.5
+        tip_x = bx0 + float(tip_rel[0])
+        if side == 'right':
+            tip_x = MIRROR_SUM - tip_x
+        tip_y = by0 + float(tip_rel[1])
+        meta['arms'][side]['variants']['mouse_rig'] = {
+            'file': f'arm_{side}_mouse_rig.png',
+            'extend_src': 80,
+            'bbox': [sbx0, sby0, sbx1, sby1],
+            'wrist_row': swr,
+            'wrist_center': round(swc, 2),
+            'tip_src': [round(tip_x, 2), round(tip_y, 2)],
+        }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+# ---------------------------------------------------------------------------
 # folded arms / hugging chest pose
 # ---------------------------------------------------------------------------
 def _catmull(points, radii, steps=56):
@@ -564,6 +801,7 @@ def build_idea_bulb():
 def main():
     EXPR.mkdir(parents=True, exist_ok=True)
     build_type_arms()
+    build_mouse_rig_arms()
     build_crossed_arms()
     build_mouth_whistle()
     build_idea_bulb()
