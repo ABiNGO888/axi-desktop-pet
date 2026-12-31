@@ -466,24 +466,30 @@ class IdleSceneTests(unittest.TestCase):
         self.assertAlmostEqual(rh, 180.0 + loonbao_ip._DIZZY_INWARD_DEG, places=4)
 
     def test_dizzy_arms_share_canonical_shoulder_and_curved_rig(self):
-        """Hold-head arms share the fixed meta.skeleton shoulder and C1 BoneArmTemplate rig.
+        """Hold-head arms share one fixed hug shoulder anchor and C1 BoneArmTemplate rig.
 
         Round 12 (手圖層在上，連接處注意，手可以稍微長些): arms are the TOPMOST
         layer drawn straight onto the painter — no merge_root_behind_torso masking,
-        no shoulder socket, and no _clip_arm_root silhouette trim (its 22 px fade
-        smudged the arm/torso contour seam); root seam handled by the shared
-        root-cap ramp reveal_straight_arm_root only; hold tip = head_sides + reach.
+        no shoulder socket, and no _clip_arm_root silhouette trim; root handled
+        by the shared root-cap ramp reveal_straight_arm_root + hold tip =
+        head_sides + reach.
+        Round 14 (手臂與身體連接處下移些，固定錨點): the fixed anchor is
+        hug_shoulder = canonical meta.skeleton shoulder dropped by
+        HUG_ARM_STYLE['hug_anchor_drop_src'] (never moves between frames);
+        hide_hug_inner_root melts the sleeve's inner half into the chest.
         """
         from unittest.mock import patch
         import animation_rig as rig
         st = loonbao_ip._assets(315, 386, 255)
         meta = loonbao_ip._load_meta()
         orig_render = rig.BoneArmTemplate.render
+        orig_hide = rig.hide_hug_inner_root
         for u in (0.0, 0.25, 0.5, 0.75, 1.0):
             seen = []
             merge_calls = []
             reveal_calls = []
             clip_calls = []
+            hide_calls = []
 
             def spy_render(tpl, S_src, K_src, side, *args, **kwargs):
                 arr_u8, rect, bones = orig_render(tpl, S_src, K_src, side, *args, **kwargs)
@@ -508,18 +514,25 @@ class IdleSceneTests(unittest.TestCase):
                 clip_calls.append((tuple(float(v) for v in S_src), tuple(rect)))
                 return orig_clip(out, rect, S_src, pts, **kwargs)
 
+            def spy_hide(out, rect, sil, shoulder, target, side, zone_src, **kwargs):
+                hide_calls.append((side, tuple(float(v) for v in shoulder),
+                                   tuple(float(v) for v in target), tuple(zone_src)))
+                return orig_hide(out, rect, sil, shoulder, target, side, zone_src, **kwargs)
+
             with patch.object(rig.BoneArmTemplate, 'render', spy_render), \
                  patch.object(rig, 'merge_root_behind_torso', spy_merge), \
                  patch.object(rig, 'reveal_straight_arm_root', spy_reveal), \
+                 patch.object(rig, 'hide_hug_inner_root', spy_hide), \
                  patch.object(loonbao_ip, '_clip_arm_root', spy_clip):
                 pm = QPixmap(315, 386)
                 p = QPainter(pm)
                 loonbao_ip._draw_dizzy_arms(p, st, 1.0, {'dizzy_raise': u})
                 p.end()
             self.assertEqual(len(seen), 2)
-            self.assertEqual(len(merge_calls), 0)   # round 12: top layer, no hiding behind torso/cheek
-            self.assertEqual(len(reveal_calls), 2)  # root-cap ramp (pad 0, fade 12) like typing/mouse
-            self.assertEqual(len(clip_calls), 0)    # no silhouette trim: its fade smudged the shoulder seam
+            self.assertEqual(len(merge_calls), 0)   # top layer, no hiding behind torso/cheek
+            self.assertEqual(len(reveal_calls), 2)  # root-cap ramp (pad 0, fade 8) like typing/mouse
+            self.assertEqual(len(clip_calls), 0)    # no silhouette trim
+            self.assertEqual(len(hide_calls), 2)    # round 14: inner-half cheat melt near root
             import ast, inspect, textwrap
             fn_node = ast.parse(textwrap.dedent(inspect.getsource(loonbao_ip._draw_dizzy_arms))).body[0]
             fn_node.body = [n for n in fn_node.body if not (
@@ -531,14 +544,17 @@ class IdleSceneTests(unittest.TestCase):
             self.assertNotIn('_draw_shoulder_socket', code_only)
             self.assertNotIn('_clip_arm_root', code_only)
             self.assertIn('reveal_straight_arm_root', code_only)
+            self.assertIn('hug_shoulder', code_only)
+            self.assertIn('hide_hug_inner_root', code_only)
             self.assertIn('drawImage', code_only)  # blitted straight onto the top layer
             for side, S, K, b in seen:
                 sh = meta['skeleton']['arms'][side]['shoulder']
-                # Fixed canonical shoulder: identical to rest skeleton shoulder, never drifts.
+                # Round 14: fixed hug anchor = canonical shoulder dropped by the style drop.
+                drop = float(rig.HUG_ARM_STYLE['hug_anchor_drop_src'])
                 self.assertAlmostEqual(S[0], float(sh[0]), places=5)
-                self.assertAlmostEqual(S[1], float(sh[1]), places=5)
+                self.assertAlmostEqual(S[1], float(sh[1]) + drop, places=5)
                 self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
-                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]), places=4)
+                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]) + drop, places=4)
                 # Rigid paw: constant 0.80 scale, never enlarged or shrunk during raise.
                 self.assertAlmostEqual(float(b['hand_scale_effective']), float(rig.HUG_ARM_STYLE['hand_scale']), places=6)
                 # C1 smooth rounded elbow: bounded curvature (radius > 40 source px -> no sharp joint).
@@ -557,6 +573,13 @@ class IdleSceneTests(unittest.TestCase):
                 self.assertEqual(kw.get('pad_px'), loonbao_ip._ARM_ROOT_PAD_PX)
                 self.assertEqual(kw.get('fade_px'), loonbao_ip._ARM_ROOT_FADE_PX)
                 self.assertEqual(kw.get('pad_px'), 0.0)
+            for side, sh, tg, zone in hide_calls:
+                self.assertEqual(zone, tuple(rig.HUG_ARM_STYLE['hug_inner_hide_zone_src'][side]))
+                self.assertGreater(zone[1], zone[0])
+                self.assertEqual(sh[0], next(s[1][0] for s in seen if s[0] == side))
+                self.assertEqual(sh[1], next(s[1][1] for s in seen if s[0] == side))
+                self.assertEqual(tg[0], next(s[2][0] for s in seen if s[0] == side))
+                self.assertEqual(tg[1], next(s[2][1] for s in seen if s[0] == side))
 
     def test_dizzy_shoulder_stays_on_torso_and_paw_follows_head_nod(self):
         """Round 13: two-anchor skeleton — shoulder/armpit welded to torso, paw welded to head.
@@ -610,11 +633,12 @@ class IdleSceneTests(unittest.TestCase):
             for side, S, K, b in seen:
                 sh = meta['skeleton']['arms'][side]['shoulder']
                 hs = meta['skeleton']['head_sides'][side]
-                # Shoulder anchor NEVER moves with the head nod: fixed meta shoulder on the body.
+                # Round 14: fixed hug anchor (canonical shoulder + style drop) NEVER moves with the nod.
+                drop = float(rig.HUG_ARM_STYLE['hug_anchor_drop_src'])
                 self.assertAlmostEqual(S[0], float(sh[0]), places=5)
-                self.assertAlmostEqual(S[1], float(sh[1]), places=5)
+                self.assertAlmostEqual(S[1], float(sh[1]) + drop, places=5)
                 self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
-                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]), places=4)
+                self.assertAlmostEqual(float(b['S'][1]), float(sh[1]) + drop, places=4)
                 # Paw target = hold target + head-nod offset; the rigid paw tip lands on it.
                 expK = np.array([float(hs[0]) + sgn[side] * rig.HUG_ARM_STYLE['hug_reach_out_src'],
                                  float(hs[1]) - rig.HUG_ARM_STYLE['hug_reach_up_src']], dtype=float) + exp_off

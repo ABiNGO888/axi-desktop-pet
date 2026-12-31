@@ -592,22 +592,24 @@ class LoonbaoTests(unittest.TestCase):
         arm_src = inspect.getsource(loonbao_ip._draw_mouse_arm)
         self.assertIn('tpl.render', arm_src)
         self.assertIn('reveal_straight_arm_root', arm_src)
-        self.assertIn('_draw_shoulder_socket', arm_src)   # round 11: static shoulder socket under the tube
-        self.assertIn('_clip_arm_root', arm_src)          # round 11b: root-only cap trim to body silhouette
+        self.assertNotIn('_draw_shoulder_socket', arm_src)  # round 14: socket removed (crossed the tube lines into a 十)
+        self.assertIn('_clip_arm_root', arm_src)          # round 11b/14: root-only cap trim to body silhouette
         self.assertNotIn('_body_silhouette', arm_src)
         self.assertNotIn('_body_belly_mask', arm_src)
         self.assertNotIn('mask_warp', arm_src)
         rig_src = inspect.getsource(loonbao_ip._draw_rig_arm)
         self.assertIn('reveal_straight_arm_root', rig_src)
-        self.assertIn('_draw_shoulder_socket', rig_src)   # round 11: static shoulder socket under the tube
-        self.assertIn('_clip_arm_root', rig_src)          # round 11b: root-only cap trim to body silhouette
+        self.assertNotIn('_draw_shoulder_socket', rig_src)  # round 14: socket removed
+        self.assertIn('_clip_arm_root', rig_src)          # round 11b/14: root-only cap trim to body silhouette
         self.assertNotIn('_body_silhouette', rig_src)
         self.assertNotIn('_body_belly_mask', rig_src)
         self.assertNotIn('mask_warp', rig_src)
-        # Round 11b: the silhouette trim is strictly limited to the short root
-        # window (so chest-crossing topmost arms are never cut).
-        self.assertLessEqual(loonbao_ip._ARM_ROOT_CLIP_LEN_SRC, 30.0)
-        self.assertGreater(loonbao_ip._ARM_ROOT_CLIP_LEN_SRC, loonbao_ip._ARM_ROOT_FADE_PX)
+        # Round 11b / 14: the silhouette trim is strictly limited to the short root
+        # window == the root-cap ramp (so the sleeve is opaque again before it may
+        # poke outside the contour, and chest-crossing topmost arms are never cut).
+        self.assertLessEqual(loonbao_ip._ARM_ROOT_CLIP_LEN_SRC, 12.0)
+        self.assertEqual(loonbao_ip._ARM_ROOT_CLIP_LEN_SRC, loonbao_ip._ARM_ROOT_FADE_PX)
+        self.assertLessEqual(loonbao_ip._ARM_ROOT_CLIP_FADE_PX, 0.05)
         clip_src = inspect.getsource(loonbao_ip._clip_arm_root)
         self.assertIn('clip_root_outside_silhouette', clip_src)
         self.assertIn('root_len_src=_ARM_ROOT_CLIP_LEN_SRC', clip_src)

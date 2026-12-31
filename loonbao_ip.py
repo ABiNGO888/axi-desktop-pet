@@ -1048,27 +1048,29 @@ _TYPE_SKIN_QUALITY = 2
 _TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
 _TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
 _TYPE_SHOULDER_FADE_PX = 24.0  # legacy skin root fade (non-keyboard _draw_type_arm only)
-# Round 11 (shoulder socket + seamless wrist):
-# * A static shoulder socket = the original rest-arm artwork's shoulder root
-#   (arm_left.png / arm_right.png, chin-shadow top .. ~70 src px below S, bottom
-#   alpha fade) is drawn UNDER the rig sleeve on every typing / mouse frame. It
-#   keeps the yellow shoulder corner covering the body's brown shoulder saddle
-#   and the arm's inner contour starting under the chin shadow — the arm stays
-#   visibly CONNECTED to the torso instead of a tube emerging from mid-chest.
-# * The rig sleeve itself is drawn fully opaque on top of the socket; its squared
-#   cap at S only gets a tiny _ARM_ROOT_FADE_PX ramp so the ink line starts melt
-#   into the socket's own outlines (no washed-out 40 px ghost lines).
+# Round 14 (胳肢窩線條收一些，不要十字線): the round-11 static shoulder socket is
+# NO LONGER drawn under the typing / mouse sleeve. Its rest-arm ink lines stayed
+# visible beside the rotated tube and crossed the tube's own outlines right at
+# the armpit (the weird 十 / X strokes the user marked). The body artwork already
+# has a complete rounded shoulder corner, so the sleeve alone is enough.
+# * The rig sleeve is drawn fully opaque on top; its squared cap at S only gets a
+#   short _ARM_ROOT_FADE_PX ramp so the two ink edges start crisply under the
+#   chin shadow (no long washed-out ghost lines).
 _ARM_ROOT_PAD_PX = 0.0
-_ARM_ROOT_FADE_PX = 12.0
-# * Round 11b (肩部不要出身体): the rotated sleeve's squared root cap is wider
-#   (half width ~45 src px) than the distance from S to the torso contour, so at
-#   side angles its corner pokes THROUGH the torso outline into the background
-#   like a shoulder lump. Only the first _ARM_ROOT_CLIP_LEN_SRC px from S are
-#   trimmed to the body silhouette (soft fade over the last _ARM_ROOT_CLIP_FADE_PX
-#   px); past that short root window the topmost sleeve is never masked, so arms
-#   crossing the chest / belly are never cut.
-_ARM_ROOT_CLIP_LEN_SRC = 26.0
-_ARM_ROOT_CLIP_FADE_PX = 22.0
+_ARM_ROOT_FADE_PX = 8.0
+# * Round 11b / 14 (肩部不要出身体，固定錨點): the rotated sleeve's squared root
+#   cap is wider (half width ~41 src px) than the distance from S to the torso
+#   contour, so its corner can poke THROUGH the torso outline into the
+#   background. Only the first _ARM_ROOT_CLIP_LEN_SRC px from S are clipped to
+#   the body silhouette, and the clip is HARD (no long fade): the root ramp
+#   already keeps those px semi-transparent, and hiding their out-of-body half
+#   exactly along the silhouette leaves the torso contour crisp with no pale
+#   wedge. The clip window equals the ramp (8 px) so the sleeve is fully opaque
+#   again by the time it is allowed to poke outside the contour. Past that short
+#   root window the topmost sleeve is never masked, so arms crossing the chest /
+#   belly are never cut.
+_ARM_ROOT_CLIP_LEN_SRC = 8.0
+_ARM_ROOT_CLIP_FADE_PX = 0.0
 _SHOULDER_SOCKET_Y_TOP = 925.0
 _SHOULDER_SOCKET_Y_FADE0 = 978.0
 _SHOULDER_SOCKET_Y_FADE1 = 1016.0
@@ -1475,17 +1477,16 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     # the ACTUAL angle instead of the old fixed-outward hint.
     finger_win = _window_finger_deg_for_local(xf_local, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    # Round 11 shoulder connection: static rest-arm shoulder root UNDER the tube
-    # (fills the shoulder corner under the chin shadow at every arm angle), then
-    # the topmost rig arm with only a tiny root-cap ramp so its outlines melt
-    # into the socket instead of fading out mid-chest.
+    # Round 14 (胳肢窩線條收一些): draw ONLY the topmost rig arm — no static
+    # shoulder socket any more (its rest-arm ink lines crossed the tube's own
+    # outlines into a 十/X right at the armpit). Short root-cap ramp + hard
+    # silhouette clip of the ramp window keep the root inside the torso contour.
     arr_u8 = rig.reveal_straight_arm_root(
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
-    _draw_shoulder_socket(p, st, side)
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
     p.drawImage(QRectF(dx + x0 * scale, dy + y0 * scale,
                        w_im * scale, h_im * scale), img)
@@ -1680,16 +1681,16 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
                                          style=out_style)
     finger_win = _window_finger_deg_for_local(xf_arm, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    # Round 11 shoulder connection: static rest-arm shoulder root UNDER the tube
-    # (fills the shoulder corner under the chin shadow at every arm angle) and
-    # the topmost rig arm with only a tiny root-cap ramp (no mid-chest fade-out).
+    # Round 14 (胳肢窩線條收一些): the topmost rig arm is drawn alone — the
+    # round-11 shoulder socket is gone (its rest-arm ink lines crossed the
+    # tube's outlines into a 十/X at the armpit) — with the short root-cap ramp
+    # and the hard silhouette clip of that ramp window.
     arr_u8 = rig.reveal_straight_arm_root(
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
-    _draw_shoulder_socket(p, st, side)
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
     p.drawImage(QRectF(dx + x0 * scale, dy + y0 * scale,
                        w_im * scale, h_im * scale), img)
@@ -2463,6 +2464,17 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
       * the single-arc rig re-solves S → moved K each frame (length, elbow
         swing and curvature adapt), instead of sliding the whole pasted arm
         layer rigidly with the head.
+
+    Round 14 (手臂與身體連接處下移些，固定錨點，不要裂開 + 胳肢窩線條收一些):
+      * the fixed anchor S is ``rig.hug_shoulder(meta, side)`` = canonical
+        shoulder dropped by ``HUG_ARM_STYLE['hug_anchor_drop_src']`` (50 src px,
+        still above the rigid waist zone y<=1000 so it rotates 1:1 with the
+        torso) — the sleeve/torso junction now sits lower on the shoulder and
+        stays put every frame;
+      * ``rig.hide_hug_inner_root`` melts the sleeve's INNER half inside the
+        torso silhouette over the radial fade zone so its inner ink edge does
+        not cut across the chest — the outer ink edge keeps melting straight
+        into the torso contour (no gap / step at the junction).
     """
     a = max(0.0, min(1.0, float(alpha)))
     if a <= 0.005:
@@ -2479,17 +2491,22 @@ def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
     p.setOpacity(a)
     dx, dy, scale = st['dx'], st['dy'], st['scale']
     tpls = _hug_arm_templates(st['meta'])
+    style = rig.HUG_ARM_STYLE
+    sil = _body_silhouette()
     for side in ('left', 'right'):
-        S_src = tuple(float(v) for v in rig.skeleton_arm(st['meta'], side)['shoulder'])
+        S_src = tuple(float(v) for v in rig.hug_shoulder(st['meta'], side, style))
         K_src, finger_deg, elbow_offset = rig.hug_bone_params(
-            st['meta'], side, raise_w, style=rig.HUG_ARM_STYLE, hold_offset=hold_off)
+            st['meta'], side, raise_w, style=style, hold_offset=hold_off)
         arr_u8, (x0, y0), bones = tpls[side].render(
-            S_src, K_src, side, style=rig.HUG_ARM_STYLE,
+            S_src, K_src, side, style=style,
             finger_deg=finger_deg, elbow_offset=elbow_offset)
         h_im, w_im = arr_u8.shape[:2]
         arr_u8 = rig.reveal_straight_arm_root(
             arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'),
             pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
+        arr_u8 = rig.hide_hug_inner_root(
+            arr_u8, (x0, y0, w_im, h_im), sil, S_src, K_src, side,
+            style['hug_inner_hide_zone_src'][side])
         img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                      QImage.Format_RGBA8888_Premultiplied).copy()
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)

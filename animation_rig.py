@@ -944,6 +944,18 @@ HUG_ARM_STYLE = {
     # every IP using the hug rig; set 0 to fall back to raw head_sides.
     'hug_reach_out_src': 6.0,
     'hug_reach_up_src': 42.0,
+    # Round 14 (手臂與身體連接處下移些，固定錨點): the hold-head shoulder anchor
+    # is the canonical skeleton shoulder DROPPED by hug_anchor_drop_src src px
+    # (still one fixed anchor on the torso, above the rigid waist zone y=1000).
+    # The junction where the sleeve outline meets the torso contour therefore
+    # sits lower on the shoulder instead of right under the chin.
+    'hug_anchor_drop_src': 50.0,
+    # Round 14 (胳肢窩線條收一些): radial (d0, d1) src px from the dropped anchor
+    # inside which the sleeve's INNER half that lies inside the torso silhouette
+    # is hidden — its inner ink line dissolves into the chest instead of drawing
+    # a second line across it; tuned so the fade ends inside the torso outline /
+    # chin-shadow band on each side.
+    'hug_inner_hide_zone_src': {'left': (76.0, 96.0), 'right': (58.0, 76.0)},
 }
 
 
@@ -990,6 +1002,22 @@ MOUSE_ARM_STYLE = {
 }
 
 
+def hug_shoulder(meta, side, style=None):
+    """Round 14: fixed hold-head shoulder anchor = canonical shoulder + hug drop.
+
+    The hold-head arm keeps ONE fixed anchor on the torso (same every frame), but
+    it sits ``hug_anchor_drop_src`` below the canonical ``meta.skeleton`` shoulder
+    so the arm/torso junction is a little lower on the shoulder. The canonical
+    shoulder itself is untouched for rest / typing / mouse / sign.
+    """
+    st = dict(HUG_ARM_STYLE)
+    if style:
+        st.update(style)
+    S = np.asarray(skeleton_arm(meta, side)['shoulder'], dtype=np.float64).copy()
+    S[1] += float(st.get('hug_anchor_drop_src', 0.0))
+    return S
+
+
 def hug_bone_params(meta, side, t, style=None, hold_offset=(0.0, 0.0)):
     """Curved hold-head keyframe target (K_src, finger_deg, elbow_offset) in source coords.
 
@@ -1010,12 +1038,15 @@ def hug_bone_params(meta, side, t, style=None, hold_offset=(0.0, 0.0)):
     pinned to the body shoulder; the single-arc solve re-fits length/curvature
     from S to the moved target every frame. At t=0 the offset has no effect
     (rest tip is unchanged), so the rest pose still lines up with the rest arms.
+
+    Round 14: S comes from ``hug_shoulder`` (fixed anchor dropped below the
+    canonical shoulder); the hold target and the rest tip are unchanged.
     """
     st = dict(HUG_ARM_STYLE)
     if style:
         st.update(style)
     sk_arm = skeleton_arm(meta, side)
-    S = np.asarray(sk_arm['shoulder'], dtype=np.float64)
+    S = hug_shoulder(meta, side, st)
     rest_tip = np.asarray(sk_arm['rest_tip'], dtype=np.float64)
     sign = -1.0 if str(side) == 'left' else 1.0
     out_sign = -1.0 if str(side) == 'left' else 1.0
@@ -1274,6 +1305,59 @@ def reveal_straight_arm_root(out, rect, shoulder, center_pts, pad_px=10.0, fade_
     sub = out[y0:y1].astype(np.float32) * keep[:, :, None]
     res[y0:y1] = np.clip(np.rint(sub), 0, 255).astype(np.uint8)
     return np.ascontiguousarray(res)
+
+
+def hide_hug_inner_root(out, rect, sil, shoulder, target, side, zone_src, soft_px=1.5):
+    """Round 14: melt the hold-head sleeve's INNER half into the chest near the root.
+
+    胳肢窩線條收一些 — with the lowered fixed hug anchor the sleeve root sits a
+    little deeper on the chest, so the sleeve's inner (chest-facing) ink edge
+    would draw a second dark line across the chest and cross the torso/outer
+    outline. Inside the radial fade zone ``zone_src = (d0, d1)`` measured from
+    the fixed anchor S, pixels on the inner side of the chord S->K that lie
+    inside the body silhouette are hidden (premultiplied RGBA scaled): the inner
+    ink edge dissolves into the chest colour, while the outer ink edge stays
+    fully opaque and keeps flowing into the torso contour. Past ``d1`` the
+    sleeve is untouched (topmost, fully opaque — the hug arm itself never
+    hides behind the torso).
+
+    ``rect`` = (x0, y0, w, h) 1:1 source px of ``out``; ``sil`` = 0..1 body
+    silhouette in source-canvas coords; ``side`` = 'left' / 'right'.
+    """
+    if out is None or sil is None:
+        return out
+    d0, d1 = float(zone_src[0]), float(zone_src[1])
+    sx, sy = float(shoulder[0]), float(shoulder[1])
+    kx, ky = float(target[0]) - sx, float(target[1]) - sy
+    klen = math.hypot(kx, ky)
+    if klen < 1e-3 or d1 <= d0:
+        return out
+    rx, ry = float(rect[0]), float(rect[1])
+    oh, ow = out.shape[:2]
+    mh, mw = sil.shape[:2]
+    xs = rx + (np.arange(ow, dtype=np.float32) + 0.5)
+    ys = ry + (np.arange(oh, dtype=np.float32) + 0.5)
+    px = xs[None, :] - np.float32(sx)
+    py = ys[:, None] - np.float32(sy)
+    d = np.sqrt(px * px + py * py).astype(np.float32)
+    signed = (np.float32(kx) * py - np.float32(ky) * px) * np.float32(1.0 / klen)
+    if side == 'right':
+        signed = -signed
+    inner = np.clip(signed / np.float32(max(1e-3, soft_px)) + 0.5, 0.0, 1.0).astype(np.float32)
+    t = np.clip((d - np.float32(d0)) / np.float32(max(1e-3, d1 - d0)), 0.0, 1.0).astype(np.float32)
+    zone = 1.0 - (t * t * (np.float32(3.0) - np.float32(2.0) * t))
+    # Bilinear sample of the body silhouette at the pixel centres.
+    fx = np.broadcast_to((xs - 0.5)[None, :], (oh, ow)).astype(np.float32)
+    fy = np.broadcast_to((ys - 0.5)[:, None], (oh, ow)).astype(np.float32)
+    x0i = np.floor(fx).astype(np.int32); y0i = np.floor(fy).astype(np.int32)
+    ax = (fx - x0i).astype(np.float32); ay = (fy - y0i).astype(np.float32)
+    x0c = np.clip(x0i, 0, mw - 1); x1c = np.clip(x0i + 1, 0, mw - 1)
+    y0c = np.clip(y0i, 0, mh - 1); y1c = np.clip(y0i + 1, 0, mh - 1)
+    s00 = sil[y0c, x0c]; s01 = sil[y0c, x1c]; s10 = sil[y1c, x0c]; s11 = sil[y1c, x1c]
+    silv = (s00 * (1 - ax) + s01 * ax) * (1 - ay) + (s10 * (1 - ax) + s11 * ax) * ay
+    keep = (1.0 - zone * inner * silv).astype(np.float32)
+    sub = out.astype(np.float32) * keep[:, :, None]
+    return np.ascontiguousarray(np.clip(np.rint(sub), 0, 255).astype(np.uint8))
 
 
 def thicken_ink_stroke(arr, k):
