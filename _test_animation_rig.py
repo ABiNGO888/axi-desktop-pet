@@ -368,50 +368,34 @@ for pt in ((591, 946), (948, 946), (100, 100)):
 for pt in ((770, 1160), (700, 1150)):
     assert float(_bel[pt[1], pt[0]]) > 0.95, ('white belly mask', pt, float(_bel[pt[1], pt[0]]))
 assert float(_sil[591, 946]) > 0.95 and float(_sil[100, 100]) < 0.05
-# reveal_straight_arm_root (round 9): FRONT mode blends the root out of the chest
-# over the shoulder feather (no flat cut), hides outside-contour pixels near the
-# shoulder and lets the sleeve cross the contour smoothly only at the exit;
-# BEHIND mode keeps the round-8 layering (hidden over chest, visible past exit).
+# reveal_straight_arm_root (round 10): top-layer arm — alpha only feathers the
+# squared cap at the fixed shoulder S; beyond the feather every arm pixel is
+# fully opaque regardless of the body/belly/silhouette underneath (the arm
+# never hides behind the torso / never shows a cut edge — 破面).
 _h, _w = 100, 140
 _cp = np.stack([np.full(93, 60.0), np.linspace(8.0, 120.0, 93)], axis=1)
 _out = np.zeros((_h, _w, 4), np.uint8); _out[..., :3] = 255
-_out[:, 10:136, 3] = 255   # synthetic sleeve band (wide enough to reach past the body edge)
-# --- FRONT: body fills the whole ROI, arm ends inside the body (lap/retract) ---
-_sil_f = np.zeros((_h, _w), np.float32); _sil_f[:, :120] = 1.0
-_bel_f = np.zeros((_h, _w), np.float32); _bel_f[60:, 40:80] = 1.0
-_rf = r.reveal_straight_arm_root(_out, (0, 0, _w, _h), _sil_f, _bel_f, 0, 0, 1.0,
-                                 (60.0, 8.0), _cp, pad_px=36.0, fade_px=24.0,
-                                 front_pad_px=10.0, front_fade_px=30.0)
-assert _rf[10, 60, 0] == 0, 'front: root cap / pad still hidden right at S'
-mid = int(_rf[28, 60, 0]); assert 0 < mid < 255, ('front: soft shoulder feather over chest', mid)
-assert _rf[50, 60, 0] == 255, 'front: opaque over chest once the feather ends (no flat cut)'
-assert _rf[80, 60, 0] == 255, 'front: opaque over belly'
-assert _rf[35, 130, 0] == 0, 'front: arm pixels outside the body stay hidden (shoulder never pokes out)'
-# --- FRONT arm exiting the bottom contour: visible outside only near/after exit ---
-_sil_b = np.zeros((_h, _w), np.float32); _sil_b[:, :120] = 1.0; _sil_b[88:, :] = 0.0
-_rb = r.reveal_straight_arm_root(_out, (0, 0, _w, _h), _sil_b, _bel_f, 0, 0, 1.0,
-                                 (60.0, 8.0), _cp, pad_px=36.0, fade_px=24.0,
-                                 exit_lead_px=46.0)
-assert _rb[95, 60, 0] == 255, 'front exit: sleeve visible below the lap contour'
-assert _rb[30, 132, 0] == 0, 'front exit: outside pixel near the shoulder stays hidden'
-# --- BEHIND: body only in the upper part, belly off the centreline -> exits sideways ---
-_sil_h = np.zeros((_h, _w), np.float32); _sil_h[:50, :] = 1.0
-_bel_h = np.zeros((_h, _w), np.float32); _bel_h[10:40, 90:110] = 1.0
-_rh = r.reveal_straight_arm_root(_out, (0, 0, _w, _h), _sil_h, _bel_h, 0, 0, 1.0,
-                                 (60.0, 8.0), _cp, pad_px=20.0, fade_px=8.0,
-                                 exit_lead_px=30.0)
-assert _rh[15, 60, 0] == 0, 'behind: root cap hidden'
-assert _rh[30, 60, 0] == 0, 'behind: sleeve hidden over the yellow chest before exit'
-assert _rh[12, 130, 0] == 0, 'behind: outside pixel above the contour exit hidden (no shoulder stub)'
-assert _rh[70, 60, 0] == 255, 'behind: fully visible once the centreline has left the body'
-print('PASS root reveal layering (round 9): front shoulder feather/no cut, outside hidden near shoulder, exit crossing, behind layering kept')
+_out[:, 10:136, 3] = 255   # synthetic sleeve band spanning past the body edge
+_rf = r.reveal_straight_arm_root(_out, (0, 0, _w, _h), (60.0, 8.0), _cp,
+                                 pad_px=10.0, fade_px=30.0)
+assert _rf[10, 60, 0] == 0, 'root cap within pad is hidden'
+mid = int(_rf[28, 60, 0]); assert 0 < mid < 255, ('soft shoulder feather', mid)
+assert _rf[50, 60, 0] == 255, 'fully opaque past pad+fade over the chest'
+assert _rf[80, 60, 0] == 255, 'fully opaque over the belly'
+assert _rf[50, 130, 0] == 255, 'top layer: pixel outside the body contour stays opaque near the shoulder'
+assert _rf[50, 12, 0] == 255 and _rf[50, 60, 0] == 255, 'top layer: whole sleeve width opaque past feather'
+assert _rf[2, 60, 0] == 0, 'pixels above the shoulder stay hidden'
+assert int(_out[0, 0, 3]) == 0 and int(_rf[80, 0, 3]) == 0, 'transparent ROI corners stay transparent'
+# horizontal centreline: the feather still follows its own direction only
+_cp_h = np.stack([np.linspace(60.0, 130.0, 71), np.full(71, 60.0)], axis=1)
+_rh = r.reveal_straight_arm_root(_out, (0, 0, _w, _h), (60.0, 60.0), _cp_h,
+                                 pad_px=10.0, fade_px=30.0)
+assert _rh[60, 62, 0] == 0 and 0 < int(_rh[60, 75, 0]) < 255 and _rh[60, 110, 0] == 255
+print('PASS root feather (round 10): top-layer arm opaque past the shoulder feather (no torso/belly/contour masking)')
 
-# Round 9: lean-aware mask warp follows the live body deformation; paw ink thicker.
+# Round 9/10: paw ink thicker; mask-warp helper retired with the masking.
 _st_v = _lip._assets(304, 372, 252.0)
-assert _lip._reveal_mask_warp(_st_v, 0.0) is None
-_w = _lip._reveal_mask_warp(_st_v, 12.0)
-assert _w is not None and abs(_w[0] - 12.0) < 1e-6 and abs(_w[2] - 1125.0) < 1e-6
-assert abs(_w[1] - ((_st_v['center_x'] - _st_v['dx']) / _st_v['scale'])) < 1e-6
+assert not hasattr(_lip, '_reveal_mask_warp')
 assert r.BONE_ARM_STYLE['hand_ink_extra_src'] > 0.0 and r.BONE_ARM_STYLE['ink_boost_src'] >= 2.0
 _ink_src = np.zeros((120, 120, 4), np.uint8)
 _ink_src[..., :3] = (250, 250, 250); _ink_src[..., 3] = 0
@@ -423,4 +407,4 @@ _th1 = r.thicken_ink_stroke(_ink_src, 2.2 + 1.0)
 _ink0 = int(((_th0[..., :3].astype(int).sum(axis=2) < 315) & (_th0[..., 3] > 0)).sum())
 _ink1 = int(((_th1[..., :3].astype(int).sum(axis=2) < 315) & (_th1[..., 3] > 0)).sum())
 assert _ink1 > _ink0, ('extra paw ink must thicken the outline', _ink0, _ink1)
-print('PASS round 9 lean warp + thicker hand ink (warp tuple, extra paw ink grows stroke)')
+print('PASS round 9/10 thicker hand ink (extra paw ink grows stroke; mask-warp helper retired)')

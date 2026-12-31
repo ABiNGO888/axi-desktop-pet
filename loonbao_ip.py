@@ -1047,9 +1047,13 @@ _TYPE_ELBOW_OUT_PX = 16.0   # dizzy hold-head elbow bend (rounded, not typing)
 _TYPE_SKIN_QUALITY = 2
 _TYPE_HAND_SCALE = 0.80     # paw matches the original rest hand, never enlarged
 _TYPE_SLEEVE_SCALE = 0.82   # sleeve keeps original rest-arm thickness (stretch length only)
-_TYPE_SHOULDER_FADE_PX = 24.0  # reveal ramp after the arm leaves the chest / meets the belly
-_STRAIGHT_ROOT_PAD_PX = 36.0   # hide everything (root cap corners) within this travel from S
-_MOUSE_SHOULDER_FADE_PX = 24.0  # same reveal ramp for the straight mouse arm
+_TYPE_SHOULDER_FADE_PX = 24.0  # legacy skin root fade (non-keyboard _draw_type_arm only)
+# Round 10 (top-layer arms): hands/arms are ALWAYS drawn on the topmost layer
+# (after body, face, props) and never masked against the torso/belly. Only the
+# squared sleeve cap at the fixed shoulder S is feathered along the centreline:
+# hidden within _ARM_ROOT_PAD_PX of S, fully opaque after + _ARM_ROOT_FADE_PX.
+_ARM_ROOT_PAD_PX = 10.0
+_ARM_ROOT_FADE_PX = 30.0
 # Round 7 typing poke (鍵盤是點一下就伸一次手): one tap = reach out, tap, retract.
 _TYPE_POKE_IN_K = 26.0        # eased reach speed (1/s): rest tip -> key in ~0.10s
 _TYPE_POKE_OUT_K = 19.0       # eased retract speed (1/s): key -> rest tip in ~0.16s
@@ -1198,12 +1202,11 @@ _BODY_BELLY_CACHE = None
 
 
 def _body_belly_mask() -> np.ndarray:
-    """Soft 0..1 source-canvas mask of the white belly (round 8 root layering).
+    """Soft 0..1 source-canvas mask of the white belly.
 
-    Used by ``animation_rig.reveal_straight_arm_root``: the straight arm root is
-    hidden over the yellow chest / line art, visible outside the body silhouette
-    (emerges from behind the torso contour) and visible on the white belly (arm
-    in front of the belly). Soft Gaussian edge keeps the belly boundary clean.
+    Round 10: NOT used by the straight arms anymore — hands/arms are always the
+    topmost layer (see ``animation_rig.reveal_straight_arm_root``). Kept for
+    tooling/tests that inspect the body art.
     """
     global _BODY_BELLY_CACHE
     if _BODY_BELLY_CACHE is None:
@@ -1225,8 +1228,8 @@ _BODY_SILHOUETTE_CACHE = None
 def _body_silhouette() -> np.ndarray:
     """Soft 0..1 body silhouette (alpha incl. outline) in source-canvas coords.
 
-    Used to keep the sleeve root inside the shoulder/neck contour: arm pixels
-    outside this silhouette near the shoulder are clipped (shoulder S stays put).
+    Round 10: NOT used by the straight arms anymore (tops layer always); kept
+    for tooling/tests that inspect the body art.
     """
     global _BODY_SILHOUETTE_CACHE
     if _BODY_SILHOUETTE_CACHE is None:
@@ -1235,28 +1238,6 @@ def _body_silhouette() -> np.ndarray:
         a = arr[..., 3].astype(np.float32) / 255.0
         _BODY_SILHOUETTE_CACHE = cv2.GaussianBlur(a, (0, 0), 1.0)
     return _BODY_SILHOUETTE_CACHE
-
-
-def _reveal_mask_warp(st: dict, ang_body: float):
-    """Mask-warp tuple for ``reveal_straight_arm_root`` (round 9 lean alignment).
-
-    While the pet leans / sways (``_warp_body_image`` inside the torso bend
-    zone y=upper_rigid..hips, rigid waist rotation above), the raw body masks
-    no longer match the drawn body — the reveal boundary would cut the sleeve
-    across the chest. Returns ``(ang, waist_x, waist_y, y_rigid, y_fixed)`` in
-    source-canvas coords (same field as the body warp) or None when upright.
-    """
-    try:
-        ang = float(ang_body or 0.0)
-    except Exception:
-        ang = 0.0
-    if abs(ang) <= 0.04:
-        return None
-    scale = max(1e-6, float(st['scale']))
-    wx = (float(st['center_x']) - float(st['dx'])) / scale
-    waist, upper, hips = rig.skeleton_spine(
-        st['meta'], _WAIST_SRC_Y, _UPPER_RIGID_SRC_Y, _HIPS_FIXED_SRC_Y)
-    return (ang, float(wx), float(waist), float(upper), float(hips))
 
 
 def _type_arm_pose(S, T, hand_len, angle_deg):
@@ -1399,15 +1380,13 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     # the ACTUAL angle instead of the old fixed-outward hint.
     finger_win = _window_finger_deg_for_local(xf_local, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    # Round 8 layering: root behind the torso (hidden over yellow chest/line art,
-    # hidden cap), visible outside the body contour and in front of the white
-    # belly, fully in front after the centreline emerges -> no hard clip step
-    # (破面) and no translucent ghost sleeve over the chest.
+    # Round 10 top-layer arms: the rig arm is drawn on the topmost layer
+    # (after body/face/props) and NEVER masked by the torso/belly/contour, so
+    # it never vanishes behind the body or shows a cut edge. Only the squared
+    # sleeve cap at the fixed shoulder S is feathered into the chest colour.
     arr_u8 = rig.reveal_straight_arm_root(
-        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
-        0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
-        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_MOUSE_SHOULDER_FADE_PX,
-        mask_warp=_reveal_mask_warp(st, ang_body))
+        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
+        bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -1604,14 +1583,13 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
                                          style=out_style)
     finger_win = _window_finger_deg_for_local(xf_arm, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
-    # Round 8 layering (shared reveal_straight_arm_root): root hidden over the
-    # yellow chest/line art, visible outside the torso contour and over the white
-    # belly, fully in front once it emerges — no hard clip step, no ghost fade.
+    # Round 10 top-layer arms: drawn after body/face/props with NO torso, belly
+    # or silhouette masking — the arm is always the topmost layer (never drops
+    # behind the body / never shows a cut edge). Only the squared sleeve cap at
+    # the fixed shoulder S fades into the chest colour.
     arr_u8 = rig.reveal_straight_arm_root(
-        arr_u8, (x0, y0, w_im, h_im), _body_silhouette(), _body_belly_mask(),
-        0.0, 0.0, 1.0, tuple(float(v) for v in S_src), bones.get('pts'),
-        pad_px=_STRAIGHT_ROOT_PAD_PX, fade_px=_TYPE_SHOULDER_FADE_PX,
-        mask_warp=_reveal_mask_warp(st, ang_body))
+        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
+        bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)

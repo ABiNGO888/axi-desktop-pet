@@ -1193,161 +1193,59 @@ def clip_root_outside_silhouette(out, rect, sil, dx, dy, kx, shoulder,
     return np.ascontiguousarray(res)
 
 
-def reveal_straight_arm_root(out, rect, sil, belly, dx, dy, kx, shoulder,
-                             center_pts, pad_px=36.0, fade_px=24.0,
-                             mask_warp=None, front_pad_px=10.0,
-                             front_fade_px=30.0, exit_lead_px=46.0):
-    """Lay a straight sleeve root naturally on/behind the torso (round 9).
+def reveal_straight_arm_root(out, rect, shoulder, center_pts, pad_px=10.0, fade_px=30.0):
+    """Top-layer straight arm with a feathered shoulder root (round 10).
 
-    Two torso-depth modes are chosen from the centreline itself (per frame):
+    Hands/arms are ALWAYS the topmost layer: drawn after the body, face and
+    keyboard/mouse props, and never masked by the torso silhouette, chest
+    colours or the white belly. (Rounds 8-9 masked the arm against the body so
+    it hid "behind" the yellow chest or popped out past the contour; mid-reach
+    that made the sleeve vanish behind the torso and reappear as a cut edge —
+    破面 / 掉到下一层.)
 
-    * FRONT (the arm crosses the white belly or ends on the lap/torso, e.g.
-      central keys, Space-lap limbs, the poke retract toward the rest paw):
-      the arm lies IN FRONT of the torso. Its root blends out of the chest
-      colours over a short shoulder feather (``front_pad_px`` +
-      ``front_fade_px``) so the flat sleeve cap never shows as a straight cut
-      on the chest; belly pixels are fully visible; pixels outside the body
-      silhouette stay hidden near the shoulder (shoulder never pokes out of
-      the body) and only appear when the centreline reaches the contour exit
-      (bottom of the lap) — ``exit_lead_px`` lets the sleeve cross the contour
-      smoothly.
-    * BEHIND (mouse arm / outer keys that leave the torso sideways without
-      touching the belly): the round-8 layering — hidden over the yellow chest
-      and line art until the centreline emerges, visible outside the body
-      contour and on the belly, fully in front after ``t_vis``.
+    The only processing here is the squared sleeve cap at the fixed shoulder S:
+    alpha ramps 0 -> 1 along the straight centerline over ``pad_px + fade_px``
+    source px, so the sleeve grows out of the chest colour like the original
+    rest artwork (no flat cut, no black stub). Everything beyond the feather
+    keeps its full premultiplied RGBA, whatever is underneath.
 
-    ``mask_warp`` optionally follows the live torso lean/deformation
-    ``(ang_deg, waist_x, waist_y, y_rigid, y_fixed)`` in source coords (same
-    field as ``_warp_body_image``): the soft body masks are sampled through
-    the inverse lean transform so the silhouette/belly boundary stays aligned
-    with the actually drawn (leaned) body — no displaced shoulder cut while
-    the pet leans to the mouse. ``sil`` / ``belly`` are float32 0..1
-    source-canvas masks; ``dx, dy, kx`` map ``rect`` space to source coords;
-    ``out`` is premultiplied RGBA uint8.
+    ``rect`` is the ROI ``(x0, y0, w, h)`` of ``out`` in 1:1 source pixels;
+    ``shoulder`` and ``center_pts`` are source-canvas coordinates (fixed S and
+    the sleeve centreline). ``out`` is premultiplied RGBA uint8.
     """
-    if sil is None or belly is None or center_pts is None:
+    if out is None or center_pts is None:
         return out
     cp = np.asarray(center_pts, dtype=np.float64)
-    if cp.ndim != 2 or cp.shape[0] < 3:
+    if cp.ndim != 2 or cp.shape[0] < 2:
         return out
+    if shoulder is None:
+        shoulder = (float(cp[0, 0]), float(cp[0, 1]))
     sx, sy = float(shoulder[0]), float(shoulder[1])
     v = cp[-1] - cp[0]
     vl = float(np.hypot(v[0], v[1]))
     if vl < 1e-3:
         return out
     ux, uy = float(v[0] / vl), float(v[1] / vl)
-    mh, mw = sil.shape[:2]
-    inv_kx = 1.0 / max(1e-5, float(kx))
-    # Arc length where the centreline reaches the belly / leaves the body.
-    seg = np.hypot(np.diff(cp[:, 0]), np.diff(cp[:, 1]))
-    arc = np.concatenate([[0.0], np.cumsum(seg)])
-    cxs = np.clip(np.rint((cp[:, 0] - dx) * inv_kx).astype(np.int32), 0, mw - 1)
-    cys = np.clip(np.rint((cp[:, 1] - dy) * inv_kx).astype(np.int32), 0, mh - 1)
-    sil_c = sil[cys, cxs]
-    bel_c = belly[cys, cxs]
-    out_c = sil_c < 0.5
-    t_out = float(arc[int(np.argmax(out_c))]) if bool(out_c.any()) else 1e9
-    bel_hit = bool((bel_c > 0.5).any())
-    target_in = bool(sil_c[-1] > 0.5)
-    front = bel_hit or target_in
-    vis_c = out_c | (bel_c > 0.5)
-    t_vis = float(arc[int(np.argmax(vis_c))]) if bool(vis_c.any()) else 1e9
-    if front:
-        lim = float(front_pad_px) + float(front_fade_px)
-        if t_out < 1e8:
-            lim = max(lim, t_out + float(fade_px))
-    else:
-        if t_vis >= 1e8:
-            # Arm that never leaves the yellow torso nor reaches the belly:
-            # emerge in front a short distance below the shoulder.
-            t_vis = float(pad_px) + 2.0 * float(fade_px)
-        lim = t_vis + float(fade_px)
-    rx, ry, rw, rh = [float(q) for q in rect]
+    rx, ry = float(rect[0]), float(rect[1])
     oh, ow = out.shape[:2]
-    qx = max(1e-5, float(ow) / max(1e-5, rw))
-    qy = max(1e-5, float(oh) / max(1e-5, rh))
-    xs = (np.arange(ow, dtype=np.float32) + np.float32(0.5)) / np.float32(qx)
-    ys = (np.arange(oh, dtype=np.float32) + np.float32(0.5)) / np.float32(qy)
-    wx1 = (np.float32(rx) + xs).astype(np.float32)
-    wy1 = (np.float32(ry) + ys).astype(np.float32)
-    # Smallest proj reachable on each row (skip rows already fully revealed).
-    px_min = float(min((wx1[0] - np.float32(sx)) * np.float32(ux),
-                       (wx1[-1] - np.float32(sx)) * np.float32(ux)))
-    row_proj = (wy1 - np.float32(sy)) * np.float32(uy)
-    active = np.nonzero(row_proj + px_min < lim + 0.5)[0]
+    lim = float(pad_px) + float(fade_px)
+    # proj = distance along the centreline from S; only rows that can still be
+    # inside the root feather need work — everything beyond stays fully opaque.
+    xs = np.arange(ow, dtype=np.float32) + np.float32(0.5) + np.float32(rx)
+    ys = np.arange(oh, dtype=np.float32) + np.float32(0.5) + np.float32(ry)
+    px_min = float(min((xs[0] - np.float32(sx)) * np.float32(ux),
+                       (xs[-1] - np.float32(sx)) * np.float32(ux)))
+    row_min = (ys - np.float32(sy)) * np.float32(uy) + px_min
+    active = np.nonzero(row_min < lim + 0.5)[0]
     if active.size == 0:
         return out
     y0, y1 = int(active[0]), int(active[-1]) + 1
     res = out.copy()
-    wx = wx1[None, :]
-    wy = wy1[y0:y1][:, None]
-    proj = (wx - np.float32(sx)) * np.float32(ux) + (wy - np.float32(sy)) * np.float32(uy)
-    # Bilinear sample of both soft masks at pixel source coords.
-    fx = np.broadcast_to((wx - np.float32(dx)) * np.float32(inv_kx), (y1 - y0, ow)).astype(np.float32)
-    fy = np.broadcast_to((wy - np.float32(dy)) * np.float32(inv_kx), (y1 - y0, ow)).astype(np.float32)
-    if mask_warp is not None:
-        ang_w, wx_m, wy_m, y_rig, y_fix = [float(q) for q in mask_warp]
-        if abs(ang_w) > 0.04:
-            # arm-local s -> rigidly rotated q (arms rotate around the waist like
-            # the rigid upper body) -> inverse torso-warp source p (body image at
-            # q is sampled from p) so masks line up with the live leaned body.
-            ar = math.radians(ang_w)
-            car, sar = math.cos(ar), math.sin(ar)
-            wxm, wym = np.float32(wx_m), np.float32(wy_m)
-            dxq = fx - wxm
-            dyq = fy - wym
-            qx2 = wxm + np.float32(car) * dxq - np.float32(sar) * dyq
-            qy2 = wym + np.float32(sar) * dxq + np.float32(car) * dyq
-            px2, py2 = qx2, qy2
-            span = np.float32(max(1.0, y_fix - y_rig))
-            for _ in range(2):
-                ttw = np.clip((np.float32(y_fix) - py2) / span, 0.0, 1.0).astype(np.float32)
-                wgt = (ttw * ttw * (np.float32(3.0) - np.float32(2.0) * ttw)).astype(np.float32)
-                aa = (np.float32(-ar) * wgt).astype(np.float32)
-                ca, sa = np.cos(aa), np.sin(aa)
-                ddx = qx2 - wxm
-                ddy = qy2 - wym
-                px2 = wxm + ca * ddx - sa * ddy
-                py2 = wym + sa * ddx + ca * ddy
-            fx = px2.astype(np.float32)
-            fy = py2.astype(np.float32)
-    x0i = np.floor(fx).astype(np.int32); y0i = np.floor(fy).astype(np.int32)
-    ax = (fx - x0i).astype(np.float32); ay = (fy - y0i).astype(np.float32)
-    x0c = np.clip(x0i, 0, mw - 1); x1c = np.clip(x0i + 1, 0, mw - 1)
-    y0c = np.clip(y0i, 0, mh - 1); y1c = np.clip(y0i + 1, 0, mh - 1)
-
-    def _bil(m):
-        s00 = m[y0c, x0c]; s01 = m[y0c, x1c]; s10 = m[y1c, x0c]; s11 = m[y1c, x1c]
-        return (s00 * (1 - ax) + s01 * ax) * (1 - ay) + (s10 * (1 - ax) + s11 * ax) * ay
-
-    silv = _bil(sil).astype(np.float32)
-    belv = _bil(belly).astype(np.float32)
-
-    def _ss(u):
-        u = np.clip(u, 0.0, 1.0).astype(np.float32)
-        return (u * u * (np.float32(3.0) - np.float32(2.0) * u)).astype(np.float32)
-
-    # Outside-contour visibility (both modes): hidden near the shoulder; the
-    # sleeve only appears once it reaches the torso contour exit (lead by the
-    # sleeve half-width so it crosses the contour smoothly, never pokes out at
-    # the neck/shoulder gap while the centreline is still inside the torso).
-    if t_out < 1e8:
-        out_ramp = _ss((proj - np.float32(t_out - float(exit_lead_px))) / np.float32(max(1e-3, float(fade_px))))
-    else:
-        out_ramp = np.zeros_like(proj)
-    outside = (1.0 - silv).astype(np.float32)
-    if front:
-        sh = _ss((proj - np.float32(front_pad_px)) / np.float32(max(1e-3, float(front_fade_px))))
-        keep = sh * np.clip(silv + outside * out_ramp, 0.0, 1.0).astype(np.float32)
-    else:
-        pad = np.clip(proj / np.float32(max(1e-3, float(pad_px))), 0.0, 1.0)
-        pad_ramp = _ss(pad)
-        z = np.clip((np.float32(t_vis) - proj) / np.float32(max(1e-3, float(fade_px))), 0.0, 1.0)
-        zone = _ss(z)
-        post = (1.0 - zone).astype(np.float32)
-        pre = np.maximum(belv, outside * out_ramp).astype(np.float32)
-        keep = pad_ramp * np.clip(pre + post, 0.0, 1.0).astype(np.float32)
-    keep = np.clip(keep, 0.0, 1.0).astype(np.float32)
+    proj = (((xs - np.float32(sx)) * np.float32(ux))[None, :]
+            + ((ys[y0:y1] - np.float32(sy)) * np.float32(uy))[:, None])
+    u = np.clip((proj - np.float32(pad_px)) / np.float32(max(1e-3, float(fade_px))),
+                0.0, 1.0).astype(np.float32)
+    keep = (u * u * (np.float32(3.0) - np.float32(2.0) * u)).astype(np.float32)
     sub = out[y0:y1].astype(np.float32) * keep[:, :, None]
     res[y0:y1] = np.clip(np.rint(sub), 0, 255).astype(np.uint8)
     return np.ascontiguousarray(res)
