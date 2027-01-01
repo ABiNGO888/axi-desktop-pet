@@ -1159,6 +1159,22 @@ _ARM_ROOT_FADE_PX = 8.0
 #   belly are never cut.
 _ARM_ROOT_CLIP_LEN_SRC = 8.0
 _ARM_ROOT_CLIP_FADE_PX = 0.0
+# * Round 24 (肩部修整 + 按鍵時不出框): the typing sleeve is now clipped along its
+#   WHOLE length to (body fill mask ∪ keyboard alpha), not only the 8 px root
+#   window. The body fill mask excludes body.png's own ink outline, so the sleeve
+#   stops at the inner edge of the torso contour and the torso contour itself
+#   remains the visible shoulder outline — exactly the rest-pose silhouette
+#   (under-cheek neck line flows into the shoulder in ONE line, no step/shelf).
+#   Far keys on the right (sleeve overhang up to ~137 src px beyond the torso)
+#   would otherwise drag the sleeve out past the body silhouette into the empty
+#   background. The keyboard prop alpha is unioned in so the forearm / hand
+#   reappear over the keyboard (no cut-off hand in mid-air). Only pixels before
+#   the cuff (centreline travel < |S→W_sleeve| − 6 src px) are masked: the cuff
+#   and the rigid paw are never touched. The mouse arm and the hug arms do NOT
+#   use this clip (their hands legitimately leave the torso silhouette).
+_ARM_SLEEVE_CLIP_SOFT_SRC = 6.0
+_KB_PROP_DEFAULTS = {'file': 'assets/props/keyboard_km.png', 'x': 0.5,
+                     'y': 0.912, 'scale_w': 0.56, 'scale_h': 0.102}
 _SHOULDER_SOCKET_Y_TOP = 925.0
 _SHOULDER_SOCKET_Y_FADE0 = 978.0
 _SHOULDER_SOCKET_Y_FADE1 = 1016.0
@@ -1432,6 +1448,138 @@ def _body_silhouette() -> np.ndarray:
         a = arr[..., 3].astype(np.float32) / 255.0
         _BODY_SILHOUETTE_CACHE = cv2.GaussianBlur(a, (0, 0), 1.0)
     return _BODY_SILHOUETTE_CACHE
+
+
+_BODY_FILL_CACHE = None
+
+
+def _body_fill_mask() -> np.ndarray:
+    """Soft 0..1 body *fill* mask in source-canvas coords (ink outline excluded).
+
+    Round 24: like ``_body_silhouette`` but without the body's own dark outline
+    (lum < 110), so clipping a sleeve to it keeps the torso's ~12 px contour
+    intact (the contour stays the visible shoulder line) instead of painting
+    over the outline with yellow.
+    """
+    global _BODY_FILL_CACHE
+    if _BODY_FILL_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA')).astype(np.float32)
+        a = arr[..., 3] / 255.0
+        lum = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+        ink = np.clip((110.0 - lum) / 40.0, 0.0, 1.0)
+        _BODY_FILL_CACHE = cv2.GaussianBlur(
+            (a * (1.0 - ink)).astype(np.float32), (0, 0), 1.0)
+    return _BODY_FILL_CACHE
+
+
+_KB_PROP_CFG_CACHE: dict = {}
+
+
+def _keyboard_prop_cfg() -> dict:
+    """props.keyboard from config.json (mtime-cached; defaults = stock layout)."""
+    try:
+        p = _ROOT / 'config.json'
+        mt = p.stat().st_mtime
+        hit = _KB_PROP_CFG_CACHE.get('cfg')
+        if hit is not None and hit[0] == mt:
+            return hit[1]
+        raw = json.loads(p.read_text(encoding='utf-8'))
+        kb = dict(_KB_PROP_DEFAULTS)
+        kb.update(((raw.get('props') or {}).get('keyboard') or {}))
+        _KB_PROP_CFG_CACHE['cfg'] = (mt, kb)
+        return kb
+    except Exception:
+        return dict(_KB_PROP_DEFAULTS)
+
+
+def _keyboard_alpha_src(st: dict) -> np.ndarray | None:
+    """Keyboard prop alpha (0..1) resampled onto the source canvas.
+
+    Mirrors main._draw_props (compensate_scale=False), the exact rect the shared
+    prop layer draws: kw = round(content_w * scale_w), kh = round(window_h *
+    scale_h), top-left = (round(x * content_w − kw/2), round(y * window_h − kh/2)).
+    """
+    kb = _keyboard_prop_cfg()
+    try:
+        path = _ROOT / str(kb.get('file', _KB_PROP_DEFAULTS['file']))
+        alpha = Image.open(path).convert('RGBA').getchannel('A')
+    except Exception:
+        return None
+    cw = float(st['center_x']) / _CENTER_FRAC
+    wh = float(st['ground_y']) / _GROUND_FRAC
+    kw = max(8, int(round(cw * float(kb.get('scale_w', 0.56)))))
+    kh = max(6, int(round(wh * float(kb.get('scale_h', 0.102)))))
+    left = round(float(kb.get('x', 0.5)) * cw - kw / 2.0)
+    top = round(float(kb.get('y', 0.912)) * wh - kh / 2.0)
+    ka = np.asarray(alpha.resize((kw, kh), Image.LANCZOS), dtype=np.float32) / 255.0
+    h, w = _body_fill_mask().shape[:2]
+    xs = (np.arange(w, dtype=np.float32) + 0.5) * st['scale'] + st['dx'] - left
+    ys = (np.arange(h, dtype=np.float32) + 0.5) * st['scale'] + st['dy'] - top
+    xi = np.rint(xs).astype(np.int32)
+    yi = np.rint(ys).astype(np.int32)
+    okx = (xi >= 0) & (xi < kw)
+    oky = (yi >= 0) & (yi < kh)
+    out = np.zeros((h, w), np.float32)
+    if okx.any() and oky.any():
+        out[np.ix_(oky, okx)] = ka[np.ix_(yi[oky], xi[okx])]
+    return out
+
+
+def _arm_allow_mask(st: dict) -> np.ndarray | None:
+    """Source-canvas 0..1 allow mask for the typing sleeve: body fill ∪ keyboard."""
+    hit = st.get('arm_allow_src')
+    if hit is not None:
+        return hit
+    try:
+        allow = _body_fill_mask()
+        ka = _keyboard_alpha_src(st)
+        if ka is not None:
+            allow = np.maximum(allow, ka)
+    except Exception:
+        return None
+    st['arm_allow_src'] = allow
+    return allow
+
+
+def _clip_arm_sleeve(arr_u8, rect, S_src, pts, allow):
+    """Round 24 (肩部修整 + 按鍵時不出框): clip the typing sleeve to ``allow``.
+
+    Pixels before the cuff (centreline travel proj < |S→pts[-1]| − 6 src px) are
+    multiplied by the allow mask with a soft 6 px ramp; the cuff and the rigid
+    paw (proj ≥ L − 6) stay untouched, so hands are never clipped.
+    """
+    if arr_u8 is None or pts is None or allow is None:
+        return arr_u8
+    cp = np.asarray(pts, dtype=np.float64)
+    sx, sy = float(S_src[0]), float(S_src[1])
+    vx, vy = float(cp[-1][0]) - sx, float(cp[-1][1]) - sy
+    L = float(math.hypot(vx, vy))
+    if L < 1e-3:
+        return arr_u8
+    ux, uy = vx / L, vy / L
+    x0, y0, w, h = [int(v) for v in rect]
+    xs = np.arange(x0, x0 + w, dtype=np.float32) + 0.5
+    ys = np.arange(y0, y0 + h, dtype=np.float32) + 0.5
+    proj = ((xs - sx) * ux)[None, :] + ((ys - sy) * uy)[:, None]
+    soft = max(1.0, float(_ARM_SLEEVE_CLIP_SOFT_SRC))
+    wgt = np.clip((L - proj) / soft, 0.0, 1.0).astype(np.float32)
+    mask = np.zeros((h, w), np.float32)
+    H, W = allow.shape[:2]
+    sx0, sy0 = max(0, x0), max(0, y0)
+    sx1, sy1 = min(W, x0 + w), min(H, y0 + h)
+    if sx1 > sx0 and sy1 > sy0:
+        mask[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = allow[sy0:sy1, sx0:sx1]
+    keep = 1.0 - wgt * (1.0 - np.clip(mask, 0.0, 1.0))
+    k8 = np.rint(keep * 255.0).astype(np.uint8)
+    # Fast path: the whole pre-cuff half-plane is inside the allow mask (near /
+    # middle keys whose sleeve stays on the torso) -> sleeve is untouched.
+    if int(k8.min()) >= 255:
+        return arr_u8
+    # OpenCV SIMD uint8 multiply (0.1 ms vs 3.5 ms for the float32 round-trip);
+    # per-channel rounding differs from float by at most 1 code value.
+    k3 = np.ascontiguousarray(np.repeat(k8[:, :, None], 4, axis=2))
+    return cv2.multiply(arr_u8, k3, scale=1.0 / 255.0)
 
 
 def _type_arm_pose(S, T, hand_len, angle_deg):
@@ -1801,6 +1949,13 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
+    # Round 24 (肩部修整 + 按鍵時不出框): after the short root trim, clip the whole
+    # sleeve to (body fill ∪ keyboard alpha) so the sleeve never pokes past the
+    # torso contour into the background on far keys, while the torso's own ink
+    # outline stays the shoulder contour (rest-pose silhouette, no step under the
+    # cheek). Cuff + rigid paw are untouched. Mouse arm above is NOT clipped.
+    arr_u8 = _clip_arm_sleeve(arr_u8, (x0, y0, w_im, h_im), S_src,
+                              bones.get('pts'), _arm_allow_mask(st))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
