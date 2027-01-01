@@ -963,6 +963,109 @@ class LoonbaoTests(unittest.TestCase):
                 self.assertLessEqual(int(a1[out].max()), 6, code)
             self.assertGreater(int((a1 > 40).sum()), 3000, code)
 
+    def test_round26_doze_nod_head_stays_above_resting_arms(self):
+        """Round 26 (打瞌睡時頭的圖層在上面): the whole head rides the doze nod
+        straight down onto the resting arms, but the arm layer is painted after
+        the body — the sleeves used to be drawn OVER the dropped chin/cheeks.
+
+        Now, while the nod actually moves the head, the rest-arm sprites are
+        multiplied by (1 - warped head mask): face + horn + the head's own ink
+        outline stay on top, the arms disappear behind the head and reappear
+        below the chin. Awake / deep-sleep (nod == 0) rendering is unchanged.
+        """
+        import inspect
+        from unittest.mock import patch
+        import cv2
+
+        # -- head mask: face + horn + own outline in, torso / belly / legs out
+        hm = loonbao_ip._body_head_mask()
+        self.assertEqual(hm.shape, (1536, 1536))
+        self.assertTrue(set(np.unique(hm).tolist()) <= {0, 1})
+        self.assertEqual(int(hm[560, 758]), 1)     # face interior
+        self.assertEqual(int(hm[300, 758]), 1)     # horn interior
+        self.assertEqual(int(hm[942, 758]), 1)     # chin ink outline
+        self.assertEqual(int(hm[1100, 758]), 0)    # belly / torso
+        self.assertEqual(int(hm[1300, 758]), 0)    # lap / legs
+        self.assertEqual(int(hm[100, 100]), 0)     # background
+
+        # -- gate: only while dozing AND the nod actually moves the head
+        self.assertFalse(loonbao_ip._doze_head_over_arms({'dozing': False, 'nod_px': 30.0}))
+        self.assertFalse(loonbao_ip._doze_head_over_arms({'dozing': True, 'nod_px': 0.0}))
+        self.assertTrue(loonbao_ip._doze_head_over_arms({'dozing': True, 'nod_px': 9.0}))
+        rig_src = inspect.getsource(loonbao_ip._draw_rig_arm)
+        self.assertIn('_rest_arm_under_doze_head', rig_src)
+        self.assertIn('_doze_head_over_arms', rig_src)
+
+        # -- rendered frames: peak of the first nod vs body/face-only ('back')
+        def render(pet, now, stage='all'):
+            with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+                painter = QPainter(pm); render_loonbao(pet, painter, stage); painter.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            return np.frombuffer(img.constBits(), np.uint8,
+                                 count=315 * 386 * 4).reshape(386, 315, 4).copy()
+
+        pet = DummyPet(); pet.dozing = True
+        loonbao_ip.random.seed(11)
+        render(pet, 200.0)
+        st = loonbao_ip._assets(315, 386, 255)
+        t_peak = (loonbao_ip._DOZE_NOD_SLOW_S + loonbao_ip._DOZE_NOD_SNAP_S
+                  + loonbao_ip._DOZE_NOD_SETTLE_S * 0.99)
+        nod = loonbao_ip._doze_nod(st, t_peak, 0.0, loonbao_ip._sleep_nods(pet))
+        self.assertGreater(nod, 8.0)
+        band = (loonbao_ip._DOZE_NOD_RIGID_SRC_Y, loonbao_ip._DOZE_NOD_FIXED_SRC_Y)
+        full = render(pet, 200.0 + t_peak, 'all')
+        face_only = render(pet, 200.0 + t_peak, 'back')   # body + face layers, no arms
+        with patch.object(loonbao_ip, '_doze_head_over_arms', lambda P: False):
+            old = render(pet, 200.0 + t_peak, 'all')       # round-25 layering (bug)
+
+        # warped head mask in cached-body coords -> window coords (drawn 1:1 at dx,dy)
+        hmw = loonbao_ip._warped_head_mask(st, 0.0, nod, band)
+        w = st['body'].width()
+        self.assertEqual(hmw.shape, (w, w))
+        self.assertGreater(float(hmw.max()), 0.999)
+        ox, oy = int(round(st['dx'])), int(round(st['dy']))
+        mask_win = np.zeros((386, 315), np.float32)
+        ys0, xs0 = max(0, oy), max(0, ox)
+        ye, xe = min(386, oy + w), min(315, ox + w)
+        mask_win[ys0:ye, xs0:xe] = hmw[ys0 - oy:ye - oy, xs0 - ox:xe - ox]
+
+        def diff(a, b):
+            return np.abs(a.astype(np.int32) - b.astype(np.int32)).max(axis=2)
+
+        core = cv2.erode((mask_win > 0.999).astype(np.uint8),
+                         np.ones((5, 5), np.uint8)).astype(bool)
+        self.assertGreater(int(core.sum()), 1500)
+        # round 26: inside the nodded head footprint the frame is exactly the
+        # body+face render — no arm / paw pixel is painted over the head.
+        d_new = diff(full, face_only)
+        self.assertEqual(int((d_new[core] > 6).sum()), 0)
+        # round 25 layering: the same footprint was covered by the arm sleeves.
+        d_old = diff(old, face_only)
+        self.assertGreater(int((d_old[mask_win > 0.5] > 40).sum()), 120)
+        self.assertGreater(int((d_old[core] > 40).sum()), 20)
+        # the arms are still drawn below the chin (not erased altogether)
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        y_a, y_b = int(dy + 1055 * s), int(dy + 1150 * s)
+        x_a, x_b = int(dx + 512 * s), int(dx + 663 * s)
+        below = diff(full, face_only)[y_a:y_b, x_a:x_b]
+        self.assertGreater(int((below > 40).sum()), 80)
+        # mask bottom sits just under the chin outline: arm cut ends above it
+        ys_m = np.where((mask_win > 0.5).any(axis=1))[0]
+        self.assertLess(int(ys_m.max()), int(dy + 1035 * s))
+        # awake (not dozing) frame is completely untouched by the round-26 gate
+        awake = DummyPet()
+        loonbao_ip.random.seed(3)
+        for ww, hh, cw in ((315, 386, 255), (360, 450, 291), (684, 836, 553)):
+            stx = loonbao_ip._assets(ww, hh, cw)
+            self.assertEqual(int(stx['body'].width()), int(stx['body'].height()))
+            hm_s = loonbao_ip._body_head_mask_scaled(stx['body'].width())
+            self.assertEqual(hm_s.shape, (stx['body'].width(),) * 2)
+            self.assertGreater(float(hm_s.max()), 0.99)
+        # deep sleep (nod == 0) keeps the round-25 path: gate is False
+        self.assertFalse(loonbao_ip._doze_head_over_arms(
+            {'dozing': True, 'nod_px': 0.0, 'sleep_deep': 1.0}))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

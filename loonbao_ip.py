@@ -1016,23 +1016,12 @@ def _waist_point(st: dict, ang: float, pt):
     return wx + ca * dx - sa * dy, wy + sa * dx + ca * dy
 
 
-def _warp_body_image(st: dict, ang: float, nod: float = 0.0, nod_band=None):
-    """Render the body with planted hips + deforming torso + rigid head.
+def _body_warp_map(st: dict, ang: float, nod: float, nod_band, w: int, h: int):
+    """Inverse map (px, py) of the cached body layer (w x h) for lean/nod.
 
-    Inverse-warp of the cached scaled body layer: displacement grows smoothly
-    from 0 at HIPS_FIXED to a full rigid rotation above UPPER_RIGID, so only
-    the torso skin between those rows bends/stretches; the head keeps its
-    exact original silhouette (no shear, squash or stretch). ``nod`` shifts
-    the rigid upper body straight down by that many window pixels; ``nod_band``
-    = (rigid_src_y, fixed_src_y) selects which rows ride the nod (doze: whole
-    head, round 23) and where the offset is absorbed again.
+    Shared by ``_warp_body_image`` and ``_warped_head_mask`` so the head mask
+    rides the exact same pixels as the warped body (round 26).
     """
-    pm = st['body']
-    img = pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
-    w, h = img.width(), img.height()
-    bpl = img.bytesPerLine()
-    buf = np.frombuffer(img.constBits(), np.uint8, count=bpl * h)
-    arr = buf.reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).copy()
     canvas = float(st['meta']['canvas'][0])
     k = w / canvas
     waist_src, upper_rigid_src, hips_fixed_src = rig.skeleton_spine(
@@ -1064,10 +1053,43 @@ def _warp_body_image(st: dict, ang: float, nod: float = 0.0, nod_band=None):
         tn = np.clip((y_nod_bot - py) / max(1.0, y_nod_bot - y_nod_top), 0.0, 1.0)
         wn = tn * tn * (3.0 - 2.0 * tn)
         py = py - float(nod) * wn
-    out = cv2.remap(arr, px.astype(np.float32), py.astype(np.float32),
-                    cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+    return px.astype(np.float32), py.astype(np.float32)
+
+
+def _warp_body_image(st: dict, ang: float, nod: float = 0.0, nod_band=None):
+    """Render the body with planted hips + deforming torso + rigid head.
+
+    Inverse-warp of the cached scaled body layer: displacement grows smoothly
+    from 0 at HIPS_FIXED to a full rigid rotation above UPPER_RIGID, so only
+    the torso skin between those rows bends/stretches; the head keeps its
+    exact original silhouette (no shear, squash or stretch). ``nod`` shifts
+    the rigid upper body straight down by that many window pixels; ``nod_band``
+    = (rigid_src_y, fixed_src_y) selects which rows ride the nod (doze: whole
+    head, round 23) and where the offset is absorbed again.
+    """
+    pm = st['body']
+    img = pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+    w, h = img.width(), img.height()
+    bpl = img.bytesPerLine()
+    buf = np.frombuffer(img.constBits(), np.uint8, count=bpl * h)
+    arr = buf.reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).copy()
+    px, py = _body_warp_map(st, ang, nod, nod_band, w, h)
+    out = cv2.remap(arr, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
                     borderValue=(0, 0, 0, 0))
     return QImage(out.data, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied).copy()
+
+
+def _warped_head_mask(st: dict, ang: float, nod: float, nod_band=None) -> np.ndarray:
+    """Round 26: the head mask in the same warped space as ``_warp_body_image``.
+
+    Soft 0..1 array (cached body-layer size): 1 = pixel belongs to the nodded
+    head (face + horn + outline), 0 = torso / background.
+    """
+    w, h = st['body'].width(), st['body'].height()
+    base = _body_head_mask_scaled(w)
+    px, py = _body_warp_map(st, ang, nod, nod_band, w, h)
+    return cv2.remap(base, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                     borderValue=0.0)
 
 
 def _win_to_local(xf: QTransform, pt) -> tuple[float, float]:
@@ -1511,6 +1533,49 @@ def _body_interior_mask() -> np.ndarray:
     return _BODY_INTERIOR_CACHE
 
 
+_BODY_HEAD_MASK_CACHE = None
+_BODY_HEAD_MASK_SCALED: dict = {}
+_BODY_HEAD_MASK_DILATE_SRC = 18
+
+
+def _body_head_mask() -> np.ndarray:
+    """Round 26: 0/1 mask of the HEAD (face + horn + the head's own ink outline).
+
+    In ``body.png`` the head is its own ink-enclosed island: the shared fill
+    component seeded inside the face (758, 560) and the horn (758, 300) stops
+    at the chin/collar outline. Dilating it by ``_BODY_HEAD_MASK_DILATE_SRC``
+    (18 src px > the 17 px ink line) and clipping to the body alpha adds the
+    head's whole outline plus a hair of neck below the chin. Everything below
+    that (torso, belly, lap, legs) stays out. Source-canvas coords.
+    """
+    global _BODY_HEAD_MASK_CACHE
+    if _BODY_HEAD_MASK_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA')).astype(np.float32)
+        lum = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+        solid = arr[..., 3] > 127
+        fill = (solid & (lum >= 110.0)).astype(np.uint8)
+        _n, labels = cv2.connectedComponents(fill, connectivity=4)
+        head = ((labels == labels[560, 758])
+                | (labels == labels[300, 758])).astype(np.uint8)
+        r = int(_BODY_HEAD_MASK_DILATE_SRC)
+        kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        _BODY_HEAD_MASK_CACHE = cv2.dilate(head, kern) & solid.astype(np.uint8)
+    return _BODY_HEAD_MASK_CACHE
+
+
+def _body_head_mask_scaled(size: int) -> np.ndarray:
+    """Cached soft 0..1 head mask resized to the scaled body layer (cp x cp)."""
+    hit = _BODY_HEAD_MASK_SCALED.get(size)
+    if hit is None:
+        m = _body_head_mask().astype(np.float32)
+        interp = cv2.INTER_AREA if size < m.shape[0] else cv2.INTER_LINEAR
+        m = cv2.resize(m, (size, size), interpolation=interp)
+        hit = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 0.8)
+        _BODY_HEAD_MASK_SCALED[size] = hit
+    return hit
+
+
 _KB_PROP_CFG_CACHE: dict = {}
 
 
@@ -1796,6 +1861,48 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
         }
 
 
+def _doze_head_over_arms(P: dict) -> bool:
+    """Round 26: is the doze nod dropping the head onto the resting arms?
+
+    User: 「龙包打瞌睡的时候头的图层在上面，现在他头点下去的时候被手遮住了」.
+    Once the nod offset actually moves the head (same |nod| > 0.05 threshold as
+    the body warp in ``_render_back``) the resting arm sprites must yield to
+    the head instead of covering the chin / cheeks.
+    """
+    if not P.get('dozing'):
+        return False
+    return abs(float(P.get('nod_px') or 0.0)) > 0.05
+
+
+def _rest_arm_under_doze_head(st: dict, side: str, P: dict):
+    """Rest-arm QImage with the pixels under the nodded head faded out.
+
+    The body (whole head riding the nod) is already painted in ``_render_back``;
+    the resting arms are painted later in ``_render_front``. During the doze nod
+    the head comes down over the arm tops, so the arm sprite is multiplied by
+    (1 - warped head mask), using the very same inverse map as the body warp:
+    head + its own ink outline stay on top of the hands, the arm disappears
+    behind the head and reappears below the chin. ``None`` when nothing has to
+    be cut (mask empty / shape mismatch).
+    """
+    pm = st['arm_pix'][side]['rest']
+    ang = _lean_angle(st, P)
+    nod = float(P.get('nod_px') or 0.0)
+    hm = _warped_head_mask(st, ang, nod, P.get('nod_band'))
+    if hm is None or hm.size == 0 or float(hm.max()) <= 0.0:
+        return None
+    img = pm.toImage().convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+    w, h = img.width(), img.height()
+    bpl = img.bytesPerLine()
+    buf = np.frombuffer(img.constBits(), np.uint8, count=bpl * h)
+    arr = buf.reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).astype(np.float32)
+    if hm.shape != (h, w):
+        hm = cv2.resize(hm.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    keep = np.clip(1.0 - hm, 0.0, 1.0)[..., None]
+    out = np.clip(arr * keep + 0.5, 0.0, 255.0).astype(np.uint8)
+    return QImage(out.data, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied).copy()
+
+
 def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) -> None:
     """One Loonbao arm pivoting at the shoulder.
 
@@ -1941,7 +2048,14 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         state['w'] = 0.0
         state['last_bone_rig'] = None
         state['last_pose_node'] = None
-        p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['rest'])
+        # Round 26: while the doze nod drops the head onto the resting arms the
+        # head stays on top — cut the arm sprite under the nodded head mask.
+        arm_img = (_rest_arm_under_doze_head(st, side, P)
+                   if _doze_head_over_arms(P) else None)
+        if arm_img is None:
+            p.drawPixmap(QPointF(dx, dy), st['arm_pix'][side]['rest'])
+        else:
+            p.drawImage(QPointF(dx, dy), arm_img)
         p.restore()
         return
 
