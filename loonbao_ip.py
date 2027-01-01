@@ -1181,7 +1181,7 @@ _ARM_ROOT_FADE_PX = 8.0
 #   belly are never cut.
 _ARM_ROOT_CLIP_LEN_SRC = 8.0
 _ARM_ROOT_CLIP_FADE_PX = 0.0
-# * Round 24 (肩部修整 + 按鍵時不出框): the typing sleeve is now clipped along its
+# * Round 24 (肩部修整 + 按鍵時不出框): the typing sleeve was clipped along its
 #   WHOLE length to (body fill mask ∪ keyboard alpha), not only the 8 px root
 #   window. The body fill mask excludes body.png's own ink outline, so the sleeve
 #   stops at the inner edge of the torso contour and the torso contour itself
@@ -1206,6 +1206,21 @@ _ARM_SLEEVE_CLIP_SOFT_SRC = 6.0
 #   normal opaque top-layer sprite exactly like the rest pose. Only the outer
 #   contour band still clips (round 24: sleeve never leaves the silhouette, the
 #   torso contour stays the shoulder outline).
+# * Round 27 (按鍵時動作破面 + 肩部收進來): the whole-sleeve allow-mask clip is
+#   RETIRED from the render path. The allow mask has a hole over the background
+#   between the torso's right flank and the keyboard's right half, so far
+#   right-hand keys lost their entire sleeve (paw floating on the key) and ~15
+#   more lost a strip of it. `_clip_arm_sleeve` below is kept only as a tooling
+#   helper (tests / probes). Instead `_draw_rig_arm` now calls
+#   `_clip_arm_shoulder` (same allow mask, same fill∪interior∪keyboard terms),
+#   which applies the clip ONLY to the sleeve root / shoulder zone: full weight
+#   for centreline travel proj <= _ARM_SHOULDER_CLIP_SRC (72 src px) so the
+#   rotated sleeve's square root corner cannot poke out past the torso's
+#   shoulder outline (the torso's own ink contour stays the shoulder outline,
+#   round-24 look), smoothstep-faded to 0 over _ARM_SHOULDER_CLIP_FADE_SRC
+#   (32 px) so the rest of the limb is drawn whole (round-27 connectivity).
+_ARM_SHOULDER_CLIP_SRC = 72.0
+_ARM_SHOULDER_CLIP_FADE_SRC = 32.0
 _BODY_CONTOUR_DEEP_SRC = 20.0
 _BODY_CONTOUR_DEEP_SOFT_SRC = 3.0
 _KB_PROP_DEFAULTS = {'file': 'assets/props/keyboard_km.png', 'x': 0.5,
@@ -1637,6 +1652,11 @@ def _arm_allow_mask(st: dict) -> np.ndarray | None:
     ink lines (belly rim / lap crease / leg seam) so the arm is a normal
     top-layer sprite across the belly & lap; the fill term (ink-excluded) keeps
     round 24's outer-contour clip so the sleeve never pokes past the silhouette.
+
+    Round 27: used again — but ONLY by `_clip_arm_shoulder` for the sleeve ROOT
+    / shoulder zone (the whole-sleeve clip `_clip_arm_sleeve` stays retired: the
+    mask has a hole over the background between the torso and the keyboard's
+    right half, which severed far-key arms).
     """
     hit = st.get('arm_allow_src')
     if hit is not None:
@@ -1658,6 +1678,9 @@ def _clip_arm_sleeve(arr_u8, rect, S_src, pts, allow):
     Pixels before the cuff (centreline travel proj < |S→pts[-1]| − 6 src px) are
     multiplied by the allow mask with a soft 6 px ramp; the cuff and the rigid
     paw (proj ≥ L − 6) stay untouched, so hands are never clipped.
+
+    Round 27: RETIRED from the render path. Kept for tooling / tests only — it
+    severed the sleeve on far keys (see `_draw_rig_arm`).
     """
     if arr_u8 is None or pts is None or allow is None:
         return arr_u8
@@ -1688,6 +1711,48 @@ def _clip_arm_sleeve(arr_u8, rect, S_src, pts, allow):
         return arr_u8
     # OpenCV SIMD uint8 multiply (0.1 ms vs 3.5 ms for the float32 round-trip);
     # per-channel rounding differs from float by at most 1 code value.
+    k3 = np.ascontiguousarray(np.repeat(k8[:, :, None], 4, axis=2))
+    return cv2.multiply(arr_u8, k3, scale=1.0 / 255.0)
+
+
+def _clip_arm_shoulder(arr_u8, rect, S_src, pts, allow):
+    """Round 27 (肩部收進來): allow-clip ONLY the sleeve root / shoulder zone.
+
+    * weight 1 for centreline travel proj <= ``_ARM_SHOULDER_CLIP_SRC`` (72 src
+      px from S): sleeve pixels outside ``allow`` (body fill ∪ deep interior ∪
+      keyboard alpha) are removed, so the rotated sleeve's square root corner
+      cannot poke out past the torso's shoulder outline — the torso's own ink
+      contour stays the visible shoulder outline (round-24 look).
+    * weight smoothsteps to 0 over ``_ARM_SHOULDER_CLIP_FADE_SRC`` (32 px), so
+      from proj >= 104 src px on the limb is NOT masked at all (the whole-sleeve
+      clip severed the arm on far keys: round 27).
+    """
+    if arr_u8 is None or pts is None or allow is None:
+        return arr_u8
+    cp = np.asarray(pts, dtype=np.float64)
+    sx, sy = float(S_src[0]), float(S_src[1])
+    vx, vy = float(cp[-1][0]) - sx, float(cp[-1][1]) - sy
+    L = float(math.hypot(vx, vy))
+    if L < 1e-3:
+        return arr_u8
+    ux, uy = vx / L, vy / L
+    x0, y0, w, h = [int(v) for v in rect]
+    xs = np.arange(x0, x0 + w, dtype=np.float32) + 0.5
+    ys = np.arange(y0, y0 + h, dtype=np.float32) + 0.5
+    proj = ((xs - sx) * ux)[None, :] + ((ys - sy) * uy)[:, None]
+    fade = max(1e-3, float(_ARM_SHOULDER_CLIP_FADE_SRC))
+    t = np.clip((proj - float(_ARM_SHOULDER_CLIP_SRC)) / fade, 0.0, 1.0)
+    wt = (1.0 - t * t * (3.0 - 2.0 * t)).astype(np.float32)
+    mask = np.zeros((h, w), np.float32)
+    H, W = allow.shape[:2]
+    sx0, sy0 = max(0, x0), max(0, y0)
+    sx1, sy1 = min(W, x0 + w), min(H, y0 + h)
+    if sx1 > sx0 and sy1 > sy0:
+        mask[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = allow[sy0:sy1, sx0:sx1]
+    keep = 1.0 - wt * (1.0 - np.clip(mask, 0.0, 1.0))
+    k8 = np.rint(keep * 255.0).astype(np.uint8)
+    if int(k8.min()) >= 255:
+        return arr_u8
     k3 = np.ascontiguousarray(np.repeat(k8[:, :, None], 4, axis=2))
     return cv2.multiply(arr_u8, k3, scale=1.0 / 255.0)
 
@@ -2108,13 +2173,24 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
         bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
     arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
-    # Round 24 (肩部修整 + 按鍵時不出框): after the short root trim, clip the whole
-    # sleeve to (body fill ∪ keyboard alpha) so the sleeve never pokes past the
-    # torso contour into the background on far keys, while the torso's own ink
-    # outline stays the shoulder contour (rest-pose silhouette, no step under the
-    # cheek). Cuff + rigid paw are untouched. Mouse arm above is NOT clipped.
-    arr_u8 = _clip_arm_sleeve(arr_u8, (x0, y0, w_im, h_im), S_src,
-                              bones.get('pts'), _arm_allow_mask(st))
+    # Round 27 (按鍵時手臂破面 + 肩部收進來):
+    #  * The round-24/25 WHOLE-sleeve allow-mask clip is retired: it cut every
+    #    sleeve pixel outside (body fill ∪ deep interior ∪ keyboard alpha), and
+    #    that mask has a hole over the background between the torso's right
+    #    flank and the keyboard's right half -> 12 of the 60 keys (KeyZ /
+    #    ShiftLeft / ControlLeft / Tab / Backquote / CapsLock / KeyQ / KeyA /
+    #    KeyW / Digit1 / Digit2 / MetaLeft) rendered as a floating paw with NO
+    #    sleeve, and ~15 more lost a strip of sleeve.
+    #  * BUT without any allow clip the rotated sleeve's square root corner
+    #    pokes out past the torso's shoulder outline ("肩部出了") on every key.
+    #    So the allow clip is kept on the SLEEVE ROOT only (_clip_arm_shoulder:
+    #    full weight for the first 72 src px from S, smoothstep to 0 by 104):
+    #    the shoulder outline stays the torso's own ink contour (round-24 look)
+    #    while the rest of the limb below is drawn WHOLE as a normal top-layer
+    #    opaque sprite -> every key has a continuous shoulder -> sleeve -> paw
+    #    limb (round-25 "no holes along inner body lines" holds by construction).
+    arr_u8 = _clip_arm_shoulder(arr_u8, (x0, y0, w_im, h_im), S_src,
+                                bones.get('pts'), _arm_allow_mask(st))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
