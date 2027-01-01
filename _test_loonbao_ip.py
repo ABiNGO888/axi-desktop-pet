@@ -867,6 +867,102 @@ class LoonbaoTests(unittest.TestCase):
                                             bones['pts'], full)
         self.assertTrue(np.array_equal(same, arr))
 
+    def test_round25_typing_arm_stays_topmost_over_inner_body_lines(self):
+        """Round 25 (手在最上層圖層，正常模式): the typing arm is a normal opaque
+        top-layer sprite across the torso interior — the round-24 allow mask
+        excluded EVERY dark pixel of body.png, so the sleeve got punched through
+        along the torso's INNER ink lines (belly rim / lap crease / leg seam)
+        whenever the arm crossed the belly or lap.
+
+        * allow = max(body fill, deep body interior, keyboard alpha)
+        * deep interior (depth > outer-contour ink band) is fully allowed even on
+          ink pixels: interior == 1 and allow == 1 on the lap / belly ink lines
+        * an arm crossing the belly (right-half key, screen-left arm) is left
+          pixel-identical over the deep interior (no holes along body lines)
+        * round-24 properties kept: overhang pixels outside allow are removed,
+          cuff + paw untouched
+        """
+        import animation_rig as rig
+        import math
+        st = loonbao_ip._assets(315, 386, 255)
+        st.pop('arm_allow_src', None)
+        allow = loonbao_ip._arm_allow_mask(st)
+        fill = loonbao_ip._body_fill_mask()
+        interior = loonbao_ip._body_interior_mask()
+        self.assertEqual(allow.shape, fill.shape)
+        self.assertEqual(interior.shape, fill.shape)
+        self.assertTrue(np.all(allow >= fill - 1e-5))
+        self.assertTrue(np.all(allow >= interior - 1e-5))
+        # body.png's own ink pixels deep inside the silhouette (lap crease, belly
+        # bottom line, leg seam): round 24 had fill == 0 there (punched), round 25
+        # allows all of them.
+        from PIL import Image
+        body_a = np.array(Image.open(loonbao_ip._IP_DIR
+                                    / loonbao_ip._load_meta()['layers']['body']
+                                    ).convert('RGBA'))[..., 3]
+        deep_ink = (interior > 0.999) & (fill < 0.05) & (body_a > 127)
+        self.assertGreater(int(deep_ink.sum()), 3000)
+        self.assertGreaterEqual(float(allow[deep_ink].min()), 0.999)
+        # outer contour band stays clipped: just inside the silhouette edge the
+        # ink contour is not allowed (round 24 shoulder contour preserved)
+        solid = (body_a > 127).astype('uint8')
+        import cv2
+        dist = cv2.distanceTransform(solid, cv2.DIST_L2, 5)
+        rim = (dist > 4.0) & (dist < 9.0) & (fill < 0.05)     # contour ink shell
+        self.assertGreater(int(rim.sum()), 2000)
+        body_allow = np.maximum(fill, interior)   # without the keyboard union
+        self.assertLess(float(body_allow[rim].max()), 0.05)
+
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        kb = loonbao_ip._keyboard_prop_cfg()
+        kw = max(8, int(round(255 * float(kb.get('scale_w', 0.56)))))
+        kh = max(6, int(round(386 * float(kb.get('scale_h', 0.102)))))
+        left = round(float(kb.get('x', 0.5)) * 255 - kw / 2.0)
+        top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        for code in ('KeyM', 'KeyU', 'KeyJ'):
+            u, v = kb['key_centers'][code]
+            side = 'right' if u >= 0.5 else 'left'
+            T = (left + u * kw, top + v * kh)
+            K_src = ((T[0] - dx) / s, (T[1] - dy) / s)
+            S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
+            if math.hypot(K_src[0] - S_src[0], K_src[1] - S_src[1]) \
+                    > float(rig.TYPE_ARM_STYLE['max_reach_src']):
+                continue
+            style = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
+            arr, (x0, y0), bones = tpl[side].render(S_src, K_src, side, press=0.0,
+                                                    style=style)
+            h_im, w_im = arr.shape[:2]
+            clip = loonbao_ip._clip_arm_sleeve(arr, (x0, y0, w_im, h_im), S_src,
+                                               bones['pts'], allow)
+            sx, sy = float(S_src[0]), float(S_src[1])
+            ex, ey = float(bones['pts'][-1][0]), float(bones['pts'][-1][1])
+            L = math.hypot(ex - sx, ey - sy)
+            ux, uy = (ex - sx) / L, (ey - sy) / L
+            xs = np.arange(x0, x0 + w_im, dtype=np.float32) + 0.5
+            ys = np.arange(y0, y0 + h_im, dtype=np.float32) + 0.5
+            proj = ((xs - sx) * ux)[None, :] + ((ys - sy) * uy)[:, None]
+            sleeve = proj < L - loonbao_ip._ARM_SLEEVE_CLIP_SOFT_SRC
+            inter = interior[y0:y0 + h_im, x0:x0 + w_im]
+            fl = fill[y0:y0 + h_im, x0:x0 + w_im]
+            al = allow[y0:y0 + h_im, x0:x0 + w_im]
+            a0 = arr[..., 3].astype(np.int32)
+            a1 = clip[..., 3].astype(np.int32)
+            # round 24's mask would have punched these sleeve pixels (interior ink)
+            punched24 = sleeve & (a0 > 80) & (fl < 0.5) & (inter > 0.999)
+            self.assertGreater(int(punched24.sum()), 500, code)
+            # round 25: sleeve over the deep interior is pixel-identical to the
+            # unclipped top-layer render (normal opaque arm, no holes)
+            self.assertTrue(np.array_equal(clip[sleeve & (inter > 0.999)],
+                                           arr[sleeve & (inter > 0.999)]), code)
+            self.assertEqual(int((a1[punched24] < a0[punched24]).sum()), 0, code)
+            # cuff + paw untouched; nothing survives outside the allow mask
+            self.assertTrue(np.array_equal(clip[proj >= L], arr[proj >= L]), code)
+            out = sleeve & (al < 0.02)
+            if out.any():
+                self.assertLessEqual(int(a1[out].max()), 6, code)
+            self.assertGreater(int((a1 > 40).sum()), 3000, code)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

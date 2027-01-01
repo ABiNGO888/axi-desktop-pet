@@ -1173,6 +1173,19 @@ _ARM_ROOT_CLIP_FADE_PX = 0.0
 #   and the rigid paw are never touched. The mouse arm and the hug arms do NOT
 #   use this clip (their hands legitimately leave the torso silhouette).
 _ARM_SLEEVE_CLIP_SOFT_SRC = 6.0
+# * Round 25 (手在最上層圖層、正常模式): round 24's allow mask excluded EVERY dark
+#   pixel of body.png, so the sleeve was punched through along the torso's
+#   INNER ink lines (belly rim, lap crease, leg seam) whenever a typing arm
+#   crossed the belly/lap — the body lines showed through the arm and the fill
+#   looked blended (abnormal composite). The allow mask is now
+#   max(body fill, deep interior, keyboard): deeper than the outer-contour ink
+#   band (`_BODY_CONTOUR_DEEP_SRC` src px inside the silhouette; contour ink is
+#   <= 17 src px thick) everything is allowed, so the intra-torso arm stays a
+#   normal opaque top-layer sprite exactly like the rest pose. Only the outer
+#   contour band still clips (round 24: sleeve never leaves the silhouette, the
+#   torso contour stays the shoulder outline).
+_BODY_CONTOUR_DEEP_SRC = 20.0
+_BODY_CONTOUR_DEEP_SOFT_SRC = 3.0
 _KB_PROP_DEFAULTS = {'file': 'assets/props/keyboard_km.png', 'x': 0.5,
                      'y': 0.912, 'scale_w': 0.56, 'scale_h': 0.102}
 _SHOULDER_SOCKET_Y_TOP = 925.0
@@ -1473,6 +1486,31 @@ def _body_fill_mask() -> np.ndarray:
     return _BODY_FILL_CACHE
 
 
+_BODY_INTERIOR_CACHE = None
+
+
+def _body_interior_mask() -> np.ndarray:
+    """Round 25: deep body-interior mask (0..1, source-canvas coords).
+
+    1 everywhere deeper than the outer-contour ink band (``_BODY_CONTOUR_DEEP_SRC``
+    src px inside the silhouette), 0 outside. Unioned with ``_body_fill_mask``
+    in ``_arm_allow_mask`` it keeps the topmost typing arm opaque over the
+    torso's INNER ink lines (belly rim, lap crease, leg seam) — the arm is a
+    normal top-layer sprite there — while the outer contour band still clips
+    the sleeve (round 24: no overhang, torso ink line = shoulder contour).
+    """
+    global _BODY_INTERIOR_CACHE
+    if _BODY_INTERIOR_CACHE is None:
+        rel = _load_meta()['layers']['body']
+        arr = np.array(Image.open(_IP_DIR / rel).convert('RGBA'))
+        solid = (arr[..., 3] > 127).astype(np.uint8)
+        dist = cv2.distanceTransform(solid, cv2.DIST_L2, 5)
+        m = np.clip((dist - _BODY_CONTOUR_DEEP_SRC) / _BODY_CONTOUR_DEEP_SOFT_SRC,
+                    0.0, 1.0)
+        _BODY_INTERIOR_CACHE = m.astype(np.float32)
+    return _BODY_INTERIOR_CACHE
+
+
 _KB_PROP_CFG_CACHE: dict = {}
 
 
@@ -1527,12 +1565,19 @@ def _keyboard_alpha_src(st: dict) -> np.ndarray | None:
 
 
 def _arm_allow_mask(st: dict) -> np.ndarray | None:
-    """Source-canvas 0..1 allow mask for the typing sleeve: body fill ∪ keyboard."""
+    """Source-canvas 0..1 allow mask for the typing sleeve:
+    body fill ∪ deep body interior ∪ keyboard alpha.
+
+    Round 25: the deep-interior term keeps the arm opaque over the torso's inner
+    ink lines (belly rim / lap crease / leg seam) so the arm is a normal
+    top-layer sprite across the belly & lap; the fill term (ink-excluded) keeps
+    round 24's outer-contour clip so the sleeve never pokes past the silhouette.
+    """
     hit = st.get('arm_allow_src')
     if hit is not None:
         return hit
     try:
-        allow = _body_fill_mask()
+        allow = np.maximum(_body_fill_mask(), _body_interior_mask())
         ka = _keyboard_alpha_src(st)
         if ka is not None:
             allow = np.maximum(allow, ka)
