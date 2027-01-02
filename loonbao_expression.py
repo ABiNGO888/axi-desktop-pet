@@ -777,6 +777,13 @@ def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
                 'eye_dy': 0.0, 'sway_deg': 0.0, 'sway_rate': 2.0,
                 'scene': 'override', 'mood': override, 'label': 'override:' + override,
                 'talk': False}
+    if getattr(pet, '_dev_expr_neutral', False):
+        # 開發者模式・表情檢查：兩次循環之間的短暫休息幀，強制回中性待機臉
+        # （不讓殘留的語音/通知/任務 cue 在間隔裡冒出來干擾比對）。
+        return {'eyes': 'eyes_open', 'mouth': 'mouth_neutral', 'stars': None, 'fx': None,
+                'fx_power': 0.0, 'eye_scale': 1.0, 'eye_dx': 0.0, 'eye_dy': 0.0,
+                'sway_deg': 0.0, 'sway_rate': 2.0, 'scene': 'idle', 'mood': 'neutral',
+                'label': 'dev_preview_gap', 'talk': False}
 
     pick = _pick_scene(pet, now, speaking=speaking, music=music)
     mood = pick['mood']

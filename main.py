@@ -59,6 +59,7 @@ from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
+import dev_expression_preview as devpreview
 from loonbao_ip import render_loonbao, _draw_note_glyph as draw_note_glyph
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -320,6 +321,10 @@ class PetWindow(QWidget):
         self._alarm_cancel_pending=None
         self._wake_greeting_text=""
         self._head_press = None
+        # 開發者模式：右鍵「表情檢查」連播 3 次（鍵盤/滑鼠不打斷）
+        self._dev_preview = None
+        self._dev_expr_neutral = False
+        self.loonbao_expr = None
         self._voice_session = None
         self._voice_status = ""
         self._greeting_until = 0.
@@ -528,6 +533,18 @@ class PetWindow(QWidget):
     # ---------- 状态轮询（33ms 输入帧） ----------
     def _poll_state(self):
         if not self.auto_follow or getattr(self,"_ai_open",False):
+            return
+        if getattr(self, '_dev_preview', None) is not None:
+            # 開發者表情預覽中：輸入幀只消耗（推進 last_pulse_id 防結束後補彈字母方塊），
+            # 不套用任何鍵盤／滑鼠狀態 → 操作鍵鼠不會打斷表情播放。
+            try:
+                frame = self.monitor.frame()
+                if frame and frame.get('pulses'):
+                    self.last_pulse_id = max(self.last_pulse_id, max(
+                        int(p.get('id', 0)) for p in frame['pulses']))
+            except Exception:
+                pass
+            self.frame_data = None
             return
         frame = self.monitor.frame()
         self.frame_data = frame
@@ -1024,6 +1041,15 @@ class PetWindow(QWidget):
     # ---------- 帧刷新：脉冲消费 / 字母方块 / 手帧 / 眨眼 ----------
     def _tick(self):
         now = time.time()
+        if getattr(self, '_dev_preview', None) is not None:
+            # 開發者表情預覽：只推進表情時間軸，不跑任何輸入／語音／工作／待機計時器，
+            # 鍵盤與滑鼠操作因此不會打斷播放（方便比對與截圖）。
+            try:
+                self._assert_topmost(now)
+            except Exception:
+                pass
+            self._tick_dev_preview(now)
+            return
         if getattr(self,'_model_offer_pending',False):
             self._model_offer_pending=False
             QTimer.singleShot(600,self._offer_better_model)
@@ -3344,6 +3370,8 @@ class PetWindow(QWidget):
 
     def _request_character(self,key):
         """Switch IP (when idle) and remember the chosen character for next launch."""
+        if getattr(self, '_dev_preview', None) is not None:
+            self._dev_preview_stop()
         if self._shift.request(key,self._characters):
             self.cfg['character_ip']=key
             save_config(self.cfg)
@@ -4477,6 +4505,12 @@ class PetWindow(QWidget):
 
     # ---------- 点击与拖拽 ----------
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and getattr(self, '_dev_preview', None) is not None:
+            # 開發者表情預覽中：左鍵只允許拖動視窗（方便擺位截圖），不觸發戳頭／
+            # 鍵盤舉牌測試／待機循環重置，避免打斷表情播放；右鍵仍可打開菜單換表情。
+            self.drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._head_press = None
+            e.accept(); return
         if e.button() == Qt.LeftButton:
             if getattr(self,"_task_active",False):
                 self._task_press=e.globalPosition().toPoint();self.drag_pos=self._task_press-self.frameGeometry().topLeft();self._head_press=None;e.accept();return
@@ -4736,6 +4770,10 @@ class PetWindow(QWidget):
         for key,(name,_) in self._characters.entries.items():
             a=action(ip,name,partial(self._request_character,key));a.setCheckable(True);a.setChecked(key==self._shift.current)
         if len(self._characters.entries)==1:ip.addAction('其他 IP 尚未加入').setEnabled(False)
+        dev=menu.addMenu('開發者模式')
+        da=dev.addAction('啟用開發者模式（右鍵表情檢查）');da.setCheckable(True)
+        da.setChecked(self._dev_mode_enabled());da.toggled.connect(self._toggle_dev_mode)
+        if self._dev_mode_enabled():self._fill_dev_expression_menu(dev)
         settings=menu.addMenu('設定')
         action(settings,'人物設定（性格 / 說話方式）',self.open_persona_settings)
         action(settings,'關於我 / 長期記憶（記住你的名字和喜好）',self.open_user_memory)
@@ -4774,6 +4812,220 @@ class PetWindow(QWidget):
         except Exception:
             pass
         QApplication.quit()
+
+    # ---------- 開發者模式：右鍵表情檢查（連播 3 次、鍵鼠不打斷） ----------
+    def _dev_mode_enabled(self):
+        return bool((self.cfg.get('dev_mode') or {}).get('enabled', False))
+
+    def _toggle_dev_mode(self, checked):
+        """開發者模式開關：寫入 config；關閉時同時停止正在播放的表情預覽。"""
+        want = bool(checked)
+        self.cfg.setdefault('dev_mode', {})['enabled'] = want
+        save_config(self.cfg)
+        if not want and getattr(self, '_dev_preview', None) is not None:
+            self._dev_preview_stop()
+        if self.tray is not None:
+            try: self.tray.setContextMenu(self._tray_menu())
+            except Exception: pass
+
+    def _fill_dev_expression_menu(self, dev):
+        """開發者模式子菜單：列出目前角色的全部表情（選後循環播放 3 次）。"""
+        ip_key = getattr(self._shift, 'current', None) or self.cfg.get('character_ip', 'axi')
+        items = devpreview.catalog(ip_key)
+        if not items:
+            dev.addAction('此角色尚無表情清單').setEnabled(False)
+            return
+        dev.addSeparator()
+        sub = dev.addMenu('表情檢查（選後循環播放 3 次）')
+        cur = self._dev_preview['key'] if getattr(self, '_dev_preview', None) is not None else None
+        for it in items:
+            a = sub.addAction(it['label'])
+            a.setCheckable(True); a.setChecked(it['key'] == cur)
+            a.triggered.connect(partial(self._dev_preview_start, it['key']))
+        sub.addSeparator()
+        stop = sub.addAction('停止預覽')
+        stop.setEnabled(cur is not None)
+        stop.triggered.connect(lambda checked=False: self._dev_preview_stop())
+        sub.addSeparator()
+        sub.addAction('播放中鍵盤／滑鼠操作不會打斷，方便比對與截圖').setEnabled(False)
+
+    def _dev_preview_start(self, key, *_):
+        """開始播放一個表情：循環 3 次（每次展示 → 短暫休息），期間忽略鍵鼠。"""
+        if not self._dev_mode_enabled():
+            return
+        if getattr(self._shift, 'start', None) is not None:
+            return
+        ip_key = getattr(self._shift, 'current', None) or self.cfg.get('character_ip', 'axi')
+        st = devpreview.start_state(ip_key, key, time.monotonic())
+        if st is None:
+            return
+        if getattr(self, '_dev_preview', None) is not None:
+            self._dev_preview_stop(cleanup=True, redraw=False)
+        self._dev_preview = st
+        self._dev_preview_cleanup()           # 先清掉殘留的強制狀態與表情 cue
+        st['t0'] = time.monotonic()
+        st['total'] = float(st['cycle']) * int(st['loops'])
+        self._dev_preview_suspend_input()
+        self._dev_preview_apply(st, st['t0'], devpreview.phase_at(st, st['t0']))
+        self._dev_tip('表情預覽：%s（1/%d）' % (st['label'], st['loops']))
+        self.update()
+
+    def _dev_preview_suspend_input(self):
+        """預覽開始：清空字母方塊、凍結即時輸入狀態、消耗已累積按鍵脈衝。"""
+        try: self.tiles.clear()
+        except Exception: pass
+        self.frame_data = None
+        self._typing_active = False
+        self._mouse_active = False
+        self.tongue_until = 0.0; self.tongue_t = 0.0
+        self.hand_press = {'left': 0.0, 'right': 0.0}
+        self.finger_press = {'left': [0.0] * 4, 'right': [0.0] * 4}
+        self._hand_channels = {s: ha.HandChannel(s) for s in ('left', 'right')}
+        self._hand_was_active = {}
+        self._type_targets = {}
+        self.current = 'idle'
+        self._delete_pose = None
+        self.sign_state = 'hidden'
+        self.music_t = 0.0
+        self._ai_voice_level = 0.0
+        self.idle_action = 'rest'
+        self._idle_gaze = (0.0, 0.0)
+        self._loonbao_idle_info = None
+        self._loonbao_idle_elapsed = 0.0
+        self._axi_idle_info = None
+        self._voice_status = ''
+        self._loon_action = None; self._loon_action_until = 0.0
+        self._loon_spoken_text = ''; self._loon_spoken_at = 0.0
+        self._loon_heard_text = ''; self._loon_heard_at = 0.0
+        self._loon_reply_text = ''; self._loon_reply_at = 0.0
+        self._notice = ''; self._notice_until = 0.0
+        self._alarms = None
+        self._task_event = None
+        try: self._loonbao_idle.reset(time.monotonic())
+        except Exception: pass
+        try: self._idle_cycle.reset(time.monotonic())
+        except Exception: pass
+        try:
+            frame = self.monitor.frame()
+            if frame and frame.get('pulses'):
+                self.last_pulse_id = max(self.last_pulse_id, max(
+                    int(p.get('id', 0)) for p in frame['pulses']))
+        except Exception:
+            pass
+
+    def _dev_preview_cleanup(self):
+        """把預覽借用／強制的屬性全部還原成正常待機（不影響額外設定）。"""
+        self.loonbao_expr = None
+        self._dev_expr_neutral = False
+        self._loonbao_force_dizzy = False
+        self._loonbao_force_dizzy_phase = 0.0
+        self._loonbao_force_dizzy_raise = 1.0
+        self._loonbao_dizzy_state = {}
+        self._loonbao_sleep_state = {}
+        self._loonbao_wake_state = {'t0': None}
+        self._loonbao_doze_active = False
+        self.dozing = False
+        self.doze_start = None
+        self.body_bob = 0.0
+        self.mood = None
+        self.mood_until = 0.0
+        self.eye_mode = 'normal'
+        self._blinking = False
+        self.blink_until = 0.0
+        self.current = 'idle'
+
+    def _dev_preview_stop(self, cleanup=True, redraw=True):
+        if getattr(self, '_dev_preview', None) is None:
+            return
+        self._dev_preview = None
+        if cleanup:
+            self._dev_preview_cleanup()
+            self._dev_tip(None)
+            try:
+                frame = self.monitor.frame()
+                if frame and frame.get('pulses'):
+                    self.last_pulse_id = max(self.last_pulse_id, max(
+                        int(p.get('id', 0)) for p in frame['pulses']))
+            except Exception:
+                pass
+        if redraw:
+            self.update()
+
+    def _dev_tip(self, text):
+        if self.tray is None:
+            return
+        try:
+            self.tray.setToolTip((VERSION_LABEL + ' · ' + text) if text else VERSION_LABEL)
+        except Exception:
+            pass
+
+    def _tick_dev_preview(self, now_epoch=None):
+        """預覽幀：只推進表情時間軸並套用覆寫（不跑輸入／語音／工作／待機計時器）。"""
+        st = getattr(self, '_dev_preview', None)
+        if st is None:
+            return False
+        mono = time.monotonic()
+        ph = devpreview.phase_at(st, mono)
+        if ph['done']:
+            self._dev_preview_stop()       # 3 次循環播完：還原正常待機
+            return True
+        self._dev_preview_apply(st, mono, ph)
+        self._dev_tip('表情預覽：%s（%d/%d）' % (st['label'], ph['loop'] + 1, st['loops']))
+        self.update()
+        return True
+
+    def _dev_preview_apply(self, st, now, ph):
+        """把某一幀的表情覆寫套到桌寵屬性（龍寶：表情層／暈頭／打瞌睡／甦醒；阿蜥：眼型情緒）。"""
+        showing = bool(ph['showing']); t = float(ph['t']); loop = int(ph['loop'])
+        new_show = bool(showing and loop != int(st.get('_last_show_loop', -1)))
+        if new_show:
+            st['_last_show_loop'] = loop
+        if st.get('ip') == 'loonbao':
+            fr = devpreview.loonbao_frame(st, showing, t, new_show, now)
+            self.loonbao_expr = fr.get('expr')
+            self._dev_expr_neutral = bool(fr.get('neutral'))
+            self._loonbao_force_dizzy = bool(fr.get('force_dizzy'))
+            if fr.get('force_dizzy'):
+                self._loonbao_force_dizzy_raise = float(fr.get('raise', 1.0))
+                self._loonbao_force_dizzy_phase = float(fr.get('phase', 0.0))
+            doze = bool(fr.get('dozing'))
+            if doze and new_show:
+                self._loonbao_sleep_state = {'t0': now, 'nods': int(fr.get('nods', 2))}
+            self.dozing = doze
+            if fr.get('wake_restart'):
+                self._loonbao_wake_state = {'t0': now}
+                self._loonbao_doze_active = False
+            # 讓 _scene_params 走純待機底層（雙手休息、不打字／不控鼠／不舉牌／不聽音樂）
+            self.current = 'idle'; self._typing_active = False; self._mouse_active = False
+            self.sign_state = 'hidden'; self.music_t = 0.0; self._ai_voice_level = 0.0
+            self.idle_action = 'rest'; self._loonbao_idle_info = None
+            self._loonbao_idle_elapsed = 0.0
+            self.hand_press = {'left': 0.0, 'right': 0.0}; self._type_targets = {}
+        else:
+            fr = devpreview.axi_frame(st, showing)
+            self.eye_mode = fr.get('eye_mode', 'normal')
+            self.mood = fr.get('mood')
+            if self.mood:
+                if new_show or not (time.time() < float(getattr(self, 'mood_until', 0.0) or 0.0)):
+                    hold = max(1.0, float((self.cfg.get('emotion') or {}).get('hold_seconds', 6.0)))
+                    self.mood_until = time.time() + hold
+            else:
+                self.mood_until = 0.0
+            dz = bool(fr.get('dozing'))
+            self.dozing = dz
+            if dz:
+                if new_show or getattr(self, 'doze_start', None) is None:
+                    self.doze_start = time.time()
+                self.body_bob = 1.0 + 1.1 * math.sin(time.time() * 1.35)
+            else:
+                self.doze_start = None
+                self.body_bob = 0.0
+            self._typing_active = False; self._mouse_active = False
+            self.current = 'idle'
+            self.sign_state = 'hidden'; self._delete_pose = None
+            self.tongue_until = 0.0; self.tongue_t = 0.0
+            try: self._update_hand_targets('idle', None, now)
+            except Exception: pass
 
     def zoom(self, factor):
         self.scale = max(0.3, min(3.0, self.scale * factor))
