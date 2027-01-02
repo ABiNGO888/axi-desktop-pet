@@ -359,6 +359,8 @@ class IdleSceneTests(unittest.TestCase):
         self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_hug', 'eyes_open', 'mouth_neutral'))
         ex = resolve(self._idle_pet('look', 1.5, now), now)
         self.assertEqual(ex['scene'], 'idle_look')
+        ex = resolve(self._idle_pet('curious', 1.5, now), now)
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_curious', 'eyes_open', 'mouth_wink_tongue'))
         ex = resolve(self._idle_pet('whistle', 1.5, now), now)
         self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('idle_whistle', 'eyes_sleep', 'mouth_whistle'))
         ex = resolve(self._idle_pet('think', 1.5, now), now)
@@ -865,7 +867,7 @@ class IdleSceneTests(unittest.TestCase):
         main_src = (ROOT / 'main.py').read_text(encoding='utf-8')
         self.assertIn('from loonbao_idle import LoonbaoIdleCycle', main_src)
         self.assertIn('self._loonbao_idle=LoonbaoIdleCycle(', main_src)
-        self.assertIn('self._loonbao_idle.step(mono,eligible,self.sign_state!="hidden")', main_src)
+        self.assertIn('self._loonbao_idle.step(mono,eligible and not music_busy,self.sign_state!="hidden")', main_src)
         self.assertIn('self._loonbao_idle_info=self._loonbao_idle.state(mono)', main_src)
         ip_src = (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8')
         self.assertIn('_draw_crossed_arms(', ip_src)
@@ -874,9 +876,13 @@ class IdleSceneTests(unittest.TestCase):
         cfg = json.loads((ROOT / 'config.json').read_text(encoding='utf-8'))
         lc = cfg['idle_actions']['loonbao']
         self.assertTrue(lc['enabled'])
-        self.assertEqual(set(lc['actions']), {'hug', 'look', 'whistle', 'think', 'sleep'})
+        # r29: 'curious' (Axi's look-around) joined the shared bag; older configs
+        # are migrated at load time by loonbao_idle.ensure_shared_actions.
+        self.assertEqual(set(lc['actions']) - {'curious'}, {'hug', 'look', 'whistle', 'think', 'sleep'})
+        self.assertIn('curious', lidle.ensure_shared_actions(lc)['actions'])
         self.assertEqual(lc['enter_key'], 'Enter')
         self.assertEqual(len(lc['type_keys']), 6)
+        self.assertIn('ensure_shared_actions', main_src)
 
 
 if __name__ == '__main__':

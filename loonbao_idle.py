@@ -1,13 +1,23 @@
 # -*- coding: utf-8 -*-
-"""Loonbao-only idle choreography (pure logic, no Qt / no file I/O).
+"""Shared idle-action choreography used by every IP (pure logic, no Qt / no file I/O).
 
-Actions are chosen randomly during idle:
-  hug     — arms folded / hugging chest (arms_crossed layer), eyes glance around
+One action bag for all characters — 阿蜥 (Axi) and 龍寶 (Loonbao) run the exact
+same timelines so every capability/action exists on every IP:
+
+  hug     — arms folded / hugging chest, eyes glance around
   look    — eyes & tiny sway observe left then right
+  curious — tongue tip poking out while glancing left then right (Axi idle tongue /
+            Loonbao tongue-out mouth layer)
   whistle — eyes closed, puckered "3"-shaped mouth pulsing, music notes float up
   think   — folded arms + confused face -> lightbulb pops -> focused typing on
             real keys -> presses Enter -> back to rest
-  sleep   — existing dozing (kept from the shared Axi idle behaviour)
+  sleep   — dozing (kept from the shared Axi idle behaviour)
+
+Each IP renders these with its own art (Axi: procedural eyes/mouth + skinned
+noodle arms; Loonbao: layered expression/arms_crossed art), but the timing,
+gaze paths, mouth pulse, bulb pop and typing pulses all come from ``state_for``
+below so the rules can never drift apart.  Loonbao also adds its own extra
+dizzy-hug test hook in loonbao_ip; it is not part of the idle bag.
 
 ``state_for`` is deterministic for a given (action, elapsed, cfg) so the
 renderer, expression director and unit tests can all share one timeline.
@@ -23,9 +33,10 @@ DEFAULT_CONFIG = {
     'enabled': True,
     'wait_seconds': (9.0, 17.0),
     'sleep_seconds': (12.0, 22.0),
-    'actions': ('hug', 'look', 'whistle', 'think', 'sleep'),
+    'actions': ('hug', 'look', 'curious', 'whistle', 'think', 'sleep'),
     'hug_seconds': 4.8,
     'look_seconds': 5.0,
+    'curious_seconds': 6.4,
     'whistle_seconds': 5.0,
     'ponder_seconds': 3.0,
     'idea_seconds': 0.95,
@@ -36,8 +47,24 @@ DEFAULT_CONFIG = {
     'enter_key': 'Enter',
 }
 
-IDLE_ACTIONS = ('hug', 'look', 'whistle', 'think')
+IDLE_ACTIONS = ('hug', 'look', 'curious', 'whistle', 'think')
 KNOWN_ACTIONS = IDLE_ACTIONS + ('sleep',)
+
+
+def ensure_shared_actions(cfg):
+    """Migrate an older saved config (main.py load path only): add actions that
+    were introduced later (curious) so both IPs always run the same action bag.
+    Partial test configs passed straight to LoonbaoIdleCycle are left untouched."""
+    if not isinstance(cfg, dict):
+        return cfg
+    acts = cfg.get('actions')
+    if not isinstance(acts, (list, tuple)) or not acts:
+        return cfg
+    if 'curious' in [str(a) for a in acts]:
+        return cfg
+    cfg = dict(cfg)
+    cfg['actions'] = [str(a) for a in acts] + ['curious']
+    return cfg
 
 
 def _merge_cfg(cfg=None):
@@ -79,6 +106,8 @@ def action_duration(action, cfg=None):
         return max(0.5, _f(c['hug_seconds'], 4.8))
     if action == 'look':
         return max(0.5, _f(c['look_seconds'], 5.0))
+    if action == 'curious':
+        return max(0.5, _f(c['curious_seconds'], 6.4))
     if action == 'whistle':
         return max(0.5, _f(c['whistle_seconds'], 5.0))
     if action == 'think':
@@ -117,6 +146,10 @@ _LOOK_GAZE = ((0.0, 0.0, 0.0), (0.12, -0.85, -0.05), (0.32, -0.85, -0.05),
 _HUG_GAZE = ((0.0, 0.0, 0.0), (0.10, -0.55, -0.03), (0.30, -0.55, -0.03),
              (0.45, 0.60, -0.05), (0.68, 0.60, -0.05), (0.88, 0.0, 0.0),
              (1.0, 0.0, 0.0))
+# Same left/right glance path as Axi's original IdleCycle.gaze() curious sweep.
+_CURIOUS_GAZE = ((0.0, 0.0, 0.0), (0.15, -0.85, -0.08), (0.33, -0.85, -0.08),
+                 (0.50, 0.85, -0.12), (0.69, 0.85, -0.12), (0.85, -0.28, 0.04),
+                 (1.0, 0.0, 0.0))
 
 
 def _key_half(code):
@@ -233,6 +266,14 @@ def state_for(action, elapsed, cfg=None):
             'action': 'look', 'phase': 'look', 'elapsed': elapsed,
             'duration': dur, 'phase_elapsed': elapsed, 'phase_duration': dur,
             'gaze': _lerp_keys(_LOOK_GAZE, elapsed / dur),
+            'crossed_w': 0.0, 'mouth_scale': 1.0, 'bulb': None, 'typing': None,
+        }
+    if action == 'curious':
+        dur = action_duration('curious', c)
+        return {
+            'action': 'curious', 'phase': 'curious', 'elapsed': elapsed,
+            'duration': dur, 'phase_elapsed': elapsed, 'phase_duration': dur,
+            'gaze': _lerp_keys(_CURIOUS_GAZE, elapsed / dur),
             'crossed_w': 0.0, 'mouth_scale': 1.0, 'bulb': None, 'typing': None,
         }
     if action == 'hug':
@@ -376,5 +417,5 @@ class LoonbaoIdleCycle:
 
 
 __all__ = ['DEFAULT_CONFIG', 'IDLE_ACTIONS', 'KNOWN_ACTIONS', 'LoonbaoIdleCycle',
-           'action_duration', 'think_total', 'typing_events', 'typing_pose',
-           'state_for', 'gaze_for']
+           'ensure_shared_actions', 'action_duration', 'think_total',
+           'typing_events', 'typing_pose', 'state_for', 'gaze_for']

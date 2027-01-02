@@ -339,7 +339,7 @@ def run_checks():
     p = DummyPet(); p._mouse_active = True
     ex = _resolve(p, now); check('情景：控鼠 → 專注中性', ex['scene'] == 'mouse' and ex['eyes'] == 'eyes_open', ex['scene'])
     p = DummyPet(); p.music_t = 0.8
-    ex = _resolve(p, now, music=0.8); check('情景：音樂 → 開心/歡呼 + 閃光', ex['scene'] == 'music' and ex['eyes'] == 'eyes_happy' and ex['fx'] == 'sparkle', ex['mood'])
+    ex = _resolve(p, now, music=0.8); check('情景：音樂 → 開心 + 閃光（陶醉閉眼走 eye_blink_until）', ex['scene'] == 'music' and ex['mood'] == 'happy' and ex['eyes'] == 'eyes_open' and ex['fx'] == 'sparkle' and ex['sway_amp'] == 0.0, ex['mood'])
     p = DummyPet(); p.sign_state = 'hold'; p._task_event = {'status': 'completed', 'verify_agent': 'WorkBuddy'}
     ex = _resolve(p, now); check('情景：任務驗證 → 星星眼 + 閃光', ex['scene'] == 'verify' and ex['eyes'] == 'eyes_star' and ex['fx'] == 'sparkle', ex['scene'])
     p = DummyPet(); p.sign_state = 'hold'; p._task_event = {'status': 'failed'}

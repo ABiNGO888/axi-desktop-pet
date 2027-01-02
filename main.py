@@ -47,6 +47,7 @@ import auto_update
 from datetime import datetime
 from idle_animation import IdleCycle, curious_wrist
 from loonbao_idle import LoonbaoIdleCycle
+import loonbao_idle as lidle
 from speech_mouth import MouthMotion, deform as deform_speech_mouth
 from pet_interaction import WakeGate, VoiceSession, caption_content
 from local_wake import LocalWake, MODEL_NAME
@@ -58,7 +59,7 @@ from functools import partial
 import hand_animation as ha
 from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
-from loonbao_ip import render_loonbao
+from loonbao_ip import render_loonbao, _draw_note_glyph as draw_note_glyph
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
@@ -146,6 +147,23 @@ def _force_startup_voice_wake(cfg):
         return False
     wake["enabled"] = True
     return True
+
+
+# 思考待機燈泡：直接重用龍寶的同一顆燈泡素材（裁到燈泡 bbox），兩個 IP 共用。
+_IDEA_BULB_PIX = {"loaded": False, "pm": None}
+
+
+def _idea_bulb_pixmap():
+    if _IDEA_BULB_PIX["loaded"]:
+        return _IDEA_BULB_PIX["pm"]
+    _IDEA_BULB_PIX["loaded"] = True
+    path = os.path.join(BASE_DIR, "assets", "ips", "loonbao", "expr", "idea_bulb.png")
+    pm = QPixmap(path)
+    if not pm.isNull():
+        # bbox x916-1155 y256-493（1536 畫布），裁成 240x238 的緊緻燈泡圖
+        pm = pm.copy(916, 256, 240, 238)
+    _IDEA_BULB_PIX["pm"] = None if pm.isNull() else pm
+    return _IDEA_BULB_PIX["pm"]
 
 
 class PetWindow(QWidget):
@@ -477,8 +495,17 @@ class PetWindow(QWidget):
         self._task_event=None;self._task_text="";self._task_sub=None;self._task_head=None;self._task_frames={};self._task_spoken=set();self._task_hold_at=None;self._task_voice=False
         self._last_sign=None  # shared across all IPs: last board content for voice recall
         ic=self.cfg.get("idle_actions",{})
-        self._idle_cycle=IdleCycle(ic.get("wait_seconds",[12.,25.]),ic.get("sleep_seconds",[12.,22.]),ic.get("look_seconds",5.6),curious=ic.get("curious_seconds",6.4),allow_curious=ic.get("curious_enabled",True))
         lc=ic.get("loonbao",{})
+        # 舊版設定檔的 actions 清單還沒有 'curious'（阿蜥的張望，現在兩 IP 共用）：自動補上
+        if isinstance(lc,dict):
+            lc=lidle.ensure_shared_actions(lc)
+        # Shared idle-action bag: Axi runs the SAME hug / whistle / think actions
+        # as Loonbao, driven by the same shared timing block (idle_actions.loonbao
+        # is the one rule table read by both IPs — state_for/action_duration).
+        self._axi_idle_params=dict(lc) if isinstance(lc,dict) else {}
+        ax_extra=tuple(a for a in ic.get("extra_actions",["hug","whistle","think"]) if a in lidle.IDLE_ACTIONS)
+        self._axi_idle_info=None
+        self._idle_cycle=IdleCycle(ic.get("wait_seconds",[12.,25.]),ic.get("sleep_seconds",[12.,22.]),ic.get("look_seconds",5.6),curious=ic.get("curious_seconds",6.4),allow_curious=ic.get("curious_enabled",True),extra=ax_extra,durations={a:lidle.action_duration(a,self._axi_idle_params) for a in ax_extra})
         self._loonbao_idle=LoonbaoIdleCycle(lc if isinstance(lc,dict) else {})
         self._loonbao_idle_cfg=self._loonbao_idle.cfg
         self._loonbao_idle_info=None
@@ -646,6 +673,18 @@ class PetWindow(QWidget):
                     if p.get("code","") not in mouse_codes and ha.canonical(p.get("code","")) not in mouse_codes]
         all_held={_visual_key(c) for c in frame.get("keys",())
                   if c not in mouse_codes and ha.canonical(c) not in mouse_codes}
+        # 思考待機（與龍寶同規則）：type 階段用共用打字脈衝在真鍵盤上單手打鍵；
+        # 抱胸：雙手收到胸前交叉（crossed_w 由 _tick_idle_actions 的共用時間軸給）。
+        think_tp=None; hug_w=0.0
+        if state=="idle":
+            ai=self._axi_idle_info if isinstance(getattr(self,"_axi_idle_info",None),dict) else None
+            act=str(getattr(self,"idle_action","rest") or "rest")
+            if act=="think" and ai and ai.get("phase")=="type" and not self._tongue_visible():
+                tp=ai.get("typing")
+                if isinstance(tp,dict) and any((tp.get(s) or {}).get("active") for s in ("left","right")):
+                    think_tp=tp
+            elif act=="hug" and ai and ai.get("action")=="hug":
+                hug_w=max(0.0,min(1.0,float(ai.get("crossed_w") or 0.0)))
         for side in ("left","right"):
             sign=-1 if side=="left" else 1; idx=0 if side=="left" else 1
             shoulder=self._arm_body_anchor(side,"shoulder_uv"); rx,ry=self._arm_body_anchor(side,"rest_uv")
@@ -686,6 +725,14 @@ class PetWindow(QWidget):
                     hold=max(float(rc.get("hands_release_s",.23)),0.55)
                 code=channel.select(events,held,now,hold)
             kp=self._key_pos(code) if code else None
+            think_press=None
+            if think_tp is not None:
+                ti=think_tp.get(side) or {}
+                if ti.get("active"):
+                    code=str(ti.get("code") or "KeyJ"); kp=self._key_pos(code)
+                    think_press=float(ti.get("press") or 0.0)
+                else:
+                    code=None; kp=None
             active=kp is not None; fp=self.finger_press[side]
             previous=self.__dict__.setdefault("_hand_was_active",{})
             entering=active and not previous.get(side,False)
@@ -707,8 +754,10 @@ class PetWindow(QWidget):
                 pos=self.hand_pos[side]; dist=math.hypot(pos["x"]*w-tx,pos["y"]*h-ty) if pos else float("inf")
                 if dist<1.8*self.scale:
                     wanted[fi]=1.
-                    if fp[fi]>.70: channels[side].contact(now)
+                    if fp[fi]>.70 and think_press is None: channels[side].contact(now)
                 for i,t in enumerate(wanted): fp[i]+=(t-fp[i])*rig.ease(42. if t>fp[i] else 22.,dt)
+                if think_press is not None:
+                    fp[fi]=think_press  # 思考打字：指尖按壓完全跟共用 typing_pose 脈衝
                 tx,ty=ha.contact_wrist(meta,fi,fp[fi],shoulder,target,side,kx,hs,bend,angles.get(side,0.))
             else:
                 pose=getattr(self,"_rest_pose",0); phase=now*1.1+idx*2.0
@@ -716,6 +765,15 @@ class PetWindow(QWidget):
                 tx=rx-sign*(1.2 if pose==3 else .35)*self.scale; ty=ry-lift+math.sin(phase)*.55*self.scale
                 if self.dozing: ty=ry-.8*self.scale
                 angle=sign*(-12. if pose!=3 else -17.)
+                if hug_w>0.01:
+                    # 抱胸：左右手越過中線收到對側胸口（阿蜥無交叉臂素材，用可彎曲的
+                    # 原畫手臂直接擺出來；角度/位置可調，進出由 crossed_w 平滑）
+                    ic_=self.cfg.get("idle_actions",{})
+                    hv=(ic_.get("hug_uv") or {}).get(side) or ([0.560,0.725] if side=="left" else [0.355,0.745])
+                    hang=(ic_.get("hug_arm_angle_deg") or {}).get(side)
+                    hang=float(hang if hang is not None else (62.0 if side=="left" else -62.0))
+                    tx=tx+(hv[0]*w-tx)*hug_w; ty=ty+(hv[1]*h-ty)*hug_w
+                    angle=angle+(hang-angle)*hug_w
                 wanted=[.10*(.5+.5*math.sin(now*.8+i*1.9+idx*2.1)) for i in range(4)]
                 for i,t in enumerate(wanted): fp[i]=t
             target={"x":tx/w,"y":ty/h}; self.hand_target[side]=target
@@ -1052,6 +1110,16 @@ class PetWindow(QWidget):
         elif self.idle_action in ("look","curious"):
             self.eye_mode = "normal"
             self.dozing = False
+        elif self.idle_action == "whistle":
+            # 吹口哨（與龍寶同規則）：全程閉眼，口型改畫共用「3」字嘴
+            self.eye_mode = "normal"
+            self.dozing = False
+            self.eye_blink_until = max(self.eye_blink_until, now + 0.12)
+        elif self.idle_action in ("hug","think"):
+            # 抱胸：一般眼神；思考：打字階段認真斜眼（同龍寶 think 的 focus）
+            th = self._axi_idle_info if isinstance(getattr(self,"_axi_idle_info",None),dict) else {}
+            self.eye_mode = "focus" if (self.idle_action == "think" and th.get("phase") == "type") else "normal"
+            self.dozing = False
         elif now < self.lid_until:
             self.eye_mode = "lid"
             self.dozing = False
@@ -1120,6 +1188,8 @@ class PetWindow(QWidget):
             tyaw = 0.0
         if self.idle_action in ("look","curious"):
             tyaw=0.0 if self.idle_action=="curious" else self._idle_gaze[0]
+        elif self.idle_action in ("hug","whistle","think"):
+            tyaw=0.0 if self.idle_action=="whistle" else self._idle_gaze[0]
         elif self.sign_state!="hidden":
             tyaw=0.0
         if self.music_t > 0.0:
@@ -1212,6 +1282,13 @@ class PetWindow(QWidget):
             amp = float(mc.get("sway_px", 7.0)) / max(.01, self.person_scale)
             dx += self.music_t * math.sin(self.music_phase) * amp
             dy += self.music_t * (1.0 - math.cos(self.music_phase * 2.0)) * amp * 0.16
+        if self.idle_action == "whistle" and self.current == "idle":
+            info = getattr(self, "_axi_idle_info", None)
+            if isinstance(info, dict) and info.get("action") == "whistle":
+                t = float(info.get("elapsed") or 0.0); dur = max(0.5, float(info.get("duration") or 5.0))
+                env = rig.smoothstep(max(0.0, min(1.0, t / 0.32))) * rig.smoothstep(max(0.0, min(1.0, (dur - t) / 0.32)))
+                sway = float(self.cfg.get("idle_actions", {}).get("whistle_sway_px", 2.0))
+                dx += math.sin(t * 3.2) * sway * env / max(.01, self.person_scale)
         return dx, dy
 
     def _lean_transform(self):
@@ -1311,6 +1388,12 @@ class PetWindow(QWidget):
                 and self._tongue_visible()
                 and lc.get("use_nomouth_when_tongue", False)):
             pm = self.head_nomouth_pm
+        whistling = (self.idle_action == "whistle" and self.head_nomouth_pm is not None
+                     and not self.head_nomouth_pm.isNull())
+        if whistling:
+            # 吹口哨（與龍寶共用同一套「3」字嘴規則）：換無嘴頭圖，口型改由
+            # 共享 animation_rig.whistle_three_points 程序繪製。
+            pm = self.head_nomouth_pm
         if pm is None or pm.isNull():
             return
         yaw = self.head_yaw
@@ -1327,23 +1410,18 @@ class PetWindow(QWidget):
         if self.music_t > 0.0:
             mc = self.cfg.get("music_dance", {})
             # 真实上下点头：顶边和底边同移（整头平移，不变形），避免脖子破面。
+            # 節拍點頭公式在 animation_rig.music_nod_wave（阿蜥／龍寶共用同一條規則）。
             amp = float(mc.get("nod_px", 9.0)) * max(.1, self.scale)
-            if mc.get("beat_sync", True) and self.beat_tracker:
-                since = time.monotonic() - self.nod_hit_at
-                if since <= 2.6:
-                    # 拍点驱动：快速低头、缓慢回位，全程不抬头（避免仰头破面）。
-                    dur = min(0.38, max(0.16, self.nod_beat_interval * 0.55))
-                    u = min(1.0, max(0.0, since / dur))
-                    wave = math.sin(math.pi * u) * amp
-                else:
-                    # 纯音乐无鼓点：退回固定周期，仍然只低头。
-                    wave = max(0.0, math.sin(self.music_nod_phase)) * amp
-            else:
-                nod = math.sin(self.music_nod_phase)
-                up_ratio = float(mc.get("nod_up_ratio", 1.0))
-                wave = nod * amp * (up_ratio if nod < 0 else 1.0)
-            top += self.music_t * wave
-            bot += self.music_t * wave
+            wave = rig.music_nod_wave(
+                time.monotonic(), music_t=self.music_t,
+                beat_sync=bool(mc.get("beat_sync", True)),
+                beat_tracker=bool(self.beat_tracker),
+                nod_hit_at=float(self.nod_hit_at),
+                nod_beat_interval=float(self.nod_beat_interval),
+                nod_phase=float(self.music_nod_phase), nod_px=amp,
+                nod_up_ratio=float(mc.get("nod_up_ratio", 1.0)), px_scale=1.0)
+            top += wave
+            bot += wave
         src_q = QPolygonF([QPointF(0, 0), QPointF(w0, 0), QPointF(w0, h0), QPointF(0, h0)])
         dst_q = QPolygonF([QPointF(cx_t - w0 * sx / 2 + t, top),
                            QPointF(cx_t + w0 * sx / 2 - t, top),
@@ -1367,6 +1445,31 @@ class PetWindow(QWidget):
             p.drawImage(QPointF(0,0),self._rig_image(deform_speech_mouth(src,opening,self._speech_mouth.phase)))
         else:
             p.drawPixmap(0, 0, pm)
+        if whistling:
+            self._draw_whistle_mouth(p, w0, h0)
+        p.restore()
+
+    def _draw_whistle_mouth(self, p, w0, h0):
+        """吹口哨的「3」字嘴：与龍寶共用 animation_rig.whistle_three_points 曲线。"""
+        info = getattr(self, "_axi_idle_info", None)
+        if self.idle_action != "whistle" or not isinstance(info, dict):
+            return
+        ic = self.cfg.get("idle_actions", {})
+        uv = ic.get("whistle_mouth_uv", [0.4165, 0.333])
+        scale = float(ic.get("whistle_mouth_scale", 1.25)) * float(info.get("mouth_scale") or 1.0)
+        pts = rig.whistle_three_points(uv[0] * w0, uv[1] * h0, scale, samples_per_seg=20)
+        if len(pts) < 2:
+            return
+        path = QPainterPath(QPointF(pts[0][0], pts[0][1]))
+        for x, y in pts[1:]:
+            path.lineTo(QPointF(x, y))
+        pen = QPen(QColor(ic.get("whistle_ink", self.cfg.get("arms", {}).get("edge", "#2E3827"))))
+        pen.setWidthF(float(ic.get("whistle_stroke", 9.0)) * scale)
+        pen.setCapStyle(Qt.RoundCap); pen.setJoinStyle(Qt.RoundJoin)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(pen); p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
         p.restore()
 
     def _draw_tail(self, p):
@@ -1700,6 +1803,9 @@ class PetWindow(QWidget):
             self._draw_zzz(p)
             self._draw_music_note(p)
             self._draw_mood_symbol(p)
+            self._draw_whistle_note(p)
+            self._draw_think_question(p)
+            self._draw_idea_bulb(p)
             p.restore()
 
         if stage=="all":
@@ -2183,7 +2289,7 @@ class PetWindow(QWidget):
         p.restore()
 
     def _curious_amount(self):
-        if (self.idle_action not in ("curious","rest") or self.current!="idle" or self.sign_state!="hidden"
+        if (self.idle_action not in ("curious","rest","whistle","think") or self.current!="idle" or self.sign_state!="hidden"
                 or self._chat_focus() or self.drag_pos is not None or self._head_press is not None
                 or self.settings.get("paused",False) or self._tongue_visible()
                 or self._speech_mouth.opening>=.025):
@@ -2722,7 +2828,7 @@ class PetWindow(QWidget):
         else:
             reach = min(ec.get("gaze_max", 0.8), dist / max(1.0, bh * 1.1))
             tx, ty = vx / dist * reach, vy / dist * reach
-        if self.idle_action in ("look","curious"):
+        if self.idle_action in ("look","curious","hug","whistle","think"):
             tx,ty=self._idle_gaze
         elif self.sign_state!="hidden":
             tx,ty=0.,0.
@@ -3399,19 +3505,22 @@ class PetWindow(QWidget):
         eligible=(self.current=="idle" and self.drag_pos is None and self._head_press is None
                   and not self._chat_focus() and not self._queued_wake and not getattr(self,"_ai_open",False)
                   and not self.settings.get("paused",False) and getattr(self,"_delete_pose",None) is None and getattr(getattr(self,"_shift",None),"start",None) is None)
+        # 聽音樂時暫停全部待機小動作（兩個 IP 同一規則）：只聽歌搖擺點頭，不打瞌睡、不抱胸、不吹口哨。
+        music_busy=bool(getattr(self,"music_active",False)) or float(getattr(self,"music_t",0.0))>0.02
         allow_sign=bool(self._sign_texture) and self.cfg.get("sign",{}).get("auto_idle",True)
         cur_ip=getattr(getattr(self,"_shift",None),"current","axi")
         use_loon=(cur_ip=="loonbao" and getattr(self,"_loonbao_idle",None) is not None
                   and bool(self._loonbao_idle.cfg.get("enabled",True)))
         if use_loon:
-            # Loonbao has its own bag: hug / look / whistle / think / sleep.
+            # Loonbao has its own bag: hug / look / curious / whistle / think / sleep.
             self._idle_cycle.step(mono,False,True,False)  # park Axi's cycle
-            act=self._loonbao_idle.step(mono,eligible,self.sign_state!="hidden")
-            if act in ("hug","look","whistle","think","sleep"):
+            self._axi_idle_info=None
+            act=self._loonbao_idle.step(mono,eligible and not music_busy,self.sign_state!="hidden")
+            if act in lidle.KNOWN_ACTIONS:
                 self.idle_action=act
             else:
                 self.idle_action="rest"
-            if self.idle_action in ("hug","look","whistle","think"):
+            if self.idle_action in lidle.IDLE_ACTIONS:
                 self._loonbao_idle_info=self._loonbao_idle.state(mono)
             else:
                 self._loonbao_idle_info=None
@@ -3427,13 +3536,29 @@ class PetWindow(QWidget):
             self._loonbao_idle.step(mono,False,True)  # park Loonbao's cycle
             self._loonbao_idle_info=None
             self._loonbao_idle_elapsed=0.0
-        self.idle_action=self._idle_cycle.step(mono,eligible,self.sign_state!="hidden",allow_sign)
+        self.idle_action=self._idle_cycle.step(mono,eligible and not music_busy,self.sign_state!="hidden",allow_sign)
         if self.idle_action=="sign":
             self._trigger_sign_test()
             self.idle_action="rest"
-        self._idle_gaze=self._idle_cycle.gaze(mono)
+        # IdleCycle 到期那一拍會回傳舊 mode 但 start=None：新待機動作直接視為結束，
+        # 避免抱胸/思考手臂用 elapsed=0 瞬間彈回。
+        if self.idle_action in ("hug","whistle","think") and self._idle_cycle.start is None:
+            self.idle_action="rest"
+        self._axi_idle_info=None
+        if self.idle_action in ("hug","whistle","think"):
+            # 與龍寶共用 loonbao_idle.state_for 的同一條時間軸（gaze/口型脈衝/燈泡/打字）。
+            st=self._idle_cycle.start
+            elapsed=max(0.0,mono-st) if st is not None else 0.0
+            info=lidle.state_for(self.idle_action,elapsed,self._axi_idle_params)
+            self._axi_idle_info=info
+            self._idle_gaze=info.get("gaze") or (0.,0.)
+        else:
+            self._idle_gaze=self._idle_cycle.gaze(mono)
         self._curious_weight=self._idle_cycle.curious_weight(mono)
-        target=float(eligible and self.sign_state=="hidden" and self.idle_action=="rest" and self.cfg.get("idle_actions",{}).get("prefer_folded_hands",True))
+        thinking_arms=bool(self.idle_action=="think" and isinstance(self._axi_idle_info,dict)
+                           and self._axi_idle_info.get("phase")=="type")
+        folded_ok=self.idle_action in ("rest","whistle","think") and not thinking_arms
+        target=float(eligible and self.sign_state=="hidden" and folded_ok and self.cfg.get("idle_actions",{}).get("prefer_folded_hands",True))
         self._rest_arm_weight=target  # no typing/rest crossfade
 
     def _draw_music_note(self, p):
@@ -3474,6 +3599,102 @@ class PetWindow(QWidget):
         p.setFont(small)
         p.drawText(QRectF(x + size * 0.75, y - size * 1.9, size * 1.5, size * 1.4),
                    Qt.AlignCenter, "♪")
+        p.restore()
+
+    def _draw_whistle_note(self, p):
+        """吹口哨音符：与龍寶 whistle 同节奏（0.50s 周期、3 颗循环、由嘴侧上飘、淡入淡出）。"""
+        info = getattr(self, "_axi_idle_info", None)
+        if self.idle_action != "whistle" or not isinstance(info, dict):
+            return
+        t = float(info.get("elapsed") or 0.0); dur = max(0.5, float(info.get("duration") or 5.0))
+        env = rig.smoothstep(max(0.0, min(1.0, t / 0.32))) * rig.smoothstep(max(0.0, min(1.0, (dur - t) / 0.32)))
+        if env <= 0.01:
+            return
+        w = self._content_width(); h = self.body_h or self.height()
+        ox, oy, _ = self._head_map(w * 0.485, h * 0.335)
+        p.save(); p.setRenderHint(QPainter.Antialiasing, True)
+        for i in range(3):
+            ph = (t * 0.50 + i / 3.0) % 1.0
+            if ph > 0.94:
+                continue
+            fade = min(1.0, math.sin(math.pi * min(1.0, ph / 0.92)) * 1.25) * 0.95 * env
+            if fade <= 0.01:
+                continue
+            # 與龍寶 whistle 共用同一支手繪音符 loonbao_ip._draw_note_glyph（不依賴系統字型）
+            gx = ox + w * 0.17 + ph * w * 0.20 + w * 0.012 * math.sin(ph * 7.0 + i * 2.1)
+            gy = oy - ph * h * 0.32 + h * 0.012 * math.sin(ph * 5.0 + i * 1.7)
+            size = max(18.0, h * 0.115 * (0.86 + 0.30 * ph))
+            p.save(); p.translate(gx, gy); p.rotate(-6.0 + 5.0 * math.sin(ph * 5.0 + i))
+            draw_note_glyph(p, 0.0, 0.0, size, max(0.0, min(1.0, fade)), double=(i == 1))
+            p.restore()
+        p.restore()
+
+    def _draw_idea_bulb(self, p):
+        """思考灯泡：与龍寶共用同一颗素材与 animation_rig.idea_bulb_anim 弹入/回稳/淡出曲线。"""
+        info = getattr(self, "_axi_idle_info", None)
+        if self.idle_action != "think" or not isinstance(info, dict):
+            return
+        bulb = info.get("bulb")
+        if not isinstance(bulb, dict):
+            return
+        pm = _idea_bulb_pixmap()
+        if pm is None:
+            return
+        age = float(bulb.get("age", 0.0)); life = float(bulb.get("life", 1.5))
+        alpha, sc = rig.idea_bulb_anim(age, life)
+        if alpha <= 0.01:
+            return
+        w = self._content_width(); h = self.body_h or self.height()
+        bx, by, _ = self._head_map(w * 0.86, h * 0.02)
+        wx, wy = self._scale_pt_win(bx, by)
+        char_h = self.body_h * max(0.1, self.person_scale)
+        size = max(26.0, char_h * 0.205)
+        bob = char_h * 0.03 * math.sin(age * 4.6)
+        cx = wx + size * 0.30; cy = wy - size * 0.35 + bob
+        p.save(); p.setTransform(QTransform(), False)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.translate(cx, cy); p.rotate(3.0 * math.sin(age * 3.0)); p.scale(sc, sc)
+        p.setOpacity(max(0.0, min(1.0, alpha)))
+        p.drawPixmap(QRectF(-size / 2, -size / 2, size, size), pm, QRectF(pm.rect()))
+        p.restore()
+
+    def _draw_think_question(self, p):
+        """思考困惑：頭頂右側浮現「?」（對應龍寶 think ponder 階段的 question 特效）。"""
+        info = getattr(self, "_axi_idle_info", None)
+        if self.idle_action != "think" or not isinstance(info, dict):
+            return
+        if info.get("phase") != "ponder":
+            return
+        t = float(info.get("elapsed") or 0.0)
+        p_dur = max(0.5, float(info.get("phase_duration") or 3.0))
+        if t < 0.30:
+            return
+        a = min(1.0, (t - 0.30) / 0.25) * min(1.0, max(0.0, (p_dur - t) / 0.22))
+        if a <= 0.01:
+            return
+        w = self._content_width(); h = self.body_h or self.height()
+        bx, by, _ = self._head_map(w * 0.86, h * 0.02)
+        wx, wy = self._scale_pt_win(bx, by)
+        char_h = self.body_h * max(0.1, self.person_scale)
+        size = max(20.0, char_h * 0.17)
+        bob = math.sin(t * 4.2) * char_h * 0.025
+        cx = wx + size * 0.42; cy = wy - size * 0.10 + bob
+        ink = QColor(self.cfg.get("arms", {}).get("edge", "#2E3827"))
+        p.save(); p.setTransform(QTransform(), False)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setOpacity(max(0.0, min(1.0, a)))
+        # 手繪向量「?」：不依賴系統字型（離屏/不同系統都畫得出來）
+        pen = QPen(ink); pen.setWidthF(max(2.2, size * 0.15))
+        pen.setCapStyle(Qt.RoundCap); pen.setJoinStyle(Qt.RoundJoin)
+        r = size * 0.26; ox, oy = cx, cy - size * 0.26
+        rect = QRectF(ox - r, oy - r, 2 * r, 2 * r)
+        path = QPainterPath(); path.arcMoveTo(rect, 150.0)
+        path.arcTo(rect, 150.0, -215.0)
+        path.lineTo(cx, cy + size * 0.16)
+        p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawPath(path)
+        p.setPen(Qt.NoPen); p.setBrush(ink)
+        p.drawEllipse(QPointF(cx, cy + size * 0.36), size * 0.075, size * 0.075)
         p.restore()
 
     def _draw_angry_puff(self, p, x, y, angle_deg, size, fill, line, alpha):

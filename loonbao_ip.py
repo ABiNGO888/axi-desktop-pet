@@ -556,16 +556,30 @@ def _draw_note_glyph(p: QPainter, x: float, y: float, s: float, alpha: float,
 def _draw_notes(pet, p: QPainter, st: dict, now: float, P: dict):
     music = P['music']
     deep = P['sleep_deep']
-    if music > 0.05 and not P['dozing']:
-        p.save()
-        p.setPen(QPen(QColor('#c47b16')))
-        f = QFont('Arial')
-        f.setBold(True)
-        f.setPixelSize(max(10, int(round(P['h'] * 0.038))))
-        p.setFont(f)
-        p.drawText(QPointF(st['right_x'] - 15.0,
-                           st['top_y'] + 18.0 + math.sin(now * 3.1) * 3.0), '♪')
-        p.restore()
+    # 聽音樂的音符（與阿蜥同一套規則）：main._tick_music 每 note_interval 開一次
+    # music_note_until = now + note_hold；音符自頭頂右側上浮、淡入淡出，隨 music_phase 擺動。
+    if music > 0.01 and not P['dozing']:
+        try:
+            left = float(getattr(pet, 'music_note_until', 0.0) or 0.0) - time.time()
+        except Exception:
+            left = 0.0
+        if left > 0.0:
+            cfg = pet.cfg.get('music_dance', {}) if isinstance(getattr(pet, 'cfg', None), dict) else {}
+            hold = max(0.4, float(cfg.get('note_hold', 2.4)))
+            age = hold - left
+            fade = min(1.0, age / 0.35) * min(1.0, left / 0.55) * music
+            if fade > 0.01:
+                char_h = float(st.get('char_h', 199.0))
+                m_phase = float(getattr(pet, 'music_phase', 0.0) or 0.0)
+                lift = min(1.0, age / 0.5) * char_h * 0.10
+                x = st['right_x'] - char_h * 0.03 + math.sin(m_phase * 0.75) * char_h * 0.028
+                y = st['top_y'] + char_h * 0.055 - lift
+                s = char_h * 0.16
+                p.save()
+                p.translate(x, y)
+                p.rotate(-8.0 + 6.0 * math.sin(m_phase * 1.2))
+                _draw_note_glyph(p, 0.0, 0.0, s, min(1.0, fade) * 0.95, double=True)
+                p.restore()
     # Idle whistle: three hand-drawn notes drift up-right from the pursed mouth.
     info = P.get('idle_info')
     if isinstance(info, dict) and info.get('action') == 'whistle':
@@ -2374,12 +2388,29 @@ def _scene_params(pet, st: dict, now: float):
     # No vertical bobbing/floating: Loonbao sits planted on the floor.
     bob = 0.0
     sway_deg = 0.0
+    # 聽音樂（與阿蜥共用同一套規則 animation_rig.music_sway_degrees /
+    # music_nod_wave）：身體左右搖擺＋節拍點頭；振幅按顯示身高比例換算；
+    # 龍寶坐在地上，搖擺換算成繞腳底支點的小角度旋轉（頭部位移與阿蜥一致）。
+    music_nod = 0.0
     if music > 0.04 and not dozing:
-        sway_deg += math.sin(now * 3.1) * 1.5 * music
+        mc = pet.cfg.get('music_dance', {}) if isinstance(getattr(pet, 'cfg', None), dict) else {}
+        char_h = float(st.get('char_h', 199.0))
+        radius = max(40.0, st['ground_y'] - st['eye_mid'][1])
+        m_phase = float(getattr(pet, 'music_phase', 0.0) or 0.0)
+        sway_deg += rig.music_sway_degrees(float(mc.get('sway_px', 7.0)), char_h, radius, m_phase) * music
+        nod_amp = float(mc.get('nod_px', 9.0)) * char_h / float(rig.AXI_REF_BODY_H)
+        music_nod = rig.music_nod_wave(
+            now, music_t=music,
+            beat_sync=bool(mc.get('beat_sync', True)),
+            beat_tracker=bool(getattr(pet, 'beat_tracker', None)),
+            nod_hit_at=float(getattr(pet, 'nod_hit_at', -999.0) or -999.0),
+            nod_beat_interval=float(getattr(pet, 'nod_beat_interval', 0.68) or 0.68),
+            nod_phase=float(getattr(pet, 'music_nod_phase', 0.0) or 0.0),
+            nod_px=nod_amp, nod_up_ratio=float(mc.get('nod_up_ratio', 1.0)), px_scale=1.0)
 
     # Sleep progression (dozing only): half-lid -> hold 1.5s -> close -> deep.
     sleep_t, sleep_deep = _sleep_state(pet, now, dozing)
-    nod_px = _doze_nod(st, sleep_t, sleep_deep, _sleep_nods(pet)) if dozing else 0.0
+    nod_px = (_doze_nod(st, sleep_t, sleep_deep, _sleep_nods(pet)) if dozing else 0.0) + music_nod
     if dozing:
         sway_deg += _SLEEP_TILT_DEG * sleep_deep
 
@@ -2453,7 +2484,8 @@ def _scene_params(pet, st: dict, now: float):
     P['nod_px'] = nod_px
     # Round 23: doze nods move the WHOLE head (band 1016 -> 1060); the dizzy
     # bob keeps its legacy r13 band so that animation is untouched.
-    P['nod_band'] = ((_DOZE_NOD_RIGID_SRC_Y, _DOZE_NOD_FIXED_SRC_Y) if dozing
+    # 聽音樂的節拍點頭同樣整顆頭一起上下（與打瞌睡同一條整頭帶，不能只動半張臉）。
+    P['nod_band'] = ((_DOZE_NOD_RIGID_SRC_Y, _DOZE_NOD_FIXED_SRC_Y) if (dozing or (music_nod > 0.01 and dizzy_w <= 0.01))
                      else (_DIZZY_NOD_RIGID_SRC_Y, _DIZZY_NOD_FIXED_SRC_Y))
     # Exit fades dw 1->0; fold it into raise so the same keyframe rig lowers
     # the paws smoothly back to rest instead of freezing then popping.

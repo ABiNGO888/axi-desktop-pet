@@ -57,6 +57,7 @@ TEXT_MOODS = {
     'whistle': ('eyes_sleep', 'mouth_whistle', None, 0.75),
     'idea': ('eyes_surprised', 'mouth_laugh', None, 0.55),
     'focus': ('eyes_angry', 'mouth_neutral', None, 0.0),
+    'curious': ('eyes_open', 'mouth_wink_tongue', None, 0.4),
 }
 
 MOOD_PRIORITY = ('angry', 'sad', 'surprised', 'confused', 'dazed', 'sleepy',
@@ -628,10 +629,12 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
                     'talk': False, 'mood_intensity': info['intensity']}
 
     # 7) listening to music
+    # 聽音樂（與阿蜥同規則）：身體搖擺＋節拍點頭＋陶醉閉眼節律＋音符全部由
+    # loonbao_ip / animation_rig 的共享規則驅動；表情場景本身不再額外搖擺
+    # （sway=0，避免和共享搖擺疊加），只保留開心的臉與一點閃光。
     if music > 0.04:
-        strong = music > 0.55
-        return {'scene': 'music', 'mood': 'cheer' if strong else 'happy', 'fx': 'sparkle',
-                'fx_power': 0.45 + 0.45 * music, 'sway': 0.6, 'sway_rate': 3.1,
+        return {'scene': 'music', 'mood': 'happy', 'fx': 'sparkle',
+                'fx_power': 0.35 + 0.35 * music, 'sway': 0.0, 'sway_rate': 3.1,
                 'ttl': None, 'label': 'music', 'talk': False}
 
     # 8) delete / crumple pose → determined face
@@ -653,10 +656,10 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
                 'fx_power': 0.0, 'sway': 0.0, 'sway_rate': 2.0,
                 'ttl': None, 'label': 'mouse', 'talk': False}
 
-    # 10) Loonbao-only idle choreography (hug / look / whistle / think).
+    # 10) shared idle choreography (hug / look / curious / whistle / think).
     # Handled after real typing/mouse scenes so real user input always wins.
     idle_info = getattr(pet, '_loonbao_idle_info', None)
-    if isinstance(idle_info, dict) and idle_info.get('action') in ('hug', 'look',
+    if isinstance(idle_info, dict) and idle_info.get('action') in ('hug', 'look', 'curious',
                                                                    'whistle', 'think'):
         ia = idle_info.get('action')
         if ia == 'hug':
@@ -667,6 +670,11 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
             return {'scene': 'idle_look', 'mood': 'neutral', 'fx': None,
                     'fx_power': 0.0, 'sway': 0.28, 'sway_rate': 1.8,
                     'ttl': None, 'label': 'idle:look', 'talk': False}
+        if ia == 'curious':
+            # 阿蜥的發呆張望（伸舌＋左右瞟）——龍寶用同一條 gaze 路徑＋吐舌嘴型。
+            return {'scene': 'idle_curious', 'mood': 'curious', 'fx': None,
+                    'fx_power': 0.0, 'sway': 0.4, 'sway_rate': 2.2,
+                    'ttl': None, 'label': 'idle:curious', 'talk': False}
         if ia == 'whistle':
             return {'scene': 'idle_whistle', 'mood': 'whistle', 'fx': None,
                     'fx_power': 0.0, 'sway': 0.75, 'sway_rate': 3.2,
@@ -775,6 +783,12 @@ def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
     # Quick blink only on the open eye; expressive eyes keep their shape.
     if eyes == 'eyes_open' and lid > 0.62:
         eyes = 'eyes_sleep'
+
+    # 聽音樂（與阿蜥同規則）：陶醉時閉眼（eyes_sleep）、睜開時圓眼；
+    # 閉眼節律由 main._tick_music 的 eye_blink_until（time.time 紀元秒）驅動。
+    if pick.get('scene') == 'music' and music > 0.04:
+        blink_until = float(getattr(pet, 'eye_blink_until', 0.0) or 0.0)
+        eyes = 'eyes_sleep' if time.time() < blink_until else 'eyes_open'
 
     # Eye-layer motion (around eye midpoint; never deforms the head/cheek).
     eye_scale = 1.0

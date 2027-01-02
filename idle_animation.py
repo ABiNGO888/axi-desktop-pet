@@ -3,8 +3,12 @@ import random
 from sign_animation import smooth
 
 class IdleCycle:
-    def __init__(self, wait=(12.,25.), sleep=(12.,22.), look=5.6, rng=None, curious=6.4, allow_curious=True):
+    def __init__(self, wait=(12.,25.), sleep=(12.,22.), look=5.6, rng=None, curious=6.4, allow_curious=True,
+                 extra=None, durations=None):
         self.wait=wait;self.sleep=sleep;self.look=look;self.curious=curious;self.allow_curious=allow_curious;self.rng=rng or random.Random()
+        # extra: shared idle actions from loonbao_idle (hug / whistle / think) so
+        # Axi runs the exact same action bag as Loonbao. durations maps action -> s.
+        self.extra=tuple(extra or ());self.durations=dict(durations or {})
         self.mode='rest';self.start=None;self.deadline=None;self.bag=[];self.last=None
     def reset(self, now):
         self.mode='rest';self.start=None;self.deadline=now+self.rng.uniform(*self.wait)
@@ -20,12 +24,13 @@ class IdleCycle:
         if self.deadline is None:self.reset(now)
         if now<self.deadline:return self.mode
         if self.mode!='rest':self.reset(now);return self.mode
-        available=['sleep','look']+(['curious'] if self.allow_curious else [])+(['sign'] if allow_sign else [])
+        available=['sleep','look']+(['curious'] if self.allow_curious else [])+(['sign'] if allow_sign else [])+list(self.extra)
         self.mode=self.choose(available)
         self.start=now
         if self.mode=='sleep':self.deadline=now+self.rng.uniform(*self.sleep)
         elif self.mode=='look':self.deadline=now+self.look
         elif self.mode=='curious':self.deadline=now+self.curious
+        elif self.mode in self.extra:self.deadline=now+float(self.durations.get(self.mode,5.0))
         else:self.reset(now);return 'sign'
         return self.mode
     def gaze(self, now):

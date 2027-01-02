@@ -444,6 +444,96 @@ def sleep_z_layout(head, window, scale, elapsed, cfg):
 
 
 # ---------------------------------------------------------------------------
+# Shared "listening to music" groove rules (all IPs share these formulas)
+# ---------------------------------------------------------------------------
+# Axi's displayed character height at the default window: body_h 304 * person_scale 0.6.
+# Every IP converts Axi's window-px groove amplitudes by its own displayed height
+# so both characters rock by the same visual proportion.
+AXI_REF_CHAR_H = 182.4
+# Axi body source height that config "nod_px" is expressed against (nod offset
+# in Axi = nod_px * body_h / AXI_REF_BODY_H); Loonbao reuses the same ratio.
+AXI_REF_BODY_H = 304.0
+
+
+def music_px_scale(char_h, ref_char_h=AXI_REF_CHAR_H):
+    """Amplitude scale: Axi window px -> another IP's window px (by displayed height)."""
+    try:
+        return max(0.05, float(char_h)) / max(1.0, float(ref_char_h))
+    except Exception:
+        return 1.0
+
+
+def music_sway_degrees(sway_px, char_h, radius_px, phase, ref_char_h=AXI_REF_CHAR_H):
+    """Body sway angle (deg) equal to Axi's lateral head travel for the same phase.
+
+    Axi translates the body by ``sway_px * sin(music_phase)`` window px.
+    Loonbao sits planted on the floor and rotates around its ground pivot, so
+    the same lateral displacement at head height is converted to a rotation.
+    """
+    eff = float(sway_px) * music_px_scale(char_h, ref_char_h)
+    r = max(1.0, float(radius_px))
+    amp = math.degrees(math.asin(max(-0.9, min(0.9, eff / r))))
+    return math.sin(float(phase)) * amp
+
+
+def music_nod_wave(mono, *, music_t, beat_sync, beat_tracker, nod_hit_at,
+                   nod_beat_interval, nod_phase, nod_px, nod_up_ratio=1.0,
+                   px_scale=1.0):
+    """Beat-driven head nod offset (px) — the exact rule Axi's head uses.
+
+    Beat: fast dip + slow return over 0.55 * beat interval (never above rest).
+    No beat: fixed-period nod (fallback nod_seconds); up_ratio controls the
+    optional upward half when beat_sync is disabled.
+    """
+    mt = float(music_t or 0.0)
+    if mt <= 0.0:
+        return 0.0
+    amp = float(nod_px) * max(0.1, float(px_scale))
+    if beat_sync and beat_tracker:
+        since = float(mono) - float(nod_hit_at if nod_hit_at is not None else -99.0)
+        if since <= 2.6:
+            dur = min(0.38, max(0.16, float(nod_beat_interval or 0.0) * 0.55))
+            u = min(1.0, max(0.0, since / dur))
+            wave = math.sin(math.pi * u) * amp
+        else:
+            wave = max(0.0, math.sin(float(nod_phase))) * amp
+    else:
+        nod = math.sin(float(nod_phase))
+        up_ratio = float(nod_up_ratio)
+        wave = nod * amp * (up_ratio if nod < 0 else 1.0)
+    return mt * wave
+
+
+def idea_bulb_anim(age, life):
+    """Shared think-idea lightbulb envelope -> (alpha, scale)."""
+    try:
+        age = float(age)
+        life = float(life)
+    except Exception:
+        return 0.0, 1.0
+    if age < 0.0 or age > life:
+        return 0.0, 1.0
+    if age < 0.13:
+        u = max(0.0, age) / 0.13
+        alpha = min(1.0, u * 1.4)
+        sc = 0.45 + 0.55 * smoothstep(u)
+    elif age < 0.26:
+        u = (age - 0.13) / 0.13
+        alpha = 1.0
+        sc = 1.0 + 0.16 * math.sin(math.pi * u)
+    elif age < 0.44:
+        u = (age - 0.26) / 0.18
+        alpha = 1.0
+        sc = 1.0 + 0.035 * (1.0 - smoothstep(u))
+    else:
+        alpha = 1.0
+        sc = 1.0 + 0.016 * math.sin(age * 6.2)
+    if age > life - 0.32:
+        alpha *= max(0.0, min(1.0, (life - age) / 0.32))
+    return max(0.0, min(1.0, alpha)), sc
+
+
+# ---------------------------------------------------------------------------
 # Shared whistle mouth spec: a clean handwritten "3" digit (all IPs share this)
 # ---------------------------------------------------------------------------
 

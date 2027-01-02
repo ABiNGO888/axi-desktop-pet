@@ -7,6 +7,7 @@ import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parent
@@ -246,11 +247,19 @@ class ExpressionDirectorTests(unittest.TestCase):
         self.assertEqual((ex['scene'], ex['eyes'], ex['mouth'], ex['fx']),
                          ('wake_query', 'eyes_happy', 'mouth_laugh', 'sparkle'))
         self.assertEqual(ex['mood'], 'happy')
-        # music weak/strong
+        # music: shared listening rule — open eyes while awake, closed 'sleep'
+        # eyes during main._tick_music's eye_blink_until window; no extra scene sway.
         ex = resolve(base_pet(now), now, music=0.2)
-        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('music', 'eyes_happy', 'mouth_laugh'))
+        self.assertEqual((ex['scene'], ex['eyes'], ex['mouth']), ('music', 'eyes_open', 'mouth_laugh'))
+        self.assertEqual(ex['sway_amp'], 0.0)
         ex = resolve(base_pet(now), now, music=0.8)
-        self.assertEqual((ex['scene'], ex['mood'], ex['fx']), ('music', 'cheer', 'sparkle'))
+        self.assertEqual((ex['scene'], ex['mood'], ex['fx']), ('music', 'happy', 'sparkle'))
+        self.assertEqual(ex['eyes'], 'eyes_open')
+        with patch.object(lbe.time, 'time', return_value=1000.0):
+            p = base_pet(now)
+            p.eye_blink_until = 1001.0
+            ex = resolve(p, now, music=0.5)
+            self.assertEqual((ex['scene'], ex['eyes']), ('music', 'eyes_sleep'))
         # delete pose
         p = base_pet(now, _delete_pose={'wrist': (0.65, 0.65), 'paper_visible': True})
         ex = resolve(p, now)
