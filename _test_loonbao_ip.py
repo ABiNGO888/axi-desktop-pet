@@ -1446,7 +1446,8 @@ class LoonbaoTests(unittest.TestCase):
             K_src = ((left + u * kw - dx) / s, (top + v * kh - dy) / s)
             S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
             style = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
-            arr, (x0, y0), b = tpl[side].render(S_src, K_src, side, press=0.0, style=style)
+            arr, (x0, y0), b = tpl[side].render(S_src, K_src, side, press=0.0, style=style,
+                                               finger_deg=0.0)
             h_im, w_im = arr.shape[:2]
             self.assertEqual(arr.shape[2], 4)
             S = np.asarray(b['S'], dtype=np.float64)
@@ -1502,6 +1503,140 @@ class LoonbaoTests(unittest.TestCase):
             self.assertTrue(cap_lab, (side, key, 'cap missing'))
             self.assertTrue(paw_lab, (side, key, 'paw missing'))
             self.assertTrue(cap_lab & paw_lab, (side, key, 'cap/arm/paw severed'))
+
+
+    def test_round39_typing_vertical_paw_ball_wrist_and_long_reach_on_top(self):
+        """Round 39（龍寶的手指是平的往下方向＋手變長時請保持圖層在上面）:
+
+        ① 打字爪不再跟著手臂弦線旋轉：指頭維持 rest 原畫的「平的往下」方向
+           （finger_deg == 0），只有袖管一條直線對準按鍵；彎折的手腕由 round-15
+           半圓球節（半徑＝手腕帶半寬、同墨邊）收口，袖管結束在手腕樞紐上
+           （cuff_overlap 0），任何伸長/角度袖線都與球節相切，不開 V 口、
+           不破面、指尖仍精準落在鍵心。
+        ② 伸長的手臂永遠畫在最上層：rest 0 < mouse 1 < 正在伸長的打字手 2，
+           長伸手跨過身體時不會被另一隻靜止手臂的圖層蓋住（破面）。"""
+        import inspect
+        import math
+        from unittest.mock import patch
+        import animation_rig as rig
+
+        # -- style flags ------------------------------------------------------
+        T = rig.TYPE_ARM_STYLE
+        self.assertTrue(T.get('force_finger_deg'), 'typing paw must keep finger_deg 0')
+        self.assertTrue(T.get('wrist_ball_joint'), 'bent wrist needs the ball-joint cap')
+        self.assertEqual(float(T.get('cuff_overlap_src', -1.0)), 0.0,
+                         'sleeve must end on the wrist pivot')
+        self.assertTrue(T.get('root_cap'))
+        self.assertFalse(rig.BONE_ARM_STYLE.get('wrist_ball_joint', False))
+        self.assertFalse(rig.BONE_ARM_STYLE.get('force_finger_deg', False))
+        M = rig.MOUSE_ARM_STYLE
+        self.assertFalse(M.get('wrist_ball_joint'))
+        self.assertFalse(M.get('force_finger_deg'))
+        self.assertEqual(float(M.get('cuff_overlap_src')), 6.0)
+        # -- templates built with the runtime style carry the ball cap -------
+        st = loonbao_ip._assets(315, 386, 255)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        for side in ('left', 'right'):
+            self.assertTrue(hasattr(tpl[side], 'ball_radius_src'), side)
+            self.assertAlmostEqual(float(tpl[side].ball_radius_src),
+                                   float(tpl[side].wrist_band_half_src), places=9)
+        # -- source contract --------------------------------------------------
+        rig_src = inspect.getsource(loonbao_ip._draw_rig_arm)
+        self.assertIn('_arm_mode_resolve(', rig_src)
+        self.assertIn('force_finger_deg', rig_src)
+        self.assertIn('finger_deg=type_fd', rig_src)
+        tpl_src = inspect.getsource(loonbao_ip._bone_arm_templates)
+        self.assertIn('style=rig.TYPE_ARM_STYLE', tpl_src)
+        front_src = inspect.getsource(loonbao_ip._render_front)
+        self.assertIn('_arm_draw_priority', front_src)
+        self.assertIn('arm_order', front_src)
+
+        # -- runtime: every one of the 60 keys -> vertical paw, straight sleeve,
+        #    exact tip (poke eased to the key, dt capped at 0.1s per frame) -----
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        kb = loonbao_ip._keyboard_prop_cfg()
+        kw = max(8, int(round(255 * float(kb.get('scale_w', 0.56)))))
+        kh = max(6, int(round(386 * float(kb.get('scale_h', 0.102)))))
+        kb_left = round(float(kb.get('x', 0.5)) * 255 - kw / 2.0)
+        kb_top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
+        pet = DummyPet()
+        pet._type_targets = {'left': {'active': False, 'target': None, 'code': None},
+                             'right': {'active': False, 'target': None, 'code': None}}
+        pet.hand_press = {'left': 0.0, 'right': 0.0}
+        P = {'typing_pose': True, 'mouse_w': 0.0, 'sway_deg': 0.0}
+        now = 500.0
+        n_checked = 0
+        for code, (u, v) in kb['key_centers'].items():
+            side = 'right' if u >= 0.5 else 'left'
+            other = 'left' if side == 'right' else 'right'
+            tx, ty = kb_left + u * kw, kb_top + v * kh
+            pet._type_targets[side] = {'active': True, 'target': (tx, ty), 'code': code}
+            pet._type_targets[other] = {'active': False, 'target': None, 'code': None}
+            pet.hand_press = {'left': 0.0, 'right': 0.0}
+            im = QImage(315, 386, QImage.Format_RGBA8888)
+            im.fill(0)
+            p = QPainter(im)
+            for _ in range(5):
+                now += 0.1
+                loonbao_ip._draw_rig_arm(pet, p, st, side, now, P)
+            p.end()
+            armst = pet.__dict__.get('_loonbao_arm_state', {}).get(side) or {}
+            br = armst.get('last_bone_rig')
+            self.assertTrue(br, (code, 'rig arm not drawn'))
+            self.assertEqual(br['mode'], 'type', code)
+            self.assertLess(abs(float(br['finger_deg'])), 1e-9, (code, br['finger_deg']))
+            self.assertLess(float(br['kappa_max']), 1e-9, code)
+            ksx, ksy = (tx - dx) / s, (ty - dy) / s     # key centre in src coords
+            self.assertLess(math.hypot(br['tip_actual'][0] - ksx, br['tip_actual'][1] - ksy), 0.6, code)
+            n_checked += 1
+        self.assertEqual(n_checked, 60)
+
+        # -- ② layer order: resting < mouse < stretching typing arm ----------
+        PF = {'typing_pose': True, 'mouse_w': 0.0, 'sway_deg': 0.0,
+              'music': 0.0, 'sleep_deep': 0.0, 'dozing': False, 'h': 386}
+        # long cross-body reach: LEFT hand to KeyC (right of the body centre) —
+        # the sleeve crosses the RESTING right arm's artwork.
+        uc, vc = kb['key_centers']['KeyC']
+        long_left = (kb_left + uc * kw, kb_top + vc * kh)
+        petL = DummyPet()
+        petL._type_targets = {'left': {'active': True, 'target': long_left, 'code': 'KeyC'},
+                              'right': {'active': False, 'target': None, 'code': None}}
+        petL.hand_press = {'left': 0.0, 'right': 0.0}
+        self.assertEqual(loonbao_ip._arm_draw_priority(petL, st, 'left', P), 2)
+        self.assertEqual(loonbao_ip._arm_draw_priority(petL, st, 'right', P), 0)
+        calls = []
+        with patch.object(loonbao_ip, '_draw_rig_arm',
+                          lambda pet_, p_, st_, side_, now_, P_: calls.append(side_)):
+            im = QImage(315, 386, QImage.Format_RGBA8888)
+            im.fill(0)
+            p = QPainter(im)
+            loonbao_ip._render_front(petL, p, st, PF, 600.0)
+            p.end()
+        # long LEFT reach is painted AFTER the resting right arm (on top)
+        self.assertEqual(calls, ['right', 'left'])
+        # a retracting poke (tp still set) keeps the top priority until rest
+        petR = DummyPet()
+        petR._type_targets = {'left': {'active': False, 'target': None, 'code': None},
+                              'right': {'active': False, 'target': None, 'code': None}}
+        petR.hand_press = {'left': 0.0, 'right': 0.0}
+        petR.__dict__['_loonbao_arm_state'] = {'left': {'tp': {'x': 0.0, 'y': 0.0, 'press': 0.0}}}
+        self.assertEqual(loonbao_ip._arm_draw_priority(petR, st, 'left', P), 2)
+        self.assertEqual(loonbao_ip._arm_draw_priority(petR, st, 'right', P), 0)
+        # mouse hand (priority 1) sits BELOW a stretching typing arm (priority 2)
+        petM = DummyPet()
+        petM._type_targets = {'left': {'active': True, 'target': long_left, 'code': 'KeyC'},
+                              'right': {'active': False, 'target': None, 'code': None}}
+        petM.hand_press = {'left': 0.0, 'right': 0.0}
+        PM = dict(PF, mouse_w=1.0, mouse_side='right', mouse_pt=(220.0, 330.0))
+        calls2 = []
+        with patch.object(loonbao_ip, '_draw_rig_arm',
+                          lambda pet_, p_, st_, side_, now_, P_: calls2.append(side_)):
+            im = QImage(315, 386, QImage.Format_RGBA8888)
+            im.fill(0)
+            p = QPainter(im)
+            loonbao_ip._render_front(petM, p, st, PM, 600.0)
+            p.end()
+        self.assertEqual(calls2, ['right', 'left'])
 
 
 if __name__ == '__main__':

@@ -1159,6 +1159,17 @@ TYPE_ARM_STYLE = {
     # (replaces the old root fade + silhouette clip + inner ink melt chain).
     'root_cap': True,
     'root_cap_ext_src': 22.0,
+    # Round 39 (手指是平的往下方向 / 手變長時保持圖層在上面): the typing paw no
+    # longer rotates with the arm chord.  The rigid paw keeps the REST artwork's
+    # orientation — fingers flat, pointing straight DOWN (finger_deg == 0) — while
+    # the ruler-straight sleeve still aims at the key.  The bent wrist is covered
+    # by the round-15 half-disk ball-joint cap (radius == wrist band half width,
+    # same ink rim) and the sleeve ends exactly on the wrist pivot (cuff_overlap
+    # 0) so its two outline lines stay tangent to the cap circle at ANY reach:
+    # no V notch / no gap / no broken face at the wrist even on the longest keys.
+    'force_finger_deg': True,
+    'wrist_ball_joint': True,
+    'cuff_overlap_src': 0.0,
 }
 
 

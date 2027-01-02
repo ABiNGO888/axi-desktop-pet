@@ -1335,7 +1335,8 @@ def _bone_arm_templates(meta: dict) -> dict:
             bx0, by0, bx1, by1 = tv['bbox']
             arr = np.array(full.crop((bx0, by0, bx1, by1)).convert('RGBA'))
             out[side] = rig.BoneArmTemplate(
-                arr, int(tv['wrist_row']), float(tv['wrist_center']))
+                arr, int(tv['wrist_row']), float(tv['wrist_center']),
+                style=rig.TYPE_ARM_STYLE)
         _BONE_ARM_TEMPLATES = out
     return _BONE_ARM_TEMPLATES
 
@@ -2102,38 +2103,16 @@ def _rest_arm_under_doze_head(st: dict, side: str, P: dict):
     return QImage(out.data, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied).copy()
 
 
-def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) -> None:
-    """One Loonbao arm pivoting at the shoulder.
+def _arm_mode_resolve(pet, st: dict, side: str, P: dict) -> dict:
+    """Round 39: one arm's mode/target resolution (typing poke / mouse / rest).
 
-    * Rest: original arm artwork drawn untouched (three fingers in front +
-      thumb tucked behind the palm).
-    * Mouse: body leans slightly from the waist (hips planted, head rigid);
-      the original four-finger hand is kept intact and laid on the moving mouse
-      top, only the plain sleeve tube adjusts length between shoulder and wrist.
-    * Typing: shared skeletal anchors + straight sleeve centreline
-      (animation_rig.BoneArmTemplate, TYPE_ARM_STYLE): fixed canonical shoulder
-      S from meta.skeleton, ONE ruler-straight sleeve S -> W_sleeve (手都不要弯曲),
-      wrist anchor W solved rigidly so the original paw fingertip lands on the
-      target keycap K, paw rotation solved so the cuff continues the arm (zero
-      wrist kink). One key -> one hand; mouse + typing -> mouse arm keeps working
-      while the other hand reaches any key. One tap = ONE poke: the paw darts to
-      the key and retracts to the rest fingertip (see the poke block below).
+    Shared by ``_draw_rig_arm`` (the painter) and ``_arm_draw_priority`` (the
+    round-39 draw-order sort) so both always agree on which arm is active.
     """
-    A = st['arms'][side]
-    scale = st['scale']
-    dx, dy = st['dx'], st['dy']
-    xf = P.get('xform') or _body_xform(st, P)
-    ang_body = _lean_angle(st, P)
     typing_pose = bool(P.get('typing_pose'))
     mouse_w = float(P.get('mouse_w', 0.0))
     mouse_side = P.get('mouse_side')
     mouse_pt = P.get('mouse_pt')
-    lean_dir = float(P.get('mouse_lean_dir', -1.0))
-
-    S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
-    rest_src = A['rest_tip_src']
-    rest_win = (dx + rest_src[0] * scale, dy + rest_src[1] * scale)
-
     mode = None
     target = None
     press = 0.0
@@ -2180,14 +2159,76 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         _cap = float(rig.TYPE_ARM_STYLE.get('max_reach_src', 0.0) or 0.0)
         if _cap > 0.0:
             _s0 = rig.skeleton_arm(st['meta'], side)['shoulder']
-            _kx = (float(target[0]) - dx) / scale
-            _ky = (float(target[1]) - dy) / scale
+            _kx = (float(target[0]) - float(st['dx'])) / float(st['scale'])
+            _ky = (float(target[1]) - float(st['dy'])) / float(st['scale'])
             if math.hypot(_kx - float(_s0[0]), _ky - float(_s0[1])) > _cap:
                 mode = None
                 target = None
                 type_code = None
                 idle_tinfo = None
                 press = 0.0
+    return {'mode': mode, 'target': target, 'press': press,
+            'code': type_code, 'idle': idle_tinfo}
+
+
+def _arm_draw_priority(pet, st: dict, side: str, P: dict) -> int:
+    """Round 39 (手變長時請保持圖層在上面，不然會破面): arm layer order.
+
+    resting arm = 0, mouse arm = 1, stretching typing arm = 2.  The active
+    reaching arm is always painted AFTER the resting arm, so a long poke that
+    crosses the body is never tucked under the other (resting) arm's artwork.
+    A retracting poke (``tp`` still set) keeps priority 2 until it reaches rest.
+    """
+    r = _arm_mode_resolve(pet, st, side, P)
+    if r['mode'] == 'type':
+        return 2
+    states = pet.__dict__.get('_loonbao_arm_state') or {}
+    state = states.get(side)
+    if isinstance(state, dict) and isinstance(state.get('tp'), dict):
+        return 2
+    if r['mode'] == 'mouse':
+        return 1
+    return 0
+
+
+def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) -> None:
+    """One Loonbao arm pivoting at the shoulder.
+
+    * Rest: original arm artwork drawn untouched (three fingers in front +
+      thumb tucked behind the palm).
+    * Mouse: body leans slightly from the waist (hips planted, head rigid);
+      the original four-finger hand is kept intact and laid on the moving mouse
+      top, only the plain sleeve tube adjusts length between shoulder and wrist.
+    * Typing: shared skeletal anchors + straight sleeve centreline
+      (animation_rig.BoneArmTemplate, TYPE_ARM_STYLE): fixed canonical shoulder
+      S from meta.skeleton, ONE ruler-straight sleeve S -> W_sleeve (手都不要弯曲),
+      wrist anchor W solved rigidly so the original paw fingertip lands on the
+      target keycap K, paw rotation solved so the cuff continues the arm (zero
+      wrist kink). One key -> one hand; mouse + typing -> mouse arm keeps working
+      while the other hand reaches any key. One tap = ONE poke: the paw darts to
+      the key and retracts to the rest fingertip (see the poke block below).
+    """
+    A = st['arms'][side]
+    scale = st['scale']
+    dx, dy = st['dx'], st['dy']
+    xf = P.get('xform') or _body_xform(st, P)
+    ang_body = _lean_angle(st, P)
+    typing_pose = bool(P.get('typing_pose'))
+    mouse_w = float(P.get('mouse_w', 0.0))
+    mouse_side = P.get('mouse_side')
+    mouse_pt = P.get('mouse_pt')
+    lean_dir = float(P.get('mouse_lean_dir', -1.0))
+
+    S = (dx + A['shoulder_src'][0] * scale, dy + A['shoulder_src'][1] * scale)
+    rest_src = A['rest_tip_src']
+    rest_win = (dx + rest_src[0] * scale, dy + rest_src[1] * scale)
+
+    _res = _arm_mode_resolve(pet, st, side, P)
+    mode = _res['mode']
+    target = _res['target']
+    press = _res['press']
+    type_code = _res['code']
+    idle_tinfo = _res['idle']
 
     p.save()
     # Arms follow body lean/tilt but never the doze nod: only the head nods.
@@ -2285,8 +2326,10 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     # Typing: straight-sleeve skeletal rig (animation_rig.BoneArmTemplate).
     # Fixed canonical shoulder S (meta.skeleton), ONE ruler-straight sleeve
     # S -> W_sleeve (手都不要弯曲, kappa == 0), rigid original paw scaled 0.88 whose
-    # fingertip lands on target keycap K. Paw rotation is solved so the cuff axis
-    # continues the straight arm (zero wrist kink); fingers aim at the key.
+    # fingertip lands on target keycap K.  Round 39 (手指是平的往下方向): the paw
+    # keeps the rest artwork's flat downward orientation (finger_deg == 0.0) at
+    # every key; only the sleeve aims at the key and the bent wrist is closed by
+    # the ball-joint cap (no wrist kink / no broken face at any reach length).
     if K_local_override is not None:
         K_local = K_local_override
     else:
@@ -2295,8 +2338,9 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
     tpl = _bone_arm_templates(st['meta'])[side]
     out_style = _arm_out_style(st, rig.TYPE_ARM_STYLE, side)
+    type_fd = 0.0 if out_style.get('force_finger_deg') else None
     arr_u8, (x0, y0), bones = tpl.render(S_src, K_src, side, press=press,
-                                         style=out_style)
+                                         style=out_style, finger_deg=type_fd)
     finger_win = _window_finger_deg_for_local(xf_arm, bones['finger_deg'])
     h_im, w_im = arr_u8.shape[:2]
     # Round 14 (胳肢窩線條收一些): the topmost rig arm is drawn alone — the
@@ -3214,6 +3258,12 @@ def _render_front(pet, p: QPainter, st: dict, P: dict, now: float):
     if signing or P.get('dozing'):
         cw = 0.0
         dw = 0.0
+    # Round 39 (手變長時請保持圖層在上面，不然會破面): paint the resting arm
+    # first, then the mouse arm, then the stretching typing arm LAST so a long
+    # reach across the body is never tucked under the other arm's artwork.
+    arm_order = sorted(('left', 'right'),
+                       key=lambda s: (_arm_draw_priority(pet, st, s, P),
+                                      0 if s == 'left' else 1))
     if dw > 0.005:
         # The skinned hold-head arms are the one and only arm layer while
         # dizzy (no old-arm crossfade -> no double outlines / tearing).
@@ -3225,14 +3275,14 @@ def _render_front(pet, p: QPainter, st: dict, P: dict, now: float):
         if cw < 0.995:
             p.save()
             p.setOpacity(max(0.0, 1.0 - cw))
-            for side in ('left', 'right'):
+            for side in arm_order:
                 if side == 'right' and signing:
                     continue
                 _draw_rig_arm(pet, p, st, side, now, P)
             p.restore()
         _draw_crossed_arms(p, st, cw, P)
     else:
-        for side in ('left', 'right'):
+        for side in arm_order:
             if side == 'right' and signing:
                 continue
             _draw_rig_arm(pet, p, st, side, now, P)

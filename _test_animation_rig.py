@@ -104,7 +104,10 @@ tpl_type, tpl_hug = {}, {}
 for side in ('left', 'right'):
     tv = meta_lb['arms'][side]['variants']['type']
     arr = np.array(Image.open(loon_dir / tv['file']).convert('RGBA').crop(tuple(tv['bbox'])))
-    tpl_type[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']))
+    # Round 39: built with the runtime TYPE style — the template carries the
+    # half-disk ball-joint wrist cap (finger_deg 0 vertical paws need it).
+    tpl_type[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']),
+                                         style=rig.TYPE_ARM_STYLE)
     # Round 37: the hold-head arm uses its own hand-drawn hug paw (`hug_rig`
     # variant, explicit tip_src) — same fallback rule as loonbao_ip._hug_arm_templates.
     hv = meta_lb['arms'][side]['variants'].get('hug_rig') or tv
@@ -124,14 +127,16 @@ for side in ('left', 'right'):
     S0 = r.skeleton_arm(meta_lb, side)['shoulder']
     prev_len = None
     for K in keys_probe[side]:
-        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE)
+        # Round 39: runtime contract = fingers flat down (finger_deg 0.0).
+        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE, finger_deg=0.0)
         assert np.allclose(b['S'], S0, atol=1e-4), (side, b['S'], S0)
         assert abs(b['hand_scale_effective'] - r.BONE_ARM_STYLE['hand_scale']) < 1e-9
         assert np.hypot(b['tip_actual'][0] - K[0], b['tip_actual'][1] - K[1]) < 0.05
         assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
+        assert abs(float(b['finger_deg'])) < 1e-9, (side, K, b['finger_deg'])
         # Sleeve half-width stays constant (arm stretches, never thickens).
         ws = np.asarray(b['widths'], dtype=float) if 'widths' in b else None
-print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, zero curvature (straight sleeve)')
+print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, zero curvature (straight sleeve), vertical paw (finger_deg 0)')
 
 # Hug: sweep t in [0,1] from rest_tip to head_sides, shoulder fixed, paw scale 0.80 constant, smooth curve.
 for side in ('left', 'right'):
@@ -233,9 +238,10 @@ for side in ('left', 'right'):
                                          tip_xy=(float(tip[0]) - bx0, float(tip[1]) - by0))
 for side in ('left', 'right'):
     S0 = np.asarray(r.skeleton_arm(meta_lb, side)['shoulder'], dtype=float)
-    for Koff, fdeg in (((-160, 520), -6.0), ((120, 560), 5.0)):
+    for Koff in ((-160, 520), (120, 560)):
+        # Round 39: the typing paw is drawn with the forced vertical finger angle 0.0.
         _assert_paw_pixels_match_reference(tpl_type[side], side, S0, (S0[0]+Koff[0], S0[1]+Koff[1]),
-                                           r.TYPE_ARM_STYLE, fdeg, tag='type')
+                                           r.TYPE_ARM_STYLE, 0.0, tag='type')
     for Koff in ((-151, 394), (-81, 444), (120, 420)):
         # Round 16: grip paw is aligned to the chord (no forced finger angle);
         # the fdeg arg is ignored, the helper compares against the rendered paw.
@@ -282,14 +288,19 @@ def _assert_joint_free_curve(b, tag, require_bow=False):
         assert bow >= 25.0, (tag, 'curve too straight (stick)', bow)
 
 
-def _assert_straight_arm(b, tag):
-    """Round 7 contract (手都不要弯曲): sleeve is ONE ruler-straight line S->W_sleeve,
-    zero curvature, constant width, paw cuff axis == chord == end tangent (no wrist
-    kink) and the rigid paw tip still lands exactly on the target."""
+def _assert_straight_arm(tpl, b, tag):
+    """Round 39 contract (手指是平的往下方向 + 手變長時保持圖層在上面): the sleeve is
+    still ONE ruler-straight line S->W_sleeve (手都不要弯曲, zero curvature, constant
+    width) but the rigid paw NO LONGER rotates with the chord: it keeps the rest
+    artwork's orientation — finger_deg == 0, fingers flat down.  The bent wrist is
+    closed by the half-disk ball-joint cap (radius == wrist band half width) and
+    the sleeve ends exactly on the wrist pivot (cuff_overlap 0), so the sleeve ink
+    lines stay tangent to the cap circle at any reach and the rigid paw tip still
+    lands exactly on the key."""
     S = np.asarray(b['S'], dtype=float)
+    W = np.asarray(b['W'], dtype=float)
     Ws = np.asarray(b['W_sleeve'], dtype=float)
     pts = np.asarray(b['pts'], dtype=float)
-    tg = np.asarray(b['tangents'], dtype=float)
     assert np.allclose(pts[0], S, atol=1e-4), (tag, 'line must start at fixed S')
     assert np.allclose(pts[-1], Ws, atol=1e-4), (tag, 'line must end at W_sleeve')
     assert b['kappa_max'] < 1e-9, (tag, 'straight sleeve must have zero curvature', b['kappa_max'])
@@ -298,12 +309,21 @@ def _assert_straight_arm(b, tag):
     nrm = np.array([-v[1], v[0]]) / L
     dev = float(np.max(np.abs((pts - S) @ nrm)))
     assert dev < 1e-6, (tag, 'centreline deviates from straight chord', dev)
+    # vertical paw: finger angle forced to 0, independent of the arm slant
+    assert abs(float(b['finger_deg'])) < 1e-9, (tag, 'paw must stay vertical (finger_deg 0)', b['finger_deg'])
     chord_deg = math.degrees(math.atan2(v[0], v[1]))
-    wt = float(b['wrist_axis_deg'])
-    assert abs(((wt - chord_deg + 180.0) % 360.0) - 180.0) < 0.05, (
-        tag, 'paw cuff axis != straight chord (wrist kink)', wt, chord_deg)
-    end_deg = math.degrees(math.atan2(tg[-1, 0], tg[-1, 1]))
-    assert abs(((end_deg - wt + 180.0) % 360.0) - 180.0) < 0.05, (tag, end_deg, wt)
+    if abs(chord_deg) > 5.0:
+        assert abs(float(b['finger_deg']) - chord_deg) > 5.0, (tag, 'paw rotated with chord?', b['finger_deg'], chord_deg)
+    # ball-joint wrist: sleeve ends exactly at the pivot (cuff_overlap 0) and the
+    # paw sprite carries the half-disk cap of radius == wrist band half width
+    assert float(np.hypot(*(Ws - W))) < 1e-6, (tag, 'sleeve must end on wrist pivot', Ws, W)
+    assert abs(float(b['wrist_axis_deg']) - float(tpl.wrist_axis_off_deg)) < 1e-6, (
+        tag, 'wrist axis must follow the vertical paw', b['wrist_axis_deg'])
+    assert hasattr(tpl, 'ball_radius_src'), (tag, 'round 39 needs the ball-joint cap')
+    assert abs(float(tpl.ball_radius_src) - float(tpl.wrist_band_half_src)) < 1e-9, tag
+    # sleeve ink half width == cap radius at hand_scale -> outlines tangent, no step
+    assert abs(b['sleeve_half_width_src'] - tpl.wrist_band_half_src * tpl.hand_scale) < 0.05, (
+        tag, b['sleeve_half_width_src'], tpl.wrist_band_half_src * tpl.hand_scale)
     assert b['tip_error'] < 0.05, (tag, b['tip_error'])
 
 
@@ -352,19 +372,18 @@ def _assert_mouse_grip_arm(tpl, b, tag):
 for side in ('left', 'right'):
     S0 = r.skeleton_arm(meta_lb, side)['shoulder']
     for K in keys_probe[side] + [(470, 1410), (950, 1460), (620, 1380)]:
-        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE)
-        _assert_straight_arm(b, f'{side}_type')
+        _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE, finger_deg=0.0)
+        _assert_straight_arm(tpl_type[side], b, f'{side}_type')
         # Cuff width contract: drawn sleeve ink half width must equal the paw's
         # own wrist-band half width at hand_scale (no width step at the wrist).
         assert abs(b['sleeve_half_width_src'] - tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale) < 0.05, (
             side, K, b['sleeve_half_width_src'], tpl_type[side].wrist_band_half_src * tpl_type[side].hand_scale)
-    # The straight paw rotation is solved from the chord: fingers end up
-    # slightly OUTWARD of the arm line by the paw's own cuff offset and the
-    # outward tilt grows toward the outside of the body (never inward splay).
+    # Round 39 (手指是平的往下方向): inner AND outer keys keep the flat-down
+    # vertical paw (finger_deg 0); only the straight sleeve aims at the key.
     for Koff in ((-160, 520), (-220, 470), (120, 560)):
         _, _, b = tpl_type[side].render(S0, (S0[0] + Koff[0], S0[1] + Koff[1]), side,
-                                        style=r.TYPE_ARM_STYLE)
-        _assert_straight_arm(b, f'{side}_type_off{Koff}')
+                                        style=r.TYPE_ARM_STYLE, finger_deg=0.0)
+        _assert_straight_arm(tpl_type[side], b, f'{side}_type_off{Koff}')
     # Round 16/17: mouse grip paw (dedicated 'mouse_rig' art) is aligned to the
     # straight chord again — zero wrist kink, no forced palm-down angle, no
     # ball-joint cap; the paw itself bakes the finger fan OUTWARD toward the mouse.
@@ -379,15 +398,16 @@ for side in ('left', 'right'):
         assert b['kappa_max'] < 1.0 / 40.0, (side, u, b['kappa_max'])
         _assert_joint_free_curve(b, f'{side}_hug_u={u:.2f}', require_bow=False)
 
-# Performance sanity: straight-sleeve solve (bisected paw angle) is cheap enough for live frame rate.
+# Performance sanity: straight-sleeve solve (vertical paw, ball-joint wrist) is cheap enough for live frame rate.
 t0 = time.perf_counter()
 S_left = r.skeleton_arm(meta_lb, 'left')['shoulder']
 for i in range(100):
-    tpl_type['left'].solve(S_left, (600.0 + (i % 20) * 10.0, 1410.0), 'left', style=r.TYPE_ARM_STYLE)
+    tpl_type['left'].solve(S_left, (600.0 + (i % 20) * 10.0, 1410.0), 'left', style=r.TYPE_ARM_STYLE,
+                           finger_deg=0.0)
 dt_ms = (time.perf_counter() - t0) * 10.0  # ms per solve
 print('Straight-sleeve solve mean: %.3f ms' % dt_ms)
 assert dt_ms < 15.0, dt_ms
-print('PASS straight-sleeve contract (round 7): kappa == 0, paw cuff axis == chord == end tangent, cuff width == paw band width, exact tip; hug keeps the smooth arc')
+print('PASS straight-sleeve contract (round 39): kappa == 0, sleeve S->W_sleeve ends on the wrist pivot, paw vertical (finger_deg 0, flat fingers down) at ANY reach, ball-joint cap radius == paw band width (tangent outlines), exact tip; hug keeps the smooth arc')
 
 
 # ---- Round 8/11: outer keys & mouse keep the straight sleeve perfectly aligned ----
@@ -401,17 +421,20 @@ def _wrist_kink_deg(b):
 S_right = r.skeleton_arm(meta_lb, 'right')['shoulder']
 out_style = dict(r.TYPE_ARM_STYLE, finger_out_center_x=900.0,
                  finger_out_rest_x=560.0)
-# Round 11: the round-8 post-alignment finger splay was removed (it bent the
-# rigid paw 10-18 deg off the sleeve on outer keys / mouse -> wrist V notch &
-# step = 交界处破面). EVERY key now has zero wrist kink: the paw cuff axis is
-# solved to equal the straight sleeve chord, fingers point along the arm toward
-# the key (slightly outward by the paw's own cuff offset), tip lands exact.
+# Round 11/39: the round-8 post-alignment finger splay stays removed.  For the
+# typing arm (round 39: 手指是平的往下方向) the paw is NO LONGER chord-aligned:
+# EVERY key — outer Q/M keys included — keeps the rest artwork's vertical paw
+# (finger_deg == 0) while the straight sleeve aims at the key and the half-disk
+# ball-joint cap closes the bent wrist (sleeve ends on the wrist pivot).
 for Kx in (733.0, 830.0, 900.0, 970.0, 1218.0, 1268.7):
     for side, tpl, S in (('left', tpl_type['left'], S_left),
                          ('right', tpl_type['right'], S_right)):
-        _, _, b = tpl.render(S, (Kx, 1410.0), side, style=out_style)
-        assert abs(_wrist_kink_deg(b)) < 0.05, (side, Kx, _wrist_kink_deg(b))
+        _, _, b = tpl.render(S, (Kx, 1410.0), side, style=out_style, finger_deg=0.0)
+        assert abs(float(b['finger_deg'])) < 1e-9, (side, Kx, b['finger_deg'])
         assert b['tip_error'] < 0.05 and b['kappa_max'] < 1e-9
+        assert float(np.hypot(*(np.asarray(b['W_sleeve']) - np.asarray(b['W'])))) < 1e-6, (
+            side, Kx, 'sleeve must end on the wrist pivot (cuff_overlap 0)')
+        assert hasattr(tpl, 'ball_radius_src'), (side, Kx)
 # no centre configured (legacy callers / hug) -> finger_out_deg stays zero.
 assert r.finger_out_deg((1218.0, 1440.0), r.TYPE_ARM_STYLE) == 0.0
 # Round 16 mouse preset: dedicated grip paw aligned to the chord — straight
@@ -433,7 +456,7 @@ for side, tpl, S, out_sign in (('left', tpl_mouse['left'], S_left, -1.0),
         if abs(chord) > 40.0:
             assert float(tpl.wrist_axis_off_deg) * out_sign < -10.0, (side, K, tpl.wrist_axis_off_deg)
             assert abs(_wrist_kink_deg(b_m)) < 0.05, (side, K, _wrist_kink_deg(b_m))
-print('PASS straight-arm alignment (round 11): zero wrist kink for ALL keys; mouse grip paw (round 16): straight sleeve S->W_sleeve, cuff axis == chord (zero wrist kink), no ball cap, fingers hang from chord by baked paw offset')
+print('PASS straight-arm alignment (round 39 + 16): typing paw stays vertical (finger_deg 0) for ALL keys with ball-joint wrist (sleeve ends on pivot); mouse grip paw (round 16): straight sleeve S->W_sleeve, cuff axis == chord (zero wrist kink), no ball cap, fingers hang from chord by baked paw offset')
 
 # Round 8 root layering masks + reveal function sanity.
 import loonbao_ip as _lip
