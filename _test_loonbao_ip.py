@@ -1406,7 +1406,102 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLessEqual(int(dark.sum()), 5000)
         self.assertLessEqual(int(dark[876:921].sum(axis=1).max()), 40)
 
+    def test_round38_typing_arm_closed_shoulder_cap_on_top(self):
+        """Round 38（龍寶的手還是沒在圖層上面）: 打字手臂的袖根不再是 S 處的方切截面。
 
+        用戶截圖 93×111（右臂伸 KeyS、手掌按鍵）顯示袖根被下巴線切掉、內側墨線從半途才
+        出現。修正：BoneArmTemplate.render 新增 root_cap（TYPE/MOUSE style 開啟，ext=22
+        src px）——袖管沿臂軸往 S 後方延伸 ext，再以半徑＝袖外墨線半寬的圓頭收口（同寬
+        12 src 墨邊、同袖內黃色），整隻手臂是一張「封閉輪廓」的最上層貼圖；_draw_rig_arm
+        / _draw_mouse_arm 在 root_cap 時不再做 reveal_straight_arm_root / _clip_arm_root /
+        _clip_arm_shoulder（不羽化、不剪身體輪廓、不熔內側墨線），肩帽明確壓在下巴線與
+        身體外輪廓之上。"""
+        import inspect
+        import cv2
+        import animation_rig as rig
+        # style flags: typing + mouse use the closed capsule root; base stays opt-in
+        for name, base in (('TYPE', rig.TYPE_ARM_STYLE), ('MOUSE', rig.MOUSE_ARM_STYLE)):
+            self.assertTrue(base.get('root_cap'), name)
+            self.assertGreater(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
+        self.assertFalse(rig.BONE_ARM_STYLE.get('root_cap', False))
+        for fn in (loonbao_ip._draw_rig_arm, loonbao_ip._draw_mouse_arm):
+            src = inspect.getsource(fn)
+            code = '\n'.join(l for l in src.splitlines() if not l.lstrip().startswith('#'))
+            self.assertIn("out_style.get('root_cap')", code)
+            self.assertLess(code.index("out_style.get('root_cap')"),
+                            code.index('reveal_straight_arm_root'))
+        st = loonbao_ip._assets(315, 386, 255)
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        kb = loonbao_ip._keyboard_prop_cfg()
+        kw = max(8, int(round(255 * float(kb.get('scale_w', 0.56)))))
+        kh = max(6, int(round(386 * float(kb.get('scale_h', 0.102)))))
+        left = round(float(kb.get('x', 0.5)) * 255 - kw / 2.0)
+        top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        sil = loonbao_ip._body_silhouette()
+        cases = (('right', 'KeyS'), ('right', 'KeyE'), ('right', 'KeyQ'),
+                 ('left', 'KeyJ'), ('left', 'Backspace'))
+        for side, key in cases:
+            u, v = kb['key_centers'][key]
+            K_src = ((left + u * kw - dx) / s, (top + v * kh - dy) / s)
+            S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
+            style = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
+            arr, (x0, y0), b = tpl[side].render(S_src, K_src, side, press=0.0, style=style)
+            h_im, w_im = arr.shape[:2]
+            self.assertEqual(arr.shape[2], 4)
+            S = np.asarray(b['S'], dtype=np.float64)
+            pts = np.asarray(b['pts'], dtype=np.float64)
+            d0 = pts[1] - pts[0]
+            d0 = d0 / max(1e-9, float(np.hypot(d0[0], d0[1])))
+            R = float(b['sleeve_half_width_src'])
+            ext = float(style['root_cap_ext_src'])
+            ink_w = float(tpl[side].root_cap_ink_w)
+            self.assertGreaterEqual(ink_w, 9.0)
+            self.assertLessEqual(ink_w, 15.0)
+            ys = np.arange(y0, y0 + h_im, dtype=np.float32) + 0.5
+            xs = np.arange(x0, x0 + w_im, dtype=np.float32) + 0.5
+            px = xs[None, :] - np.float32(S[0])
+            py = ys[:, None] - np.float32(S[1])
+            proj = px * np.float32(d0[0]) + py * np.float32(d0[1])
+            perp = px * np.float32(-d0[1]) + py * np.float32(d0[0])
+            al = arr[..., 3].astype(np.int32)
+
+            def pix_at(pr, se):
+                ix = int(np.argmin(np.abs(xs - (S[0] + pr * d0[0] + se * (-d0[1])))))
+                iy = int(np.argmin(np.abs(ys - (S[1] + pr * d0[1] + se * d0[0]))))
+                return ix, iy
+
+            def lum_of(j, i):
+                rgb = arr[j, i, :3].astype(np.float32)
+                return float(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2])
+
+            # (1) rounded cap sits BEHIND S: yellow fill at the cap centre (proj = -ext)
+            i, j = pix_at(-ext, 0.0)
+            self.assertGreaterEqual(int(al[j, i]), 245, (side, key, 'cap centre empty'))
+            self.assertGreater(lum_of(j, i), 150.0, (side, key, 'cap centre not yellow'))
+            # (2) closed ink rim at the back pole (proj = -(ext + R - ink/2))
+            i, j = pix_at(-(ext + R - ink_w * 0.5), 0.0)
+            self.assertGreaterEqual(int(al[j, i]), 200, (side, key, 'back rim missing'))
+            self.assertLess(lum_of(j, i), 110.0, (side, key, 'back rim not ink'))
+            # (3) nothing beyond the rounded end
+            i, j = pix_at(-(ext + R + 4.0), 0.0)
+            self.assertLessEqual(int(al[j, i]), 8, (side, key))
+            # (4) topmost closed root: the rendered sprite is FINAL — the inner ink
+            #     line right below S (inside the body silhouette) stays fully opaque
+            #     (old melt faded it to ~0 over proj 15..75).
+            silv = sil[y0:y0 + h_im, x0:x0 + w_im]
+            ink_band = (np.abs(np.abs(perp) - np.float32(R - ink_w * 0.5)) < 3.0)
+            zone = ink_band & (proj > 4.0) & (proj < 40.0) & (silv > 0.5)
+            self.assertTrue(zone.any(), (side, key, 'no ink band inside body near root'))
+            self.assertGreaterEqual(int(al[zone].max()), 220, (side, key, 'root ink melted'))
+            # (5) cap ↔ sleeve ↔ paw: ONE connected alpha component
+            kept = al > 40
+            _n, labels = cv2.connectedComponents(kept.astype(np.uint8), connectivity=8)
+            cap_lab = set(np.unique(labels[kept & (proj < -ext + 2.0)])) - {0}
+            paw_lab = set(np.unique(labels[kept & (proj >= float(b['s_arc'][-1]))])) - {0}
+            self.assertTrue(cap_lab, (side, key, 'cap missing'))
+            self.assertTrue(paw_lab, (side, key, 'paw missing'))
+            self.assertTrue(cap_lab & paw_lab, (side, key, 'cap/arm/paw severed'))
 
 
 if __name__ == '__main__':

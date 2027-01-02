@@ -643,6 +643,21 @@ BONE_ARM_STYLE = {
     # rigid paw is rotated so its cuff axis EXACTLY equals that chord (zero wrist
     # kink). The finger angle is then solved from geometry, not clamped/passed in.
     'arc_straight': False,
+    # Round 38 (手要在圖層最上面，不要被下巴線切掉): rounded shoulder cap.
+    # When True the rendered sleeve gets a capsule root BEHIND the fixed
+    # shoulder S: the sleeve's two ink side lines continue straight back
+    # ``root_cap_ext_src`` source px (centre moves from S to C = S - dir*ext)
+    # and close with a semicircular end (radius == sleeve outer ink half
+    # width, same 12 src ink rim + same yellow fill as the sleeve strip).
+    # The canvas then holds a COMPLETE arm silhouette (closed shoulder) that
+    # is meant to be drawn as-is on the topmost layer — no root alpha ramp,
+    # no silhouette clip, no inner-line melt. Typing enables it so the arm
+    # visibly sits IN FRONT OF the chin/face outline instead of looking like
+    # it is tucked behind the head (round 38 user screenshot: screen-right
+    # arm reaching KeyS under the chin line).
+    'root_cap': False,
+    'root_cap_ext_src': 0.0,       # straight extension behind S (src px)
+    'root_cap_ink_src': 0.0,       # 0 = measured strip ink width (12 src px)
 }
 
 
@@ -1140,6 +1155,10 @@ TYPE_ARM_STYLE = {
     'finger_out_ramp_src': 110.0,
     'finger_out_max_deg': 15.0,
     'finger_out_rest_ramp_src': 96.0,
+    # Round 38: closed capsule shoulder root drawn topmost over the body/chin
+    # (replaces the old root fade + silhouette clip + inner ink melt chain).
+    'root_cap': True,
+    'root_cap_ext_src': 22.0,
 }
 
 
@@ -1183,6 +1202,10 @@ MOUSE_ARM_STYLE = {
     'finger_out_ramp_src': 110.0,
     'finger_out_max_deg': 8.0,
     'finger_out_rest_ramp_src': 96.0,
+    # Round 38: same closed capsule shoulder root as typing (arm drawn
+    # topmost over the body/chin outline, no root fade / silhouette clip).
+    'root_cap': True,
+    'root_cap_ext_src': 22.0,
 }
 
 
@@ -1705,6 +1728,7 @@ class BoneArmTemplate:
         ys_src = np.broadcast_to((yy + float(r0)).astype(np.float32), xs_src.shape)
         self.strip = np.ascontiguousarray(
             _bilinear_premult(self.pm, xs_src, ys_src), dtype=np.float32)
+        self._measure_root_cap_palette()
 
         # Paw crop: pure ORIGINAL pixels. Top 14 rows above wrist overlap the sleeve
         # (sleeve end cap stays hidden under the opaque paw). Round 11: NO alpha fade
@@ -1766,6 +1790,93 @@ class BoneArmTemplate:
             self.sleeve_scale = float(self.hand_scale) * self.wrist_band_half_src / float(self.strip_hw)
         if bool(st.get('wrist_ball_joint', False)):
             self._apply_wrist_ball(arr, st)
+
+    def _measure_root_cap_palette(self):
+        """Round 38: ink width / ink colour / fill colour sampled from the strip.
+
+        The rounded shoulder cap rim is painted with the SAME ink thickness and
+        colours as the sleeve's own side ink lines so the closed capsule root
+        is indistinguishable from the rest of the sleeve.
+        """
+        strip = self.strip
+        a = strip[..., 3]
+        rgb = strip[..., :3] / np.maximum(a[..., None], 1e-4)
+        lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        runs_l, runs_r = [], []
+        lo, hi = 6, max(7, strip.shape[0] - 6)
+        for r in range(lo, hi, 3):
+            row = (lum[r] < 110.0 / 255.0) & (a[r] > 0.6)
+            xs = np.where(row)[0]
+            if xs.size == 0:
+                continue
+            i = int(xs[0]); k = i
+            while k < len(row) and row[k]:
+                k += 1
+            runs_l.append(k - i)
+            j = int(xs[-1]); k2 = j
+            while k2 >= 0 and row[k2]:
+                k2 -= 1
+            runs_r.append(j - k2)
+        runs = [v for v in runs_l + runs_r if v > 0]
+        self.root_cap_ink_w = float(np.median(runs)) if runs else 12.0
+        inkp = rgb[(lum < 100.0 / 255.0) & (a > 0.7)]
+        if inkp.size:
+            self.root_cap_ink_rgb = np.median(inkp, axis=0).astype(np.float32)
+        else:
+            self.root_cap_ink_rgb = np.array([38.0, 32.0, 25.0], np.float32) / 255.0
+        yelp = rgb[(lum > 170.0 / 255.0) & (a > 0.9)]
+        if yelp.size:
+            self.root_cap_fill_rgb = np.median(yelp, axis=0).astype(np.float32)
+        else:
+            self.root_cap_fill_rgb = self.fill_rgb.astype(np.float32)
+
+    def _paint_root_cap(self, comp, x0, y0, b, half_out, st):
+        """Round 38: composite the capsule shoulder root UNDER the sleeve.
+
+        Behind S the strip stops (s == 0); without a cap the sleeve is cut
+        square. Here the two ink side lines are extended straight back
+        ``ext`` src px and closed by a semicircle of radius ``half_out`` (the
+        sleeve's outer ink boundary), ink rim == sleeve ink width. Painted with
+        source-over UNDER existing comp pixels (cap * (1 - comp.a)) so the
+        sleeve, cuff and paw stay untouched.
+        """
+        S = np.asarray(b['S'], dtype=np.float64)
+        pts = np.asarray(b['pts'], dtype=np.float64)
+        d0 = _unit(pts[1] - pts[0])
+        ext = max(0.0, float(st.get('root_cap_ext_src', 0.0) or 0.0))
+        R = float(half_out)
+        ink_w = float(st.get('root_cap_ink_src', 0.0) or 0.0) or float(self.root_cap_ink_w)
+        ink_w = max(2.0, min(ink_w, R - 4.0))
+        C = S - d0 * ext
+        rh, rw = comp.shape[:2]
+        bx0 = int(max(0, math.floor(min(C[0], S[0]) - R - 2.0 - float(x0))))
+        bx1 = int(min(rw, math.ceil(max(C[0], S[0]) + R + 2.0 - float(x0))))
+        by0 = int(max(0, math.floor(min(C[1], S[1]) - R - 2.0 - float(y0))))
+        by1 = int(min(rh, math.ceil(max(C[1], S[1]) + R + 2.0 - float(y0))))
+        if bx1 <= bx0 or by1 <= by0:
+            return comp
+        xs = np.arange(bx0, bx1, dtype=np.float32) + np.float32(x0 + 0.5)
+        ys = np.arange(by0, by1, dtype=np.float32) + np.float32(y0 + 0.5)
+        X = xs[None, :]
+        Y = ys[:, None]
+        if ext > 1e-3:
+            t = ((X - np.float32(C[0])) * np.float32(d0[0])
+                 + (Y - np.float32(C[1])) * np.float32(d0[1])) / np.float32(ext)
+            t = np.clip(t, 0.0, 1.0).astype(np.float32)
+        else:
+            t = np.zeros(np.broadcast_shapes(X.shape, Y.shape), dtype=np.float32)
+        qx = np.float32(C[0]) + t * np.float32(ext * d0[0])
+        qy = np.float32(C[1]) + t * np.float32(ext * d0[1])
+        dist = np.sqrt((X - qx) ** 2 + (Y - qy) ** 2).astype(np.float32)
+        a_out = np.clip(np.float32(R + 0.5) - dist, 0.0, 1.0).astype(np.float32)
+        a_in = np.clip(np.float32(R - ink_w + 0.5) - dist, 0.0, 1.0).astype(np.float32)
+        ink = self.root_cap_ink_rgb[None, None, :]
+        fill = self.root_cap_fill_rgb[None, None, :]
+        col = ink * (1.0 - a_in[..., None]) + fill * a_in[..., None]
+        cap = np.concatenate([col * a_out[..., None], a_out[..., None]], axis=2).astype(np.float32)
+        sub = comp[by0:by1, bx0:bx1]
+        comp[by0:by1, bx0:bx1] = sub + cap * (1.0 - sub[..., 3:4])
+        return comp
 
     def _apply_wrist_ball(self, arr, st):
         """Round 15: prepend an opaque half-disk wrist cap above the wrist row.
@@ -1929,6 +2040,16 @@ class BoneArmTemplate:
         corners = np.asarray(corners)
         all_x = np.concatenate([L[:, 0], R[:, 0], corners[:, 0]])
         all_y = np.concatenate([L[:, 1], R[:, 1], corners[:, 1]])
+        cap_on = bool(st.get('root_cap', False))
+        cap_ext = max(0.0, float(st.get('root_cap_ext_src', 0.0) or 0.0)) if cap_on else 0.0
+        if cap_on:
+            # Round 38: ROI must also cover the capsule shoulder root behind S.
+            S0 = np.asarray(b['S'], dtype=np.float64)
+            d0r = _unit(pts[1] - pts[0])
+            Cc = S0 - d0r * cap_ext
+            padc = float(half_out) + 4.0
+            all_x = np.concatenate([all_x, [Cc[0] - padc, S0[0] + padc, Cc[0] + padc, S0[0] - padc]])
+            all_y = np.concatenate([all_y, [Cc[1] - padc, S0[1] + padc, Cc[1] + padc, S0[1] - padc]])
         cw, ch = int(canvas_wh[0]), int(canvas_wh[1])
         x0 = int(max(0, math.floor(float(all_x.min())) - 6))
         y0 = int(max(0, math.floor(float(all_y.min())) - 6))
@@ -2031,6 +2152,9 @@ class BoneArmTemplate:
             sub = comp[qy0:qy1, qx0:qx1]
             wa = warped[..., 3:4]
             comp[qy0:qy1, qx0:qx1] = warped + sub * (1.0 - wa)
+        if cap_on:
+            # Round 38: closed rounded shoulder root UNDER sleeve+cuff+paw.
+            comp = self._paint_root_cap(comp, x0, y0, b, half_out, st)
         comp = np.clip(comp, 0.0, 1.0, out=comp)
         u8 = cv2.convertScaleAbs(comp, alpha=255.0)
         b['hand_scale_effective'] = self.hand_scale

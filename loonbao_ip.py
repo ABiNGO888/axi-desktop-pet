@@ -2028,10 +2028,15 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
     # shoulder socket any more (its rest-arm ink lines crossed the tube's own
     # outlines into a 十/X right at the armpit). Short root-cap ramp + hard
     # silhouette clip of the ramp window keep the root inside the torso contour.
-    arr_u8 = rig.reveal_straight_arm_root(
-        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
-        bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
-    arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
+    if out_style.get('root_cap'):
+        # Round 38: closed capsule shoulder root already built into the
+        # template render — draw it as-is on the topmost layer.
+        pass
+    else:
+        arr_u8 = rig.reveal_straight_arm_root(
+            arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
+            bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
+        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -2298,30 +2303,20 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     # round-11 shoulder socket is gone (its rest-arm ink lines crossed the
     # tube's outlines into a 十/X at the armpit) — with the short root-cap ramp
     # and the hard silhouette clip of that ramp window.
-    arr_u8 = rig.reveal_straight_arm_root(
-        arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
-        bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
-    arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
-    # Round 27 (按鍵時手臂破面 + 肩部收進來):
-    #  * The round-24/25 WHOLE-sleeve allow-mask clip is retired: it cut every
-    #    sleeve pixel outside (body fill ∪ deep interior ∪ keyboard alpha), and
-    #    that mask has a hole over the background between the torso's right
-    #    flank and the keyboard's right half -> 12 of the 60 keys rendered as a
-    #    floating paw with NO sleeve, and ~15 more lost a strip of sleeve.
-    # Round 28 (按鍵時肩膀圖層又破了):
-    #  * The round-27 root-only allow clip (proj <= 72 × allow, fade over 32 px)
-    #    is ALSO retired: the allow mask excludes body.png's ink band, so the
-    #    clipped shoulder followed the torso silhouette and then faded back to
-    #    the sleeve's own outline 1-2 px outside it -> a notch / broken step on
-    #    every key's shoulder contour. The limb is now ONE normal top-layer
-    #    opaque sprite (outer shoulder line = the sleeve's own continuous ink
-    #    contour, no allow clip / fade band); `_clip_arm_shoulder` only melts
-    #    the INNER (chest-facing) ink edge inside the body silhouette near the
-    #    root so the armpit line dissolves out of the chest like the rest art
-    #    instead of starting as a floating stub (round-25 "no holes / topmost
-    #    normal layer" holds by construction).
-    arr_u8 = _clip_arm_shoulder(arr_u8, (x0, y0, w_im, h_im), S_src,
-                                bones.get('pts'), _arm_allow_mask(st))
+    if out_style.get('root_cap'):
+        # Round 38 (手要在圖層最上面): the template now carries a closed
+        # capsule shoulder root (rounded cap + ink rim). It is drawn EXACTLY
+        # as rendered on the topmost layer — no root alpha ramp, no
+        # silhouette clip, no inner-ink melt — so the arm visibly overlaps
+        # the chin / body outline instead of looking tucked behind the head.
+        pass
+    else:
+        arr_u8 = rig.reveal_straight_arm_root(
+            arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
+            bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
+        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
+        arr_u8 = _clip_arm_shoulder(arr_u8, (x0, y0, w_im, h_im), S_src,
+                                    bones.get('pts'), _arm_allow_mask(st))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
