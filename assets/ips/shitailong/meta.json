@@ -1,0 +1,310 @@
+{
+  "id": "shitailong",
+  "name": "DJ 史太龍",
+  "english_name": "STALLION",
+  "canvas": [
+    1373,
+    1717
+  ],
+  "content_bbox": [
+    15,
+    15,
+    1348,
+    1695
+  ],
+  "source": "assets/ips/shitailong/source_v4_rgb.png",
+  "version": "0.1.0",
+  "phase": "phase1_layers_ready",
+  "layers": {
+    "base": "base.png",
+    "tail": "tail.png",
+    "body": "body.png",
+    "head": "head.png"
+  },
+  "layer_order_back_to_front": [
+    "tail",
+    "body",
+    "head"
+  ],
+  "tail": {
+    "pivot": [
+      1188,
+      1120
+    ],
+    "tip": [
+      1326,
+      975
+    ],
+    "file": "tail.png",
+    "layer": "tail"
+  },
+  "head": {
+    "pivot": [
+      642,
+      900
+    ],
+    "file": "head.png",
+    "topmost": true
+  },
+  "anchors": {
+    "root": [
+      687,
+      1682
+    ],
+    "waist": [
+      650,
+      1160
+    ],
+    "neck": [
+      642,
+      900
+    ],
+    "head_center": [
+      640,
+      520
+    ],
+    "shoulder_left": [
+      360,
+      1010
+    ],
+    "shoulder_right": [
+      1010,
+      990
+    ],
+    "paw_left_rest": [
+      285,
+      1265
+    ],
+    "paw_right_rest": [
+      1040,
+      1265
+    ],
+    "headphone_left": [
+      420,
+      960
+    ],
+    "headphone_right": [
+      860,
+      980
+    ],
+    "tail_root": [
+      1188,
+      1120
+    ],
+    "deck_root": [
+      687,
+      1500
+    ],
+    "jog_left": [
+      305,
+      1440
+    ],
+    "jog_right": [
+      1045,
+      1440
+    ],
+    "x_fader": [
+      690,
+      1405
+    ],
+    "vol_left": [
+      605,
+      1360
+    ],
+    "vol_right": [
+      765,
+      1360
+    ],
+    "knob_1": [
+      600,
+      1455
+    ],
+    "knob_2": [
+      680,
+      1455
+    ],
+    "knob_3": [
+      765,
+      1455
+    ],
+    "knob_4": [
+      840,
+      1455
+    ]
+  },
+  "skeleton": {
+    "root": {
+      "parent": null,
+      "pos": [
+        687,
+        1682
+      ]
+    },
+    "waist": {
+      "parent": "root",
+      "pos": [
+        650,
+        1160
+      ]
+    },
+    "torso": {
+      "parent": "waist",
+      "pos": [
+        650,
+        1100
+      ]
+    },
+    "neck": {
+      "parent": "torso",
+      "pos": [
+        642,
+        900
+      ]
+    },
+    "head": {
+      "parent": "neck",
+      "pos": [
+        642,
+        900
+      ]
+    },
+    "tail1": {
+      "parent": "waist",
+      "pos": [
+        1188,
+        1120
+      ]
+    },
+    "tail2": {
+      "parent": "tail1",
+      "pos": [
+        1262,
+        1085
+      ]
+    },
+    "tail3": {
+      "parent": "tail2",
+      "pos": [
+        1308,
+        1015
+      ]
+    },
+    "shoulder_L": {
+      "parent": "torso",
+      "pos": [
+        360,
+        1010
+      ]
+    },
+    "shoulder_R": {
+      "parent": "torso",
+      "pos": [
+        1010,
+        990
+      ]
+    },
+    "paw_L": {
+      "parent": "shoulder_L",
+      "pos": [
+        285,
+        1265
+      ]
+    },
+    "paw_R": {
+      "parent": "shoulder_R",
+      "pos": [
+        1040,
+        1265
+      ]
+    },
+    "deck_root": {
+      "parent": "root",
+      "pos": [
+        687,
+        1500
+      ]
+    },
+    "jogL_spin": {
+      "parent": "deck_root",
+      "pos": [
+        305,
+        1440
+      ]
+    },
+    "jogR_spin": {
+      "parent": "deck_root",
+      "pos": [
+        1045,
+        1440
+      ]
+    },
+    "x_fader": {
+      "parent": "deck_root",
+      "pos": [
+        690,
+        1405
+      ]
+    },
+    "vol_L": {
+      "parent": "deck_root",
+      "pos": [
+        605,
+        1360
+      ]
+    },
+    "vol_R": {
+      "parent": "deck_root",
+      "pos": [
+        765,
+        1360
+      ]
+    },
+    "knob1": {
+      "parent": "deck_root",
+      "pos": [
+        600,
+        1455
+      ]
+    },
+    "knob2": {
+      "parent": "deck_root",
+      "pos": [
+        680,
+        1455
+      ]
+    },
+    "knob3": {
+      "parent": "deck_root",
+      "pos": [
+        765,
+        1455
+      ]
+    },
+    "knob4": {
+      "parent": "deck_root",
+      "pos": [
+        840,
+        1455
+      ]
+    }
+  },
+  "animations_done": [
+    "DJ-01 groove_idle (prototype)"
+  ],
+  "animations_pending": [
+    "DJ-02 nod",
+    "DJ-03 clamp_adjust",
+    "DJ-04 scratch",
+    "DJ-05 crossover",
+    "DJ-06 palm_up",
+    "DJ-07 both_hands_up",
+    "DJ-08 point",
+    "DJ-09 clap",
+    "DJ-10 headphones_on_off",
+    "DJ-11 sway_bliss",
+    "DJ-12 brag",
+    "DJ-13 doze",
+    "DJ-14 glance",
+    "DJ-15 money_rain"
+  ]
+}

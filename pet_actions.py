@@ -58,7 +58,7 @@ class ShiftChange:
     keyframe animation later, keeping props stationary.
     """
     duration=1.1
-    SIDES={'axi':1.0,'loonbao':-1.0}
+    SIDES={'axi':1.0,'loonbao':-1.0,'shitailong':1.0}
     def __init__(self,initial='axi'):
         self.current=initial;self.target=None;self.start=None;self.origin=None
     def request(self,key,registry):

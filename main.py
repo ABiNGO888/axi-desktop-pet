@@ -61,6 +61,7 @@ from pet_actions import DeleteAction, CharacterRegistry, ShiftChange
 import delete_visual
 import dev_expression_preview as devpreview
 from loonbao_ip import render_loonbao, _draw_note_glyph as draw_note_glyph
+from shitailong_ip import render_shitailong
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VERSION_LABEL = "阿蜥 V2.6.17 · 本地 AI"
@@ -1768,7 +1769,10 @@ class PetWindow(QWidget):
             dx_old,dx_new=self._shift.offsets(now,self.width())
             self._paint_shift_layer(p,old_key,dx_old,'back')
             self._paint_shift_layer(p,new_key,dx_new,'back')
-            self._draw_props(p,compensate_scale=False,force_all=True)
+            # The shared keyboard/mouse belong to Axi & Loonbao only; DJ 史太龍
+            # brings his own deck, so never flash Axi props during his handover.
+            if old_key in ('axi','loonbao') and new_key in ('axi','loonbao'):
+                self._draw_props(p,compensate_scale=False,force_all=True)
             self._paint_shift_layer(p,old_key,dx_old,'front')
             self._paint_shift_layer(p,new_key,dx_new,'front')
         elif renderer is None:self._paint_axi_scene(p)
@@ -5418,6 +5422,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     win = PetWindow(cfg)
     win.register_character('loonbao','龍寶',render_loonbao)
+    win.register_character('shitailong','DJ 史太龍',render_shitailong)
     saved_ip=cfg.get('character_ip')
     if saved_ip in win._characters.entries and saved_ip!=win._shift.current:
         win._shift.current=saved_ip

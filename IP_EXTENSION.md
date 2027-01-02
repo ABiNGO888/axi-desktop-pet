@@ -76,3 +76,13 @@
 - **抱胸**：静态 `arms_crossed.png` 由批准参考图提取并贴合腰部，重建时把参考图的偏橙黄校正为身体同色（黄色亮部中位 253/204/81，身体 252/204/78），保留墨线、阴影与抗锯齿。
 - **尾巴随机摆动并真正换边**：`_tail_state` 初始在原图右侧 `side=+1`；每 2.4–4.8s 有 88% 概率取反 `side_target`，`side_cur` 以 `rig.ease(2.6,dt)` 平滑经 0 收进身体后方再镜像到左髋，停稳后绕根枢轴做 ±~11° 随机摆动（`sway_deg 11`，打字/音乐增 25%）。镜像轴为身体中线 src x=762（不是 content bbox 中心），`tail_pivot [1042,1215]`；`recess_src_px 42` 让尾巴再收进臀后 42 源像素，只露尾尖。
 - **三段渲染**：`render_loonbao(pet,p,stage)` 的 `back` 画任务牌→尾巴→身体（含脸颊线）→口水→表情眼/嘴/星星；窗口 `all` 时 `_draw_props(compensate_scale=False)` 画键鼠道具；`front` 画手臂（待机/打字/摸鼠）与音符/Z。换班时仍按原三段结构滑出滑入，键鼠只画一次。
+
+
+## 第三個 IP：DJ 史太龍（STALLION）— Phase 1 分層＋DJ-01 律動原型（v2.6.57）
+- 定位：只負責音樂陪伴（DJ 台前打碟、聽歌、帶動氣氛），不接桌面助理工作；角色設定沿用 canon `史太龙-棒球金链装.png` 與 v4 定稿立繪。
+- 素材：`assets/ips/shitailong/` 同 1373×1717 畫布 RGBA：`base.png`（透明母圖）、`head.png`（最上層整頭）、`body.png`（夾克／耳機／雙臂／雙手／DJ 台，頭下補畫與尾巴挖除）、`tail.png`（後層尾巴，pivot 1188,1120）；`meta.json` 已列圖層順序 `tail→body→head`、content_bbox、skeleton 21 個 anchor（root/waist/torso/neck/head/tail1-3/shoulder_L,R/paw_L,R/deck_root/jogL,R_spin/x_fader/vol_L,R/knob1-4）。
+- 渲染：`shitailong_ip.py` → `render_shitailong(pet,p,stage="all"|"back"|"front")`；`_assets` 按窗口快取縮放圖層；`groove_pose(now)` 輸出 DJ-01 律動參數；`_draw_deck_glow` 畫低透明度青色轉盤呼吸圈與金色混音台微光；`_draw_notes` 用 `_note_path` 手繪三枚向量音符（不依賴字型）。
+- 動作現況：DJ-01 `groove_idle` 原型（身體彈跳／左右輕晃＋頭部點頭歪頭＋尾巴擺動＋轉盤霓虹＋浮動音符）；DJ-02～DJ-15、手臂 8 變體與表情層尚未做，列於 `meta.json.animations_pending`。
+- 整合：`main.py` 註冊 `"shitailong"`／`"DJ 史太龍"`；換班緩衝不畫共用鍵鼠道具（該道具只屬阿蜥／龍寶）；`pet_actions.ShiftChange.SIDES` 加 `shitailong:1.0`。
+- 測試：`_test_shitailong_ip.py` 7 tests OK；`_test_loonbao_ip.py` 27 OK、`_test_ip_action_parity.py` PASS。
+- 重建：`python _build_shitailong_assets.py`（由 `source_v4_rgb.png` 重新去背、切 head/body/tail、補畫與輸出 meta）。
