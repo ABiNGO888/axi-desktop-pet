@@ -106,3 +106,10 @@
 - 做法：`TYPE_RIG`: `scale 6.8 → 9.5`（左 25×16→238×152、右 24×16→228×152）、`overlap 28 → 31`、`cut_row 288`、`keep_rows 286` 不變；premultiplied-alpha LANCZOS 放大、掌底指尖對齊原手腕軸；`build_type_rig_arms()` 加入 `offx/offy` 負偏移畫布（右掌 `px<0` 外擴到原 bbox 左側仍完整保留），rows≤286 原臂像素不變。
 - 量測：bbox 左 `[539,935,777,1344]`（238×409）／右 `[791,935,1019,1344]`（228×409）；wrist_row 283、wrist_center 103.92／106.17、tip_src `[643,1343]`／`[896.5,1343]`；paw_tip 對 pivot dx 0.08／0.67px；wrist_band_deg +18.47°／−17.73°、wrist_axis_off_deg 18.44°／−17.43°。
 - 測試：`_test_loonbao_ip.py` 28 OK（掌尺寸上限更新為寬≤270、高≤430、掌底寬 >190、tip/pivot 容差 1px）；action parity PASS、史太龍 7 OK；ZIP check_package Failures: 0。
+
+## 龍寶按鍵手掌改用更新版《手指.png》完整掌形（v2.6.61，2027-01-02，取代 v2.6.60 手型）
+- 依據：使用者回報 v2.6.60「這手不對啊!!!!!!!!!…你覺得哪裡不對自己改好!!!!!」，並在 21:00 重新上傳 `手指.png` 說「你直接用這個圖配置上去行嗎? 按鍵用的手」。新版兩隻掌都是 24×16、頂部同在 y=63：左 `(38,63,62,79)`、右 `(122,63,146,79)`，原樣拷貝為 `type_paw_source.png`（md5 `8a671c5dcf46ad801ab191397a3b8947`）。
+- 根因：v2.6.59/v2.6.60 用 `keep_rows=286` 遮掉掌頂前約 3 列原像素，圓拱掌頂被削平，只從 row 287 的全寬處開始貼，變成「平頂＋下排小指齒」的梳子狀。
+- 做法：`TYPE_RIG`: `scale 9.5`、`cut_row 288`、`paw_top_row 286`、`underlay_rows 28`；`_tr_composite(base, paw, px, py)` 完整 alpha-over 整隻手掌，不再有 keep_rows 遮罩；原袖 row 288 向下延伸 28 列作黃色底，掌頂半透明邊直接融入袖黃。
+- 量測：bbox 左 `[539,935,772,1373]`（233×438）／右 `[791,935,1019,1373]`（228×438）；wrist_row 283、wrist_center 103.92／106.17、tip_src `[643.0,1372.0]`／`[896.5,1372.0]`；paw_tip 104.0 對 pivot 103.92、105.5 對 106.17；band_deg +18.47°／−17.73°、axis_off 18.44°／−17.48°。
+- 測試：`_test_loonbao_ip.py` 28 OK（高度上限 ≤450；新增 r52 掌頂回歸：local 294 寬 <132、local 306 寬 >145）；action parity PASS、史太龍 7 OK；ZIP check_package Failures: 0。

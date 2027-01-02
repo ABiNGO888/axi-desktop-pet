@@ -2048,7 +2048,7 @@ class LoonbaoTests(unittest.TestCase):
             tv = meta['arms'][side]['variants']['type_rig']
             bx0, by0, bx1, by1 = tv['bbox']
             self.assertLessEqual(bx1 - bx0, 270, (side, 'r51 enlarged paw: still compact, no giant redraw'))
-            self.assertLessEqual(by1 - by0, 430, side)
+            self.assertLessEqual(by1 - by0, 450, side)
             # r50 keeps the wrist geometry of the original type arm exactly
             # (band tilt unchanged); the user's paw is pasted upright in the
             # sleeve axis, so axis_off == band_deg and the tip sits under the pivot.
@@ -2075,6 +2075,15 @@ class LoonbaoTests(unittest.TestCase):
                 L, R = int(xs.min()), int(xs.max())
                 for xx in (L + 2, R - 2):
                     self.assertTrue(new[y, xx, 3] > 128 and lum[y, xx] < 120, (side, ly, xx))
+            # r52: the FULL user-drawn paw is kept — its rounded crown starts
+            # near sleeve width right under the wrist and then flares out
+            # gradually.  (r50/r51 clipped the top rows flat, leaving a
+            # full-width brim at the first paw row — that was the wrong hand.)
+            def _w_at_local(ly):
+                xs = np.where(new[by0 + ly, :, 3] > 128)[0]
+                return int(xs.max() - xs.min() + 1) if len(xs) else 0
+            self.assertLess(_w_at_local(294), 132, (side, 'crown must not jump to full palm width'))
+            self.assertGreater(_w_at_local(306), 145, (side, 'paw crown must flare out below wrist'))
             # palm bottom is genuinely wider than the sleeve wrist (ref 圖1 fan):
             # 3 fingers + thumb fan out below the wrist band.
             paw_a = new[by0 + wr + 10:by1, :, 3] > 128
