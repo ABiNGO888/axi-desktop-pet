@@ -1236,6 +1236,17 @@ _ARM_ROOT_FADE_PX = 8.0
 #   again by the time it is allowed to poke outside the contour. Past that short
 #   root window the topmost sleeve is never masked, so arms crossing the chest /
 #   belly are never cut.
+# Round 42 (「肩部也不是封閉線條」「肩膀部位不要出身體外」): the r38-r41 closed
+# capsule shoulder cap is retired — the sleeve again starts OPEN at S: root
+# alpha feather (_ARM_ROOT_PAD_PX 0 / _ARM_ROOT_FADE_PX 8) + the 8 px silhouette
+# clip above + `_clip_arm_shoulder` (= _arm_melt_inner_root, inner ink dissolves
+# into the chest).  So the sleeve's own outer ink line flows out of the torso
+# shoulder contour and the inner line grows out of the chest yellow under the
+# chin shadow exactly like the rest artwork: no closed arc / capsule ball at
+# the shoulder.  (Tried widening the silhouette clip to the whole shoulder
+# zone: it hid the sleeve ink outside the contour while the in-body sleeve
+# covered the torso's own outline → long outline-less gap; allow-mask clip
+# zone → notch/ghost at the fade band.  The r28 8 px window is the clean look.)
 _ARM_ROOT_CLIP_LEN_SRC = 8.0
 _ARM_ROOT_CLIP_FADE_PX = 0.0
 # * Round 24 (肩部修整 + 按鍵時不出框): the typing sleeve was clipped along its

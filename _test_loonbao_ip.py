@@ -1406,33 +1406,31 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLessEqual(int(dark.sum()), 5000)
         self.assertLessEqual(int(dark[876:921].sum(axis=1).max()), 40)
 
-    def test_round38_typing_arm_closed_shoulder_cap_on_top(self):
-        """Round 38（龍寶的手還是沒在圖層上面）: 打字手臂的袖根不再是 S 處的方切截面。
+    def test_round42_open_shoulder_and_wrist_join(self):
+        """Round 42（「肩部也不是封閉線條」「肩膀部位不要出身體外」）: 封閉肩帽退休、開放式袖根回歸。
 
-        用戶截圖 93×111（右臂伸 KeyS、手掌按鍵）顯示袖根被下巴線切掉、內側墨線從半途才
-        出現。修正：BoneArmTemplate.render 新增 root_cap（TYPE/MOUSE style 開啟，ext=22
-        src px）——袖管沿臂軸往 S 後方延伸 ext，再以半徑＝袖外墨線半寬的圓頭收口（同寬
-        12 src 墨邊、同袖內黃色），整隻手臂是一張「封閉輪廓」的最上層貼圖；_draw_rig_arm
-        / _draw_mouse_arm 在 root_cap 時不再做 reveal_straight_arm_root / _clip_arm_root /
-        _clip_arm_shoulder（不羽化、不剪身體輪廓、不熔內側墨線），肩帽明確壓在下巴線與
-        身體外輪廓之上。"""
+        TYPE / MOUSE 的 root_cap 全部關閉（r38–r41 的封閉膠囊肩帽下線）。打字袖管回到
+        開放式管口：S 處方形起點由 reveal_straight_arm_root(pad0 / fade8) 羽化、前
+        _ARM_ROOT_CLIP_LEN_SRC(=8) src 以身體剪影硬裁（肩膀不出身體外）、內側墨線由
+        _clip_arm_shoulder → _arm_melt_inner_root(15→75) 融進胸口黃色；肩部沒有封閉
+        弧線，S 後方（proj<0）沒有像素。手＋袖是一張連續輪廓（單一連通域）。"""
         import inspect
         import cv2
         import animation_rig as rig
-        # style flags: typing + mouse use the closed capsule root; base stays opt-in
-        # (round 41: the extension is SIGNED — negative pushes the cap centre
-        # below S so the r40 taper's wider shoulder cap stays under the chin ink)
         for name, base in (('TYPE', rig.TYPE_ARM_STYLE), ('MOUSE', rig.MOUSE_ARM_STYLE)):
-            self.assertTrue(base.get('root_cap'), name)
-            self.assertNotEqual(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
-            self.assertLess(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
+            self.assertFalse(base.get('root_cap', False), name)
         self.assertFalse(rig.BONE_ARM_STYLE.get('root_cap', False))
+        self.assertEqual(float(loonbao_ip._ARM_ROOT_CLIP_LEN_SRC), 8.0)
         for fn in (loonbao_ip._draw_rig_arm, loonbao_ip._draw_mouse_arm):
             src = inspect.getsource(fn)
             code = '\n'.join(l for l in src.splitlines() if not l.lstrip().startswith('#'))
             self.assertIn("out_style.get('root_cap')", code)
             self.assertLess(code.index("out_style.get('root_cap')"),
                             code.index('reveal_straight_arm_root'))
+            self.assertIn('_clip_arm_root(', code)
+        self.assertIn('_clip_arm_shoulder(', inspect.getsource(loonbao_ip._draw_rig_arm))
+        self.assertIn('_arm_melt_inner_root', inspect.getsource(loonbao_ip._clip_arm_shoulder))
+
         st = loonbao_ip._assets(315, 386, 255)
         s, dx, dy = st['scale'], st['dx'], st['dy']
         kb = loonbao_ip._keyboard_prop_cfg()
@@ -1452,16 +1450,17 @@ class LoonbaoTests(unittest.TestCase):
             arr, (x0, y0), b = tpl[side].render(S_src, K_src, side, press=0.0, style=style,
                                                finger_deg=0.0)
             h_im, w_im = arr.shape[:2]
-            self.assertEqual(arr.shape[2], 4)
+            rect = (x0, y0, w_im, h_im)
+            a_raw = arr[..., 3].astype(np.int32).copy()
             S = np.asarray(b['S'], dtype=np.float64)
             pts = np.asarray(b['pts'], dtype=np.float64)
-            d0 = pts[1] - pts[0]
+            arr = rig.reveal_straight_arm_root(arr, rect, tuple(float(q) for q in S), pts,
+                                               pad_px=loonbao_ip._ARM_ROOT_PAD_PX,
+                                               fade_px=loonbao_ip._ARM_ROOT_FADE_PX)
+            arr = loonbao_ip._clip_arm_root(arr, rect, S, pts)
+            arr = loonbao_ip._clip_arm_shoulder(arr, rect, S, pts, None)
+            d0 = pts[-1] - pts[0]
             d0 = d0 / max(1e-9, float(np.hypot(d0[0], d0[1])))
-            R = float(b['sleeve_half_root_src'])
-            ext = float(style['root_cap_ext_src'])
-            ink_w = float(tpl[side].root_cap_ink_w)
-            self.assertGreaterEqual(ink_w, 9.0)
-            self.assertLessEqual(ink_w, 15.0)
             ys = np.arange(y0, y0 + h_im, dtype=np.float32) + 0.5
             xs = np.arange(x0, x0 + w_im, dtype=np.float32) + 0.5
             px = xs[None, :] - np.float32(S[0])
@@ -1469,55 +1468,63 @@ class LoonbaoTests(unittest.TestCase):
             proj = px * np.float32(d0[0]) + py * np.float32(d0[1])
             perp = px * np.float32(-d0[1]) + py * np.float32(d0[0])
             al = arr[..., 3].astype(np.int32)
-
-            def pix_at(pr, se):
-                ix = int(np.argmin(np.abs(xs - (S[0] + pr * d0[0] + se * (-d0[1])))))
-                iy = int(np.argmin(np.abs(ys - (S[1] + pr * d0[1] + se * d0[0]))))
-                return ix, iy
-
-            def lum_of(j, i):
-                rgb = arr[j, i, :3].astype(np.float32)
-                return float(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2])
-
-            # (1) rounded cap sits BEHIND S: yellow fill at the cap centre (proj = -ext)
-            i, j = pix_at(-ext, 0.0)
-            self.assertGreaterEqual(int(al[j, i]), 245, (side, key, 'cap centre empty'))
-            self.assertGreater(lum_of(j, i), 150.0, (side, key, 'cap centre not yellow'))
-            # (2) closed ink rim at the back pole (proj = -(ext + R - ink/2))
-            i, j = pix_at(-(ext + R - ink_w * 0.5), 0.0)
-            self.assertGreaterEqual(int(al[j, i]), 200, (side, key, 'back rim missing'))
-            self.assertLess(lum_of(j, i), 110.0, (side, key, 'back rim not ink'))
-            # (3) nothing beyond the rounded end
-            i, j = pix_at(-(ext + R + 4.0), 0.0)
-            self.assertLessEqual(int(al[j, i]), 8, (side, key))
-            # (4) topmost closed root: the rendered sprite is FINAL — the inner ink
-            #     line right below S (inside the body silhouette) stays fully opaque
-            #     (old melt faded it to ~0 over proj 15..75).
+            # (1) open root: nothing behind S (no closed cap / capsule)
+            self.assertEqual(int(al[proj < -1.0].max()), 0, (side, key, 'closed cap behind S'))
+            # (2) soft root feather, then the sleeve is fully opaque top layer
+            c2 = al[(np.abs(proj - 2.0) < 1.0) & (np.abs(perp) < 6.0)]
+            c30 = al[(np.abs(proj - 30.0) < 1.5) & (np.abs(perp) < 6.0)]
+            self.assertLess(int(c2.max()) if c2.size else 0, 200, (side, key, 'root not feathered'))
+            self.assertGreaterEqual(int(c30.max()) if c30.size else 0, 250, (side, key, 'sleeve not opaque'))
+            # (3) silhouette clip of the root window (soft multiply by body sil):
+            #     outside the silhouette the root is (near) zero — 肩膀不出身體外
             silv = sil[y0:y0 + h_im, x0:x0 + w_im]
-            ink_band = (np.abs(np.abs(perp) - np.float32(R - ink_w * 0.5)) < 3.0)
-            zone = ink_band & (proj > 4.0) & (proj < 40.0) & (silv > 0.5)
-            self.assertTrue(zone.any(), (side, key, 'no ink band inside body near root'))
-            self.assertGreaterEqual(int(al[zone].max()), 220, (side, key, 'root ink melted'))
-            # (5) cap ↔ sleeve ↔ paw: ONE connected alpha component
+            z = (proj > 0.0) & (proj <= 8.0) & (silv < 0.05)
+            self.assertLessEqual(int(al[z].max()) if z.any() else 0, 40, (side, key, 'root outside body'))
+            zin = (proj > 4.0) & (proj <= 8.0) & (silv > 0.95) & (np.abs(perp) < 6.0)
+            if zin.any():
+                self.assertGreaterEqual(int(al[zin].max()), 150, (side, key, 'root inside body missing'))
+            # (4) inner ink melts into the chest over the radial zone 15->75 from S
+            #     while the outer ink stays opaque: final alpha == raw × (1 − zone×inner)
+            #     inside the body (same formula contract as _arm_melt_inner_root).
+            kx, ky = float(pts[-1][0] - S[0]), float(pts[-1][1] - S[1])
+            klen = float(np.hypot(kx, ky))
+            rx_ref, ry_ref = loonbao_ip._ARM_INNER_BODY_REF_SRC
+            if kx * (ry_ref - S[1]) - ky * (rx_ref - S[0]) < 0.0:
+                kx, ky = -kx, -ky
+            signed = (np.float32(kx) * py - np.float32(ky) * px) * np.float32(1.0 / max(1e-6, klen))
+            drad = np.sqrt(px * px + py * py)
+            m0, m1 = loonbao_ip._ARM_INNER_MELT_ZONE_SRC
+            soft = float(loonbao_ip._ARM_INNER_MELT_SOFT_SRC)
+            inner = np.clip(signed / np.float32(soft) + 0.5, 0.0, 1.0)
+            t = np.clip((drad - np.float32(m0)) / np.float32(m1 - m0), 0.0, 1.0)
+            zone = 1.0 - (t * t * (np.float32(3.0) - np.float32(2.0) * t))
+            keep_exp = 1.0 - zone * inner
+            chk = (silv > 0.95) & (proj > 9.0) & (a_raw > 0)
+            diff = np.abs(al[chk] - a_raw[chk] * keep_exp[chk])
+            self.assertLessEqual(float(diff.max()), 6.0, (side, key, 'melt contract broken', float(diff.max())))
+            # outer half stays fully opaque near the shoulder; inner half is visibly melted there
+            ink_band = (np.abs(np.abs(perp) - np.float32(float(b['sleeve_half_root_src']) * 0.9)) < 5.0) & (silv > 0.95) & (a_raw > 0)
+            outer_near = ink_band & (signed < -0.6) & (drad > 48.0) & (drad < 64.0) & (proj > 10.0) & (a_raw >= 128)
+            inner_near = ink_band & (signed > 0.6) & (drad > 48.0) & (drad < 64.0) & (proj > 10.0) & (a_raw >= 128)
+            if outer_near.any():
+                self.assertLessEqual(float(np.abs(al[outer_near] - a_raw[outer_near]).max()), 2.0,
+                                     (side, key, 'outer ink changed'))
+            if inner_near.any() and outer_near.any():
+                self.assertLess(float(al[inner_near].mean()), float(a_raw[inner_near].mean()) - 30.0,
+                                (side, key, 'inner ink not melted near shoulder'))
+            # (5) sleeve + open palm: ONE connected alpha component (手與手臂連起來)
             kept = al > 40
-            _n, labels = cv2.connectedComponents(kept.astype(np.uint8), connectivity=8)
-            cap_lab = set(np.unique(labels[kept & (proj < -ext + 2.0)])) - {0}
-            paw_lab = set(np.unique(labels[kept & (proj >= float(b['s_arc'][-1]))])) - {0}
-            self.assertTrue(cap_lab, (side, key, 'cap missing'))
-            self.assertTrue(paw_lab, (side, key, 'paw missing'))
-            self.assertTrue(cap_lab & paw_lab, (side, key, 'cap/arm/paw severed'))
+            n_lab, _labels = cv2.connectedComponents(kept.astype(np.uint8), connectivity=8)
+            self.assertEqual(n_lab - 1, 1, (side, key, 'arm + palm severed'))
 
+    def test_round39_typing_vertical_paw_and_long_reach_on_top(self):
+        """Round 39（手指是平的往下方向＋手變長時保持圖層在上面）＋ Round 42 手袖一體:
 
-    def test_round39_typing_vertical_paw_ball_wrist_and_long_reach_on_top(self):
-        """Round 39（龍寶的手指是平的往下方向＋手變長時請保持圖層在上面）:
-
-        ① 打字爪不再跟著手臂弦線旋轉：指頭維持 rest 原畫的「平的往下」方向
-           （finger_deg == 0），只有袖管一條直線對準按鍵；彎折的手腕由 round-15
-           半圓球節（半徑＝手腕帶半寬、同墨邊）收口，袖管結束在手腕樞紐上
-           （cuff_overlap 0），任何伸長/角度袖線都與球節相切，不開 V 口、
-           不破面、指尖仍精準落在鍵心。
-        ② 伸長的手臂永遠畫在最上層：rest 0 < mouse 1 < 正在伸長的打字手 2，
-           長伸手跨過身體時不會被另一隻靜止手臂的圖層蓋住（破面）。"""
+        ① 打字爪維持 rest 原畫的「平的往下」方向（finger_deg == 0），只有袖管直線對準
+           按鍵；手掌是原畫開口爪（無球節、無圓頂），袖管沿同一條弦線穿過手腕樞紐 W
+           再往前延伸 wrist_join_ov（wrist_join_open）墊在爪下，彎折手腕外彎的楔形
+           缺口由袖管自己補滿，手＋袖輪廓連續、沒有封閉線條。
+        ② 伸長的手臂永遠畫在最上層：rest 0 < mouse 1 < 正在伸長的打字手 2。"""
         import inspect
         import math
         from unittest.mock import patch
@@ -1526,30 +1533,25 @@ class LoonbaoTests(unittest.TestCase):
         # -- style flags ------------------------------------------------------
         T = rig.TYPE_ARM_STYLE
         self.assertTrue(T.get('force_finger_deg'), 'typing paw must keep finger_deg 0')
-        self.assertTrue(T.get('wrist_ball_joint'), 'bent wrist needs the ball-joint cap')
-        self.assertEqual(float(T.get('cuff_overlap_src', -1.0)), 0.0,
-                         'sleeve must end on the wrist pivot')
-        self.assertTrue(T.get('root_cap'))
+        self.assertFalse(T.get('wrist_ball_joint'), 'round 42: no ball-joint cap on the palm')
+        self.assertTrue(T.get('wrist_join_open'), 'round 42: open wrist join')
+        self.assertEqual(float(T.get('cuff_overlap_src', -1.0)), 0.0)
+        self.assertFalse(T.get('root_cap'))
         self.assertFalse(rig.BONE_ARM_STYLE.get('wrist_ball_joint', False))
         self.assertFalse(rig.BONE_ARM_STYLE.get('force_finger_deg', False))
         M = rig.MOUSE_ARM_STYLE
         self.assertFalse(M.get('wrist_ball_joint'))
         self.assertFalse(M.get('force_finger_deg'))
         self.assertEqual(float(M.get('cuff_overlap_src')), 6.0)
-        # -- templates built with the runtime style carry the ball cap -------
-        # Round 40 (手掌封閉線條): the paw is now ONE closed dome sprite whose
-        # radius is measured from the paw's own wrist column silhouette (+0.4),
-        # so it hugs (not equals) wrist_band_half_src; round 41 adds the cone.
+        self.assertFalse(M.get('root_cap'))
+        # -- templates are the original open type paw (no dome / no ball cap) --
         st = loonbao_ip._assets(315, 386, 255)
         tpl = loonbao_ip._bone_arm_templates(st['meta'])
         self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.16, places=6)
         for side in ('left', 'right'):
-            self.assertTrue(hasattr(tpl[side], 'ball_radius_src'), side)
-            self.assertTrue(getattr(tpl[side], 'wrist_closed_cap', False), side)
-            self.assertLess(abs(float(tpl[side].ball_radius_src)
-                               - float(tpl[side].wrist_band_half_src)), 4.0, side)
-            self.assertGreaterEqual(float(tpl[side].ball_radius_src),
-                                    float(tpl[side].wrist_band_half_src) - 0.05, side)
+            self.assertFalse(hasattr(tpl[side], 'ball_radius_src'), side)
+            self.assertFalse(getattr(tpl[side], 'wrist_closed_cap', False), side)
+            self.assertAlmostEqual(float(tpl[side].paw_pivot[1]), 14.0, places=6)
         # -- source contract --------------------------------------------------
         rig_src = inspect.getsource(loonbao_ip._draw_rig_arm)
         self.assertIn('_arm_mode_resolve(', rig_src)
@@ -1560,6 +1562,8 @@ class LoonbaoTests(unittest.TestCase):
         front_src = inspect.getsource(loonbao_ip._render_front)
         self.assertIn('_arm_draw_priority', front_src)
         self.assertIn('arm_order', front_src)
+        j_src = inspect.getsource(rig.BoneArmTemplate.solve)
+        self.assertIn('wrist_join_open', j_src)
 
         # -- runtime: every one of the 60 keys -> vertical paw, straight sleeve,
         #    exact tip (poke eased to the key, dt capped at 0.1s per frame) -----
@@ -1648,33 +1652,27 @@ class LoonbaoTests(unittest.TestCase):
             p.end()
         self.assertEqual(calls2, ['right', 'left'])
 
-    def test_round40_41_tapered_sleeve_closed_paw_and_shoulder_cap_under_chin(self):
-        """Round 40/41（手掌也不是封閉線條 / 手臂要有些粗細 / 肩部銜接處不是封閉線條）:
+    def test_round40_42_tapered_sleeve_open_paw_wrist_join(self):
+        """Round 40/42（手臂粗細不用再調 / 手與手臂連起來、不是封閉線條）:
 
-        ① 袖管是溫和錐形：肩端半寬 = 腕端半寬 × sleeve_taper（1.16），沿臂
-           單調收窄（不是等寬柱狀体）。
-        ② 手掌是一張封閉圓頂貼圖（wrist_closed_cap，dome 半徑量自掌腕列自身
-           剪影半寬 +0.4）——袖口端被圓頂完全蓋住，掌輪廓封閉無弦線。
-        ③ 肩帽是封閉膠囊圓頂，且 root_cap_ext_src 為「有號」−14：帽心落在 S
-           下方 14 src，帽頂只高出 S (R − 14)= 38.6 src——全部 60 鍵（含幾乎
-           垂直的 Space / Enter）帽頂都停在下巴墨線下緣之下 ≥ 3 src px（不再
-           埋進下巴墨線裡被吞掉，肩部輪廓讀起來是封閉的）；S..帽心之間袖管
-           半寬改成與圓帽同截面（sqrt(R²−(s_eq−s)²)），圓帽與袖線相切無台階。"""
+        ① 錐形袖保留：肩端半寬 = 腕端半寬 × sleeve_taper（1.16），沿臂單調收窄。
+        ② 手掌是原畫開口爪（無圓頂/球節）：直臂（θ=0）時 wrist_join_ov == 0，
+           袖管止於 W，爪腕帶原畫墨線直接接上袖線（無任何封閉線條）。
+        ③ 彎腕（θ>0）：袖管弦線穿過 W 再沿弦延伸 ov = b_half·sin|θ| − h0·cosθ + pad，
+           外彎楔形缺口剛好被袖管補滿、袖線交於爪腕帶外上角（半徑/偏移公式）；
+           全部 60 鍵 ov ∈ [0, max] 且極端外傾鍵（θ≈37°）ov 最大。"""
         import inspect
+        import math
         import animation_rig as rig
 
         T = rig.TYPE_ARM_STYLE
-        M = rig.MOUSE_ARM_STYLE
         self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.16, places=6)
-        for base in (T, M):
-            self.assertTrue(base.get('root_cap'))
-            self.assertLess(float(base.get('root_cap_ext_src', 0.0)), 0.0)
-        # signed ext is honoured by both the cap painter and the sleeve profile
-        src = inspect.getsource(rig.BoneArmTemplate._paint_root_cap)
-        self.assertNotIn('max(0.0, float(st.get(\'root_cap_ext_src\'', src)
+        self.assertEqual(float(T.get('wrist_join_pad_src', 0.0)), 1.0)
+        self.assertFalse(T.get('wrist_ball_joint'))
+        self.assertFalse(T.get('root_cap'))
         rsrc = inspect.getsource(rig.BoneArmTemplate.render)
         self.assertIn('_hw_at(', rsrc)
-        self.assertIn('s_eq = max(0.0, -cap_ext)', rsrc)
+        self.assertIn('wrist_join_open', inspect.getsource(rig.BoneArmTemplate.solve))
 
         st = loonbao_ip._assets(315, 386, 255)
         s, dx, dy = st['scale'], st['dx'], st['dy']
@@ -1685,7 +1683,7 @@ class LoonbaoTests(unittest.TestCase):
         kb_top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
         tpl = loonbao_ip._bone_arm_templates(st['meta'])
 
-        # -- ① taper + ② closed dome + ③ cap apex on a straight-down right arm --
+        # -- ① taper + ② straight-down arm: open root, no cap behind S, ov == 0 --
         S = np.asarray(rig.skeleton_arm(st['meta'], 'right')['shoulder'], dtype=np.float64)
         style = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, 'right')
         K = (float(S[0]), float(S[1]) + 520.0)
@@ -1693,14 +1691,16 @@ class LoonbaoTests(unittest.TestCase):
         al = u8[..., 3]
         R = float(b['sleeve_half_root_src'])
         Rw = float(b['sleeve_half_width_src'])
-        ext = float(style['root_cap_ext_src'])
         self.assertAlmostEqual(R, Rw * 1.16, delta=0.05)
-        self.assertAlmostEqual(R, float(tpl['right'].ball_radius_src), delta=4.0)
-        self.assertTrue(getattr(tpl['right'], 'wrist_closed_cap', False))
-        # apex: topmost opaque row == S.y - (R + ext) (straight down)
+        self.assertAlmostEqual(float(b['wrist_join_ov']), 0.0, places=6)
+        self.assertFalse(hasattr(tpl['right'], 'ball_radius_src'))
         ys, xs = np.where(al >= 128)
         top = int((ys + y0).min())
-        self.assertLessEqual(abs(top - (S[1] - (R + ext))), 1.6, (top, S[1] - (R + ext)))
+        # open root: the topmost opaque row sits a few px BELOW S (root feather),
+        # never above S (no closed cap behind the shoulder).
+        self.assertGreaterEqual(top, int(S[1]) - 1, (top, S[1]))
+        self.assertLessEqual(top, int(S[1]) + 10, (top, S[1]))
+        self.assertEqual(int(al[(ys + y0) < int(S[1]) - 2].max()) if ((ys + y0) < int(S[1]) - 2).any() else 0, 0)
         # widths shrink monotonically shoulder -> wrist (hand zone excluded)
         ws = []
         for dyv in (70, 110, 160, 210, 260, 310):
@@ -1710,52 +1710,42 @@ class LoonbaoTests(unittest.TestCase):
         for a, c in zip(ws[:-1], ws[1:]):
             self.assertGreaterEqual(a, c, ws)
         self.assertGreater(ws[0] - ws[-1], 6.0, ws)
-        # dome rim at the shoulder apex is ink, yellow inside; nothing above apex
-        ax = int(round(S[0])) - x0
-        ay = top - y0
-        self.assertLess(float(u8[ay + 4, ax, :3].astype(np.float32).mean()), 110.0, 'cap apex rim not ink')
-        self.assertGreater(float(u8[ay + 18, ax, :3].astype(np.float32).mean()), 150.0, 'cap inside not yellow')
-        self.assertLessEqual(int(al[ay - 3, ax]), 8, 'pixels above the cap apex')
 
-        # -- ③ every one of the 60 keys: cap apex stays under the chin ink band --
-        from PIL import Image
-        body = np.array(Image.open(os.path.join(loonbao_ip._IP_DIR, 'body.png')).convert('RGBA')).astype(np.float32)
-        lum = body[..., :3] @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
-        dark = (lum < 120) & (body[..., 3] > 128)
-
-        def band_bottom(x):
-            ys_ = np.where(dark[820:1000, int(round(x))])[0] + 820
-            if not len(ys_):
-                return None
-            grp = [ys_[0]]
-            for y in ys_[1:]:
-                if y - grp[-1] <= 2:
-                    grp.append(y)
-                else:
-                    break
-            return int(grp[-1])
-
-        gaps = []
+        # -- ③ all 60 keys: chord through W, ov == b_half*sin − h0*cos + pad -----
+        ovs = []
         n = 0
         for code, (u, v) in kb['key_centers'].items():
             side = 'right' if u >= 0.5 else 'left'
-            # key centre in 315-window px -> src (same mapping as round 39 test)
             tx, ty = kb_left + u * kw, kb_top + v * kh
             K_src = ((tx - dx) / s, (ty - dy) / s)
             Ss = np.asarray(rig.skeleton_arm(st['meta'], side)['shoulder'], dtype=np.float64)
             sty = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
             arr, (ax0, ay0), bb = tpl[side].render(Ss, K_src, side, press=0.0, style=sty, finger_deg=0.0)
-            a3 = arr[..., 3]
-            yy, xx = np.where(a3 >= 128)
-            m = (np.abs((xx + ax0) - Ss[0]) <= 90) & (np.abs((yy + ay0) - Ss[1]) <= 110)
-            t_row = int((yy[m] + ay0).min())
-            colx = float(np.median((xx[m & ((yy + ay0) == t_row)]) + ax0))
-            bot = band_bottom(colx)
-            if bot is not None:
-                gaps.append(t_row - bot)
+            W = np.asarray(bb['W'], dtype=np.float64)
+            Ws = np.asarray(bb['W_sleeve'], dtype=np.float64)
+            d = Ws - Ss
+            d = d / max(1e-9, float(np.hypot(d[0], d[1])))
+            # chord passes through the wrist pivot W
+            self.assertLess(abs(float(d[0] * (W - Ss)[1] - d[1] * (W - Ss)[0])), 1e-6, code)
+            ov = float(np.hypot(*(Ws - W)))
+            wd = np.array([math.sin(math.radians(float(bb['wrist_axis_deg']))),
+                           math.cos(math.radians(float(bb['wrist_axis_deg'])))], dtype=np.float64)
+            cosang = min(1.0, abs(float(d[0] * wd[0] + d[1] * wd[1])))
+            sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
+            b_half = float(tpl[side].wrist_band_half_src) * float(tpl[side].hand_scale)
+            h0 = float(tpl[side].paw_pivot[1]) * float(tpl[side].hand_scale)
+            need = b_half * sinang - h0 * cosang + float(T['wrist_join_pad_src'])
+            exp = max(float(T['cuff_overlap_src']), min(need, float(T['wrist_join_max_src'])))
+            self.assertAlmostEqual(ov, exp, delta=1e-4, msg=(code, ov, exp))
+            self.assertAlmostEqual(ov, float(bb['wrist_join_ov']), delta=1e-6, msg=code)
+            ovs.append(ov)
+            # open palm: no ball cap attrs on the template or the bones dict
+            self.assertNotIn('ball_radius_src', bb, code)
             n += 1
         self.assertEqual(n, 60)
-        self.assertGreaterEqual(min(gaps), 4.0, ('shoulder cap buried in chin ink', min(gaps)))
+        self.assertGreaterEqual(max(ovs), 15.0, 'extreme outward keys need a real wrist overlap')
+        self.assertLessEqual(max(ovs), float(T['wrist_join_max_src']) + 1e-6)
+        self.assertGreaterEqual(min(ovs), 0.0)
 
 
 if __name__ == '__main__':

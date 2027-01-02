@@ -1169,30 +1169,38 @@ TYPE_ARM_STYLE = {
     'finger_out_ramp_src': 110.0,
     'finger_out_max_deg': 15.0,
     'finger_out_rest_ramp_src': 96.0,
-    # Round 38: closed capsule shoulder root drawn topmost over the body/chin
-    # (replaces the old root fade + silhouette clip + inner ink melt chain).
-    'root_cap': True,
-    # Round 41: apex = S - dir*(R + ext).  R = half_root = 52.6 (r40 taper 1.16)
-    # and the chin ink band bottom is ~46-50 src above S, so ext is negative
-    # (-10): the cap centre sits 10 px BELOW S, apex only 42.6 px above S →
-    # the whole closed cap arc stays ~8 src px clear under the chin line for
-    # every key pose (also flattens the r40 "sausage end" into a shoulder ball).
-    'root_cap_ext_src': -14.0,
+    # Round 42 (「手與手臂是連起來的，不是封閉線條，肩部也不是封閉線條」「肩膀
+    # 部位不要出身體外」): the closed capsule shoulder cap is GONE.  The sleeve
+    # is a normal open-top tube again: its squared root at S is feathered by
+    # loonbao_ip._draw_rig_arm (reveal_straight_arm_root pad 0 / fade 8) and
+    # clipped to the body silhouette over the shoulder zone (_clip_arm_root,
+    # _ARM_ROOT_CLIP_LEN_SRC) so the shoulder never pokes outside the torso
+    # contour; the inner (chest-facing) ink line dissolves into the chest via
+    # _arm_melt_inner_root.  No closed arc anywhere at the shoulder.
+    'root_cap': False,
     # Round 39 (手指是平的往下方向 / 手變長時保持圖層在上面): the typing paw no
     # longer rotates with the arm chord.  The rigid paw keeps the REST artwork's
     # orientation — fingers flat, pointing straight DOWN (finger_deg == 0) — while
-    # the ruler-straight sleeve still aims at the key.  The bent wrist is covered
-    # by the round-15 half-disk ball-joint cap (radius == wrist band half width,
-    # same ink rim) and the sleeve ends exactly on the wrist pivot (cuff_overlap
-    # 0) so its two outline lines stay tangent to the cap circle at ANY reach:
-    # no V notch / no gap / no broken face at the wrist even on the longest keys.
+    # the ruler-straight sleeve still aims at the key.
+    # Round 42 (手掌不是封閉線條): the r39 half-disk / r40 full-dome wrist cap is
+    # GONE too — the palm is the untouched original type paw (rows hy0..h, open
+    # top wrist band whose side ink lines run straight into the hand outline, no
+    # ink ring around the palm → hand and sleeve read as ONE continuous limb).
+    # The bent wrist (vertical paw + angled chord) is closed by letting the
+    # sleeve run PAST the wrist pivot along its own chord by a pose-adaptive
+    # overlap (wrist_join_open): the sleeve's own yellow + outer ink line fill
+    # the outer-bend wedge and hand over to the paw's outline (no V gap, no
+    # closed cap line).
     'force_finger_deg': True,
-    'wrist_ball_joint': True,
+    'wrist_ball_joint': False,
     'cuff_overlap_src': 0.0,
+    'wrist_join_open': True,
+    'wrist_join_pad_src': 1.0,
+    'wrist_join_max_src': 26.0,
     # Round 40 (手臂要有些些粗細分別，越上臂越粗一些些，不是生硬的柱狀体): the
     # straight sleeve is a gentle cone — shoulder end 16 % wider than the wrist
-    # end (wrist half width stays == paw band at hand_scale so the closed palm
-    # dome still tucks the sleeve end in completely).
+    # end (wrist half width stays == paw band at hand_scale so the sleeve ink
+    # lines meet the paw's wrist-band ink lines seamlessly).
     'sleeve_taper': 1.16,
 }
 
@@ -1237,10 +1245,9 @@ MOUSE_ARM_STYLE = {
     'finger_out_ramp_src': 110.0,
     'finger_out_max_deg': 8.0,
     'finger_out_rest_ramp_src': 96.0,
-    # Round 38: same closed capsule shoulder root as typing (arm drawn
-    # topmost over the body/chin outline, no root fade / silhouette clip).
-    'root_cap': True,
-    'root_cap_ext_src': -14.0,
+    # Round 42: open shoulder again — same as typing: no closed capsule cap
+    # (loonbao_ip._draw_mouse_arm runs the root feather + silhouette clip).
+    'root_cap': False,
 }
 
 
@@ -2050,6 +2057,33 @@ class BoneArmTemplate:
         wd = np.array([math.sin(math.radians(wrist_deg)),
                        math.cos(math.radians(wrist_deg))], dtype=np.float64)
         W_sleeve = b['W'] + wd * float(st['cuff_overlap_src'])
+        if bool(st.get('wrist_join_open', False)) and bool(st.get('arc_straight', False)):
+            # Round 42 (手與手臂連起來、不是封閉線條): the paw keeps the original
+            # open-top wrist band (no dome / no half-disk cap).  The straight
+            # sleeve chord goes EXACTLY through the wrist pivot W and then runs
+            # PAST it along the same chord by a pose-adaptive overlap ov: the
+            # sleeve's own yellow + outer ink line cover the outer-bend wedge
+            # between the tilted chord and the vertical paw band and hand over
+            # to the paw's ink lines (drawn on top), so the outline reads as
+            # ONE continuous limb at any wrist bend — no V gap, no closed ring.
+            #   wedge depth (paw band's outer top corner, axial from W):
+            #       need = b_half*sin|θ| − h0*cos θ   (θ = chord vs paw axis)
+            #   ov = clamp(need + pad, min_ov, max_ov)
+            d = b['W'] - b['S']
+            dl = float(np.hypot(d[0], d[1]))
+            if dl > 1e-6:
+                d = d / dl
+                cosang = abs(float(d[0] * wd[0] + d[1] * wd[1]))
+                cosang = min(1.0, max(0.0, cosang))
+                sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
+                b_half = float(self.wrist_band_half_src) * float(self.hand_scale)
+                h0 = float(self.paw_pivot[1]) * float(self.hand_scale)
+                need = b_half * sinang - h0 * cosang + float(st.get('wrist_join_pad_src', 1.0))
+                ov0 = float(st.get('cuff_overlap_src', 0.0) or 0.0)
+                ov_max = float(st.get('wrist_join_max_src', 26.0))
+                ov = max(ov0, min(need, ov_max))
+                b['wrist_join_ov'] = float(ov)
+                W_sleeve = b['W'] + d * ov
         b['W_sleeve'] = W_sleeve
         b['wrist_axis_deg'] = wrist_deg
         # Centreline S -> W_sleeve: either ONE joint-free smooth arc (hug / legacy

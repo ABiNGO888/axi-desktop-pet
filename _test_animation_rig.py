@@ -289,14 +289,16 @@ def _assert_joint_free_curve(b, tag, require_bow=False):
 
 
 def _assert_straight_arm(tpl, b, tag):
-    """Round 39 contract (手指是平的往下方向 + 手變長時保持圖層在上面): the sleeve is
-    still ONE ruler-straight line S->W_sleeve (手都不要弯曲, zero curvature, constant
-    width) but the rigid paw NO LONGER rotates with the chord: it keeps the rest
-    artwork's orientation — finger_deg == 0, fingers flat down.  The bent wrist is
-    closed by the half-disk ball-joint cap (radius == wrist band half width) and
-    the sleeve ends exactly on the wrist pivot (cuff_overlap 0), so the sleeve ink
-    lines stay tangent to the cap circle at any reach and the rigid paw tip still
-    lands exactly on the key."""
+    """Round 42 contract (「手與手臂是連起來的，不是封閉線條，肩部也不是封閉線條」):
+    the sleeve is ONE ruler-straight line S->W_sleeve (手都不要弯曲, zero curvature)
+    and the rigid paw keeps the rest artwork's vertical orientation (finger_deg
+    == 0, fingers flat down).  NO ball-joint / dome / capsule anywhere: the paw
+    is the original open-top type paw (no wrist cap, rows above the pivot = the
+    art's own wrist band) and the sleeve chord passes THROUGH the wrist pivot W
+    and runs PAST it by a pose-adaptive overlap ov (wrist_join_open) that fills
+    the outer-bend wedge and hands the outline over to the paw's own ink lines —
+    the limb reads as ONE continuous tube at any wrist bend, no closed ring, no
+    V gap; the rigid paw tip still lands exactly on the key."""
     S = np.asarray(b['S'], dtype=float)
     W = np.asarray(b['W'], dtype=float)
     Ws = np.asarray(b['W_sleeve'], dtype=float)
@@ -314,32 +316,43 @@ def _assert_straight_arm(tpl, b, tag):
     chord_deg = math.degrees(math.atan2(v[0], v[1]))
     if abs(chord_deg) > 5.0:
         assert abs(float(b['finger_deg']) - chord_deg) > 5.0, (tag, 'paw rotated with chord?', b['finger_deg'], chord_deg)
-    # ball-joint wrist: sleeve ends exactly at the pivot (cuff_overlap 0) and the
-    # paw sprite carries the half-disk cap of radius == wrist band half width
-    assert float(np.hypot(*(Ws - W))) < 1e-6, (tag, 'sleeve must end on wrist pivot', Ws, W)
+    # Round 42 (手掌不是封閉線條): NO ball-joint / dome — the template carries the
+    # untouched original type paw (pivot row == the art's own wrist band rows).
+    assert not hasattr(tpl, 'ball_radius_src') and 'ball_radius_src' not in b, (
+        tag, 'round 42: palm is open, no ball-joint / dome cap')
+    assert not getattr(tpl, 'wrist_closed_cap', False), (tag, 'round 42: no closed wrist cap')
+    assert abs(float(tpl.paw_pivot[1]) - 14.0) < 1e-6, (
+        tag, 'paw pivot must sit on the original wrist row (14)', tpl.paw_pivot)
+    # open wrist join: chord passes through W and runs past it along the chord
+    assert abs(float((W - S) @ nrm)) < 1e-6, (tag, 'chord must pass exactly through the wrist pivot', (W - S) @ nrm)
+    ov = float(np.hypot(*(Ws - W)))
+    assert abs(ov - float(b['wrist_join_ov'])) < 1e-6, (tag, 'sleeve must end W + chord*ov', ov, b.get('wrist_join_ov'))
+    assert 0.0 <= ov <= float(r.TYPE_ARM_STYLE['wrist_join_max_src']) + 1e-6, (tag, ov)
+    # overlap == clamp(b_half*sin|θ| − h0*cos θ + pad, min 0, max)
+    wd = np.array([math.sin(math.radians(float(b['wrist_axis_deg']))),
+                   math.cos(math.radians(float(b['wrist_axis_deg'])))], dtype=float)
+    d = v / L
+    cosang = min(1.0, abs(float(d[0] * wd[0] + d[1] * wd[1])))
+    sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
+    b_half = float(tpl.wrist_band_half_src) * float(tpl.hand_scale)
+    h0 = float(tpl.paw_pivot[1]) * float(tpl.hand_scale)
+    need = b_half * sinang - h0 * cosang + float(r.TYPE_ARM_STYLE['wrist_join_pad_src'])
+    exp = max(float(r.TYPE_ARM_STYLE['cuff_overlap_src']), min(need, float(r.TYPE_ARM_STYLE['wrist_join_max_src'])))
+    assert abs(ov - exp) < 1e-4, (tag, 'wrist join overlap', ov, exp, need, sinang, cosang)
     assert abs(float(b['wrist_axis_deg']) - float(tpl.wrist_axis_off_deg)) < 1e-6, (
         tag, 'wrist axis must follow the vertical paw', b['wrist_axis_deg'])
-    assert hasattr(tpl, 'ball_radius_src'), (tag, 'round 39 needs the ball-joint cap')
-    # Round 40 (手掌封閉線條): the paw is ONE closed dome sprite — the ball
-    # radius is measured from the paw's own wrist column silhouette (+0.4 src)
-    # instead of the old exact wrist_band_half_src, and the dome flag is set.
-    assert getattr(tpl, 'wrist_closed_cap', False) is True, (tag, 'round 40 closed dome paw')
-    assert float(tpl.ball_radius_src) >= float(tpl.wrist_band_half_src) - 0.05, (
-        tag, tpl.ball_radius_src, tpl.wrist_band_half_src)
-    assert abs(float(tpl.ball_radius_src) - float(tpl.wrist_band_half_src)) < 4.0, (
-        tag, 'dome radius must hug the wrist band', tpl.ball_radius_src, tpl.wrist_band_half_src)
-    # sleeve ink half width == cap radius at hand_scale -> outlines tangent, no step
+    # sleeve ink half width == paw wrist band half width at hand_scale -> outlines
+    # meet seamlessly (no width step at the wrist)
     assert abs(b['sleeve_half_width_src'] - tpl.wrist_band_half_src * tpl.hand_scale) < 0.05, (
         tag, b['sleeve_half_width_src'], tpl.wrist_band_half_src * tpl.hand_scale)
-    # Round 40/41 (手臂要有些粗細 / 肩部銜接處封閉線條): the sleeve is a gentle
-    # cone — shoulder end (half_root) wider than the wrist end — and the
-    # closed shoulder cap is tangent to it; its centre is pushed BELOW S
-    # (signed root_cap_ext_src < 0) so the cap arc stays under the chin ink.
+    # Round 40 taper kept (手臂粗細不用再調): gentle cone, shoulder end wider.
     assert float(b['sleeve_taper']) > 1.05, (tag, b['sleeve_taper'])
     assert abs(float(b['sleeve_half_root_src'])
                - float(b['sleeve_half_width_src']) * float(b['sleeve_taper'])) < 0.05, tag
-    assert r.TYPE_ARM_STYLE.get('root_cap') and float(r.TYPE_ARM_STYLE.get('root_cap_ext_src', 0.0)) < 0.0, (
-        tag, 'round 41: shoulder cap centre below S')
+    # Round 42 (肩部也不是封閉線條): NO closed shoulder cap on typing / mouse.
+    assert not r.TYPE_ARM_STYLE.get('root_cap', False), (tag, 'round 42: open typing shoulder')
+    assert not r.MOUSE_ARM_STYLE.get('root_cap', False), (tag, 'round 42: open mouse shoulder')
+    assert r.TYPE_ARM_STYLE.get('wrist_join_open') is True and not r.TYPE_ARM_STYLE.get('wrist_ball_joint'), (tag,)
     assert b['tip_error'] < 0.05, (tag, b['tip_error'])
 
 
@@ -448,9 +461,14 @@ for Kx in (733.0, 830.0, 900.0, 970.0, 1218.0, 1268.7):
         _, _, b = tpl.render(S, (Kx, 1410.0), side, style=out_style, finger_deg=0.0)
         assert abs(float(b['finger_deg'])) < 1e-9, (side, Kx, b['finger_deg'])
         assert b['tip_error'] < 0.05 and b['kappa_max'] < 1e-9
-        assert float(np.hypot(*(np.asarray(b['W_sleeve']) - np.asarray(b['W'])))) < 1e-6, (
-            side, Kx, 'sleeve must end on the wrist pivot (cuff_overlap 0)')
-        assert hasattr(tpl, 'ball_radius_src'), (side, Kx)
+        # Round 42: chord passes through the wrist pivot W and continues along
+        # the chord by the open-join overlap (hand+arm continuous, no cap).
+        _w = np.asarray(b['W'], dtype=float); _s = np.asarray(b['S'], dtype=float)
+        _ws = np.asarray(b['W_sleeve'], dtype=float)
+        _d = (_ws - _s) / max(1e-9, float(np.hypot(*(_ws - _s))))
+        assert abs(float(_d[0] * (_w - _s)[1] - _d[1] * (_w - _s)[0])) < 1e-6, (side, Kx, 'sleeve chord must pass through W')
+        assert float(np.dot(_ws - _w, _d)) >= -1e-6 and float(np.hypot(*(_ws - _w))) < 30.0, (side, Kx)
+        assert not hasattr(tpl, 'ball_radius_src'), (side, Kx)
 # no centre configured (legacy callers / hug) -> finger_out_deg stays zero.
 assert r.finger_out_deg((1218.0, 1440.0), r.TYPE_ARM_STYLE) == 0.0
 # Round 16 mouse preset: dedicated grip paw aligned to the chord — straight
