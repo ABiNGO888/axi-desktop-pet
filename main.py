@@ -3530,8 +3530,14 @@ class PetWindow(QWidget):
 
     def _tick_idle_actions(self):
         mono=time.monotonic()
+        # Round 47: 單次叫名只亮起「再叫一次」提示（_wake_gate.pending），不應打斷
+        # 龍寶的打瞌睡；睡眠中僅「連續兩次叫醒」進入語音（_voice_session／
+        # _queued_wake）或打字滑鼠等活動才透過 eligible=False→pause 喚醒。
+        _sleeping=bool(self.dozing or self.idle_action=='sleep')
+        _chat_busy=(self._voice_session is not None or self._queued_wake
+                    or (not _sleeping and self._wake_gate.pending(mono)))
         eligible=(self.current=="idle" and self.drag_pos is None and self._head_press is None
-                  and not self._chat_focus() and not self._queued_wake and not getattr(self,"_ai_open",False)
+                  and not _chat_busy and not getattr(self,"_ai_open",False)
                   and not self.settings.get("paused",False) and getattr(self,"_delete_pose",None) is None and getattr(getattr(self,"_shift",None),"start",None) is None)
         # 聽音樂時暫停全部待機小動作（兩個 IP 同一規則）：只聽歌搖擺點頭，不打瞌睡、不抱胸、不吹口哨。
         music_busy=bool(getattr(self,"music_active",False)) or float(getattr(self,"music_t",0.0))>0.02
@@ -4238,8 +4244,11 @@ class PetWindow(QWidget):
                 continue
             if kind=="eating_pause":
                 continue
+            _sleeping=bool(getattr(self,"dozing",False) or getattr(self,"idle_action","")=="sleep")
             if kind=="eating":
-                # 检测到吃东西声：满足条件就主动开口问。冷却期内/忙碌时忽略。
+                # 檢測到吃东西声：满足条件就主动开口问。冷却期内/忙碌时忽略。
+                # Round 47: 打瞌睡中不主動開口（沒連叫兩次喚醒前不自動回話）。
+                if _sleeping:continue
                 if not self.cfg.get("eating",{}).get("enabled",True):continue
                 if now < getattr(self,'_eating_ask_until',0.):continue
                 if self._alarms.ringing or getattr(self,'_task_active',False):continue
@@ -4260,10 +4269,14 @@ class PetWindow(QWidget):
                 self._wake_gate.reset();self.update();return
             # The microphone worker alone decides double wake using audio time.
             # The GUI gate is only a visible prompt / manual head-click shortcut.
-            if kind=="double" or self.cfg.get("local_wake",{}).get("single_phrase",False):
+            if kind=="double" or (self.cfg.get("local_wake",{}).get("single_phrase",False) and not _sleeping):
                 self._wake_gate.reset()
                 self._interrupt_sign_for_voice()
                 self._start_head_voice();return
+            if _sleeping:
+                # Round 47: 打瞌睡中只叫一次 → 不顯示回話提示、不自動醒來；
+                # 等連續兩次（kind=="double"）才喚醒並回話。
+                continue
             self._wake_gate.reset();self._wake_gate.click(now)
             self._notice_until=0.;self._sentence_playback.reset();self._playback.reset();self.eye_blink_until=0.;self.update()
         # 響鈴期間麥克風交給「關閉詞」監聽窗口，常駐喚醒先不搶。

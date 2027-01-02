@@ -3133,58 +3133,64 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     else:
         p.drawPixmap(QPointF(st['dx'], st['dy']), st['body'])
     ex = P.get('expr') or {'eyes': 'eyes_open', 'mouth': 'mouth_neutral', 'stars': None}
-    # Face layers follow the same rigid waist rotation/nod as the undeformed head.
-    p.save()
-    _apply_waist_rigid(p, st, ang, nod)
-    if ex.get('procedural_eyes'):
-        # Round 30: doze-off (gradual lid 0 -> 0.8 -> 1.0) and the two-frame
-        # wake-up animation use the procedural eyes (base + iris + sweeping
-        # eyelid + lash arc) at the exact eye_lid of this frame.
-        gz = P.get('gaze') or (0.0, 0.0)
-        _draw_eyes(pet, p, st, (float(gz[0]), float(gz[1])),
-                   float(ex.get('eye_lid', 0.0)))
-    else:
-        eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
-        if eyepm is not None:
-            eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
-            eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
-            eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
-            if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
-                ecx, ecy = st['eye_mid']
+    # Round 47 (頭與面部表情同一個最上層圖層，永遠比手高一層): in the full scene
+    # the whole head group (head pixels of body.png + eyes + cheek + mouth +
+    # drool + stars + fx + bulb) is deferred to `_render_top_head`, which is
+    # painted AFTER arms / props by render_loonbao.  stage='back' still draws
+    # the face here so shift-change staging frames stay unchanged.
+    if not P.get('_head_on_top'):
+        # Face layers follow the same rigid waist rotation/nod as the undeformed head.
+        p.save()
+        _apply_waist_rigid(p, st, ang, nod)
+        if ex.get('procedural_eyes'):
+            # Round 30: doze-off (gradual lid 0 -> 0.8 -> 1.0) and the two-frame
+            # wake-up animation use the procedural eyes (base + iris + sweeping
+            # eyelid + lash arc) at the exact eye_lid of this frame.
+            gz = P.get('gaze') or (0.0, 0.0)
+            _draw_eyes(pet, p, st, (float(gz[0]), float(gz[1])),
+                       float(ex.get('eye_lid', 0.0)))
+        else:
+            eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
+            if eyepm is not None:
+                eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
+                eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
+                eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
+                if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
+                    ecx, ecy = st['eye_mid']
+                    p.save()
+                    p.translate(ecx + eye_dx, ecy + eye_dy)
+                    p.scale(eye_scale, eye_scale)
+                    p.translate(-ecx, -ecy)
+                    p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+                    p.restore()
+                else:
+                    p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+        # 眼下弧形黑线屬於臉頰（鎖定特徵），獨立於眼睛/表情，永遠繪製在眼睛之上。
+        p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
+        mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')
+        if mouthpm is not None:
+            msc = float(P.get('mouth_scale') or 1.0)
+            if abs(msc - 1.0) > 1e-3:
+                mcx = st['dx'] + 778.0 * st['scale']
+                mcy = st['dy'] + 858.0 * st['scale']
                 p.save()
-                p.translate(ecx + eye_dx, ecy + eye_dy)
-                p.scale(eye_scale, eye_scale)
-                p.translate(-ecx, -ecy)
-                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+                p.translate(mcx, mcy)
+                p.scale(msc, msc)
+                p.translate(-mcx, -mcy)
+                p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
                 p.restore()
             else:
-                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
-    # 眼下弧形黑线屬於臉頰（鎖定特徵），獨立於眼睛/表情，永遠繪製在眼睛之上。
-    p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
-    mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')
-    if mouthpm is not None:
-        msc = float(P.get('mouth_scale') or 1.0)
-        if abs(msc - 1.0) > 1e-3:
-            mcx = st['dx'] + 778.0 * st['scale']
-            mcy = st['dy'] + 858.0 * st['scale']
-            p.save()
-            p.translate(mcx, mcy)
-            p.scale(msc, msc)
-            p.translate(-mcx, -mcy)
-            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
-            p.restore()
-        else:
-            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
-    if P.get('dozing'):
-        drool_w = float(rig.smoothstep(min(1.0, max(0.0, float(P.get('sleep_t') or 0.0) / 0.6))))
-        _draw_drool(p, st, drool_w, float(P.get('now') or 0.0))
-    starpm = _expr_pm(st, ex['stars']) if ex.get('stars') else None
-    if starpm is not None:
-        p.drawPixmap(QPointF(st['dx'], st['dy']), starpm)
-    _draw_expression_fx(p, st, ex, float(P.get('now') or 0.0))
-    if P.get('bulb'):
-        _draw_idle_bulb(p, st, P['bulb'])
-    p.restore()
+                p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+        if P.get('dozing'):
+            drool_w = float(rig.smoothstep(min(1.0, max(0.0, float(P.get('sleep_t') or 0.0) / 0.6))))
+            _draw_drool(p, st, drool_w, float(P.get('now') or 0.0))
+        starpm = _expr_pm(st, ex['stars']) if ex.get('stars') else None
+        if starpm is not None:
+            p.drawPixmap(QPointF(st['dx'], st['dy']), starpm)
+        _draw_expression_fx(p, st, ex, float(P.get('now') or 0.0))
+        if P.get('bulb'):
+            _draw_idle_bulb(p, st, P['bulb'])
+        p.restore()
     # Sign grip (yellow paw on the pole) in front of the face/body, fixed in
     # window coordinates exactly like Axi's front claw-sign layer.
     _draw_loonbao_sign(pet, p, st, front=True)
@@ -3413,6 +3419,112 @@ def _render_front(pet, p: QPainter, st: dict, P: dict, now: float):
     _draw_notes(pet, p, st, now, P)
 
 
+_HEAD_TOP_PATCH_CACHE: dict = {}
+
+
+def _head_top_patch(st: dict, P: dict):
+    """Round 47: body.png pixels belonging to the HEAD (face + horn + outline)
+    in the exact warped space of `_warp_body_image`, premultiplied RGBA.
+
+    Painted after arms/props as the topmost group together with every facial
+    expression layer.  The mask is the same `_body_head_mask` used by round 26;
+    it is multiplied into premultiplied channels so anti-aliased head edges
+    stay clean.  Rest pose (no lean / nod) is cached per body pixmap.
+    """
+    w, h = st['body'].width(), st['body'].height()
+    ang = _lean_angle(st, P)
+    nod = float(P.get('nod_px') or 0.0)
+    band = P.get('nod_band')
+    warped = abs(ang) > 0.04 or abs(nod) > 0.05
+    key = (st['body'].cacheKey(), w, h)
+    if not warped:
+        hit = _HEAD_TOP_PATCH_CACHE.get(key)
+        if hit is not None:
+            return hit
+        img = st['body'].toImage().convertToFormat(
+            QImage.Format_RGBA8888_Premultiplied)
+    else:
+        img = _warp_body_image(st, ang, nod, band).convertToFormat(
+            QImage.Format_RGBA8888_Premultiplied)
+    hm = _warped_head_mask(st, ang, nod, band)
+    bpl = img.bytesPerLine()
+    buf = np.frombuffer(img.constBits(), np.uint8, count=bpl * h)
+    arr = buf.reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).astype(np.float32)
+    if hm.shape != (h, w):
+        hm = cv2.resize(hm.astype(np.float32), (w, h),
+                        interpolation=cv2.INTER_LINEAR)
+    out = np.clip(arr * hm[..., None] + 0.5, 0.0, 255.0).astype(np.uint8)
+    q = QImage(out.data, w, h, w * 4,
+               QImage.Format_RGBA8888_Premultiplied).copy()
+    if not warped:
+        _HEAD_TOP_PATCH_CACHE[key] = q
+    return q
+
+
+def _render_top_head(pet, p: QPainter, st: dict, P: dict):
+    """Round 47: the single TOPMOST layer group = head + ALL facial expression
+    layers (eyes -> cheek -> mouth -> drool -> stars -> fx -> bulb).
+
+    User: 「頭與面部表情的所有圖層是同一個層級(且設置在最上方)，比手還要上
+    一層」.  So this is painted after `_render_front` (rest arms / typing /
+    mouse / hug arms / notes) and after props: a shoulder, sleeve or paw can
+    NEVER cover the face again — during doze nods, deep-sleep droop, dizzy
+    hug-head hands, or any expression preview.
+    """
+    p.drawImage(QPointF(st['dx'], st['dy']), _head_top_patch(st, P))
+    ang = _lean_angle(st, P)
+    nod = float(P.get('nod_px') or 0.0)
+    ex = P.get('expr') or {'eyes': 'eyes_open', 'mouth': 'mouth_neutral', 'stars': None}
+    # Face layers follow the same rigid waist rotation/nod as the undeformed head.
+    p.save()
+    _apply_waist_rigid(p, st, ang, nod)
+    if ex.get('procedural_eyes'):
+        gz = P.get('gaze') or (0.0, 0.0)
+        _draw_eyes(pet, p, st, (float(gz[0]), float(gz[1])),
+                   float(ex.get('eye_lid', 0.0)))
+    else:
+        eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
+        if eyepm is not None:
+            eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
+            eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
+            eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
+            if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
+                ecx, ecy = st['eye_mid']
+                p.save()
+                p.translate(ecx + eye_dx, ecy + eye_dy)
+                p.scale(eye_scale, eye_scale)
+                p.translate(-ecx, -ecy)
+                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+                p.restore()
+            else:
+                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+    p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
+    mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')
+    if mouthpm is not None:
+        msc = float(P.get('mouth_scale') or 1.0)
+        if abs(msc - 1.0) > 1e-3:
+            mcx = st['dx'] + 778.0 * st['scale']
+            mcy = st['dy'] + 858.0 * st['scale']
+            p.save()
+            p.translate(mcx, mcy)
+            p.scale(msc, msc)
+            p.translate(-mcx, -mcy)
+            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+            p.restore()
+        else:
+            p.drawPixmap(QPointF(st['dx'], st['dy']), mouthpm)
+    if P.get('dozing'):
+        drool_w = float(rig.smoothstep(min(1.0, max(0.0, float(P.get('sleep_t') or 0.0) / 0.6))))
+        _draw_drool(p, st, drool_w, float(P.get('now') or 0.0))
+    starpm = _expr_pm(st, ex['stars']) if ex.get('stars') else None
+    if starpm is not None:
+        p.drawPixmap(QPointF(st['dx'], st['dy']), starpm)
+    _draw_expression_fx(p, st, ex, float(P.get('now') or 0.0))
+    if P.get('bulb'):
+        _draw_idle_bulb(p, st, P['bulb'])
+    p.restore()
+
+
 def render_loonbao(pet, p: QPainter, stage: str = 'all'):
     """Draw 龍寶 (transparent scene) in the pet window's logical coordinates.
 
@@ -3433,6 +3545,10 @@ def render_loonbao(pet, p: QPainter, stage: str = 'all'):
 
     now = time.monotonic()
     P = _scene_params(pet, st, now)
+    # Round 47: full scene defers ALL head + face layers to the topmost
+    # group painted after props/arms (`_render_top_head`).
+    if stage == 'all':
+        P['_head_on_top'] = True
 
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
@@ -3453,6 +3569,10 @@ def render_loonbao(pet, p: QPainter, stage: str = 'all'):
 
     if stage in ('all', 'front'):
         _render_front(pet, p, st, P, now)
+
+    if stage == 'all':
+        # Round 47: head + all facial expression layers = single TOPMOST group.
+        _render_top_head(pet, p, st, P)
 
     p.restore()
 

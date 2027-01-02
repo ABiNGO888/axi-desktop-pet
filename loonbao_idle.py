@@ -402,6 +402,11 @@ class LoonbaoIdleCycle:
             self.reset(now)
         if now < self.deadline:
             return self.mode
+        if self.mode == 'sleep':
+            # Round 47: 打瞌睡不再計時自動醒來。使用者要求「如果我不連叫兩次
+            # 喚醒，請不要自動喚醒回話」— 睡眠會一直維持，直到外部 pause()
+            # （連續兩次叫名進入語音／互動、打字滑鼠等活動）才離開。
+            return 'sleep'
         if self.mode != 'rest':
             self.reset(now)
             return 'rest'

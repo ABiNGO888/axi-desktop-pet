@@ -1004,10 +1004,12 @@ class LoonbaoTests(unittest.TestCase):
         # body+face render — no arm / paw pixel is painted over the head.
         d_new = diff(full, face_only)
         self.assertEqual(int((d_new[core] > 6).sum()), 0)
-        # round 25 layering: the same footprint was covered by the arm sleeves.
+        # round 47: the head + ALL facial layers are now ONE topmost group above
+        # the arms (painted after _render_front), so even WITHOUT the round-26
+        # arm-fade gate the face footprint stays exactly body+face — no arm
+        # pixel can ever cover the face.  The old gate is kept as extra safety.
         d_old = diff(old, face_only)
-        self.assertGreater(int((d_old[mask_win > 0.5] > 40).sum()), 120)
-        self.assertGreater(int((d_old[core] > 40).sum()), 20)
+        self.assertEqual(int((d_old[core] > 6).sum()), 0)
         # the arms are still drawn below the chin (not erased altogether)
         s, dx, dy = st['scale'], st['dx'], st['dy']
         y_a, y_b = int(dy + 1055 * s), int(dy + 1150 * s)
@@ -1887,6 +1889,141 @@ class LoonbaoTests(unittest.TestCase):
                 al = arr[..., 3] > 40
                 nlab, _ = cv2.connectedComponents(al.astype(np.uint8), connectivity=8)
                 self.assertEqual(nlab - 1, 1, (side, dx, 'paw + sleeve severed'))
+
+
+    # ---------------------------------------------------- round 47: head top group + sleep
+    def test_round47_head_face_single_top_group_and_sleep_until_double_wake(self):
+        """Round 47 (v2.6.56):
+        1) 頭與面部表情全部同一個最上層圖層，永遠比手高一層（打瞌睡時肩膀/袖子
+           不可蓋到臉）；2) 打瞌睡不計時自動醒來、只叫一次不提示不回話，只有
+           連續兩次叫名（double wake）才喚醒回話。
+        """
+        import inspect
+        import cv2
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        src = (ROOT / 'loonbao_ip.py').read_text(encoding='utf-8')
+        # face tokens stay in _render_back slice (source contract) AND every
+        # facial layer appears in the topmost _render_top_head group.
+        top = src[src.index('def _render_top_head('):src.index('def render_loonbao(')]
+        for tok in ("_expr_pm(st, ex['eyes'])", "st['cheek']", "ex.get('mouth')",
+                    "_draw_drool", "ex['stars']", '_draw_expression_fx', '_draw_idle_bulb',
+                    "_draw_eyes"):
+            self.assertIn(tok, top, tok)
+        self.assertLess(top.index('_head_top_patch'), top.index("_expr_pm(st, ex['eyes'])"))
+        self.assertLess(top.index("_expr_pm(st, ex['eyes'])"), top.index("st['cheek']"))
+        self.assertLess(top.index("st['cheek']"), top.index("ex.get('mouth')"))
+        body = src[src.index('def render_loonbao('):]
+        self.assertLess(body.index('_render_front('), body.index('_render_top_head('))
+        self.assertIn("P['_head_on_top'] = True", body)
+        self.assertIn("if not P.get('_head_on_top'):", src)
+
+        # arbitrary magenta arm painted across the whole window BEFORE the top
+        # head group -> inside the head footprint the frame still equals the
+        # face-only 'back' render; outside the head the arm is still on top.
+        pet = DummyPet()
+        pet.dozing = True
+        loonbao_ip.random.seed(11)
+        t_peak = (loonbao_ip._DOZE_NOD_SLOW_S + loonbao_ip._DOZE_NOD_SNAP_S
+                  + loonbao_ip._DOZE_NOD_SETTLE_S * 0.99)
+
+        def render(now, stage='all', fake_arm=False):
+            def magenta_front(pet_, p, st_, P_, now_):
+                p.fillRect(0, 0, 315, 386, Qt.magenta)
+            with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+                painter = QPainter(pm)
+                if fake_arm:
+                    with patch.object(loonbao_ip, '_render_front', magenta_front):
+                        render_loonbao(pet, painter, stage)
+                else:
+                    render_loonbao(pet, painter, stage)
+                painter.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            return np.frombuffer(img.constBits(), np.uint8,
+                                 count=315 * 386 * 4).reshape(386, 315, 4).copy()
+
+        render(200.0)                 # seed the doze start clock (as in round 26)
+        full = render(200.0 + t_peak, 'all', fake_arm=True)
+        face_only = render(200.0 + t_peak, 'back')
+        st = loonbao_ip._assets(315, 386, 255)
+        nod = loonbao_ip._doze_nod(st, t_peak, 0.0, loonbao_ip._sleep_nods(pet))
+        hmw = loonbao_ip._warped_head_mask(
+            st, 0.0, nod, (loonbao_ip._DOZE_NOD_RIGID_SRC_Y, loonbao_ip._DOZE_NOD_FIXED_SRC_Y))
+        ox, oy = int(round(st['dx'])), int(round(st['dy']))
+        mask_win = np.zeros((386, 315), np.float32)
+        ys0, xs0 = max(0, oy), max(0, ox)
+        ye, xe = min(386, oy + st['body'].width()), min(315, ox + st['body'].width())
+        mask_win[ys0:ye, xs0:xe] = hmw[ys0 - oy:ye - oy, xs0 - ox:xe - ox]
+        core = cv2.erode((mask_win > 0.999).astype(np.uint8),
+                         np.ones((5, 5), np.uint8)).astype(bool)
+        # compare opaque face pixels (anti-aliased silhouette ring is naturally
+        # alpha-blended with whatever is behind it)
+        opaque = core & (face_only[..., 3] >= 254)
+        self.assertGreater(int(opaque.sum()), 1500)
+        diff = np.abs(full.astype(np.int32) - face_only.astype(np.int32)).max(axis=2)
+        self.assertEqual(int((diff[opaque] > 6).sum()), 0, 'arm leaked over head/face')
+        # stomach area (outside head) really shows the fake top arm
+        belly = np.zeros((386, 315), bool)
+        belly[292:320, 90:130] = True
+        self.assertGreater(int((full[belly][:, :3] == np.array([255, 0, 255])).all(axis=1).sum()), 200)
+
+        # 2) sleep never ends by timer; only external pause (double wake etc.)
+        lidle = __import__('loonbao_idle')
+        cfg = {'enabled': True, 'actions': ['sleep'], 'wait_seconds': (0.1, 0.1),
+               'sleep_seconds': (1.0, 1.0)}
+        cyc = lidle.LoonbaoIdleCycle(cfg, rng=__import__('random').Random(1))
+        got = [cyc.step(0.0, True), cyc.step(1.0, True), cyc.step(5.0, True),
+               cyc.step(60.0, True), cyc.step(600.0, True)]
+        self.assertEqual(got[-1], 'sleep')
+        self.assertEqual(cyc.mode, 'sleep')
+        self.assertEqual(cyc.step(601.0, False), 'rest')   # eligible False = external wake
+        self.assertEqual(cyc.mode, 'rest')
+
+        # 3) while dozing a single call neither prompts nor starts voice; double does.
+        import ast, queue
+        clicks = []
+        starts = []
+        fake = SimpleNamespace(
+            cfg={'local_wake': {'enabled': True, 'single_phrase': False}},
+            dozing=True, idle_action='sleep', _voice_session=None, _ai_open=False,
+            _hidden_to_tray=False, _queued_eating=False, _queued_wake=False,
+            _eating_ask_until=0.0, _task_active=False,
+            _task_event=None, _local_wake_failed=False, _local_wake_retry_at=0.0,
+            _alarms=SimpleNamespace(ringing=False),
+            _wake_gate=SimpleNamespace(reset=lambda: None,
+                                       click=lambda t: clicks.append(t)),
+            _local_wake=SimpleNamespace(
+                events=queue.Queue(),
+                thread=SimpleNamespace(is_alive=lambda: True), start=lambda: None),
+            tray=None, _notice_until=0.0,
+            _start_head_voice=lambda: starts.append('voice'),
+            _interrupt_sign_for_voice=lambda: None,
+            _sentence_playback=SimpleNamespace(reset=lambda: None),
+            _playback=SimpleNamespace(reset=lambda: None),
+            update=lambda: None,
+        )
+        _clock = [10.0]
+        _ns = {'time': SimpleNamespace(monotonic=lambda: _clock[0]), 'queue': queue,
+               'VERSION_LABEL': 'test'}
+        _cls = next(x for x in ast.parse((ROOT / 'main.py').read_text(encoding='utf-8')).body
+                    if isinstance(x, ast.ClassDef) and x.name == 'PetWindow')
+        _fn = next(x for x in _cls.body
+                   if isinstance(x, ast.FunctionDef) and x.name == '_tick_local_wake')
+        exec(compile(ast.Module(body=[_fn], type_ignores=[]), 'main.py', 'exec'), _ns)
+        _tick = _ns['_tick_local_wake']
+        for kind in ('single', 'silent'):
+            fake._local_wake.events.put((kind, 10.0))
+            _tick(fake)
+        self.assertEqual(clicks, [], 'single call while asleep must not prompt')
+        self.assertEqual(starts, [], 'single call while asleep must not wake/speak')
+        fake._local_wake.events.put(('double', 11.0))
+        _tick(fake)
+        self.assertEqual(starts, ['voice'], 'double call must wake and speak')
+        msrc = (ROOT / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('if _sleeping:', msrc)
+        self.assertIn("and not _chat_busy", msrc)
+        self.assertIn("not _sleeping and self._wake_gate.pending(mono)", msrc)
 
 
 if __name__ == '__main__':
