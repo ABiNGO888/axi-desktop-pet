@@ -1456,6 +1456,26 @@ def _arm_out_style(st: dict, base: dict, side: str) -> dict:
     return style
 
 
+def _type_shoulder_src(st: dict, side: str, style=None) -> list:
+    """Round 45 (手臂再收進來一點點): typing shoulder anchor.
+
+    The canonical skeleton shoulder stays the single source of truth for rest /
+    mouse / hug; for the typing sleeve only, ``style['shoulder_in_src']`` tucks
+    the anchor horizontally toward the body centre (left +x, right -x) so the
+    sleeve root sits visibly INSIDE the torso contour instead of riding along
+    it.  The paw target is unchanged, so the arm simply leans a hair more.
+    """
+    S = rig.skeleton_arm(st['meta'], side)['shoulder']
+    sty = style if style is not None else rig.TYPE_ARM_STYLE
+    try:
+        sh = float(sty.get('shoulder_in_src', 0.0) or 0.0)
+    except Exception:
+        sh = 0.0
+    if abs(sh) > 1e-6:
+        S = [float(S[0]) + (sh if side == 'left' else -sh), float(S[1])]
+    return S
+
+
 def _shoulder_socket(st: dict, side: str):
     """Static original shoulder-root patch from the rest arm layer (round 11).
 
@@ -1555,7 +1575,12 @@ def _arm_root_clip_len(bones, side):
         t = np.clip(s_arc / stot, 0.0, 1.0)
         hw = float(hw0) + (float(hw1) - float(hw0)) * t
         sgn = 1.0 if side == 'right' else -1.0
-        probe = pts + nrm * ((hw + 1.5) * sgn)[:, None]
+        # Round 45: the rendered arm carries `outline_add_src` px of post-render
+        # outline dilation beyond the template ink edge — probe the REAL outer
+        # edge so the clip window releases exactly where the thick outline
+        # re-enters the silhouette.
+        oadd = float(bones.get('outline_add_src', 0.0) or 0.0)
+        probe = pts + nrm * ((hw + 1.5 + oadd) * sgn)[:, None]
         sil = _body_silhouette()
         mh, mw = sil.shape[:2]
         xs = np.clip(np.rint(probe[:, 0]).astype(np.int32), 0, mw - 1)
@@ -2246,7 +2271,7 @@ def _arm_mode_resolve(pet, st: dict, side: str, P: dict) -> dict:
     if mode == 'type' and target is not None:
         _cap = float(rig.TYPE_ARM_STYLE.get('max_reach_src', 0.0) or 0.0)
         if _cap > 0.0:
-            _s0 = rig.skeleton_arm(st['meta'], side)['shoulder']
+            _s0 = _type_shoulder_src(st, side, rig.TYPE_ARM_STYLE)
             _kx = (float(target[0]) - float(st['dx'])) / float(st['scale'])
             _ky = (float(target[1]) - float(st['dy'])) / float(st['scale'])
             if math.hypot(_kx - float(_s0[0]), _ky - float(_s0[1])) > _cap:
@@ -2423,7 +2448,7 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     else:
         K_local = _win_to_local(xf_arm, (float(target[0]), float(target[1])))
     K_src = ((K_local[0] - dx) / scale, (K_local[1] - dy) / scale)
-    S_src = rig.skeleton_arm(st['meta'], side)['shoulder']
+    S_src = _type_shoulder_src(st, side, rig.TYPE_ARM_STYLE)
     tpl = _bone_arm_templates(st['meta'])[side]
     out_style = _arm_out_style(st, rig.TYPE_ARM_STYLE, side)
     type_fd = 0.0 if out_style.get('force_finger_deg') else None

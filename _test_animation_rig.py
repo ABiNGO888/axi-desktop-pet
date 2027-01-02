@@ -352,7 +352,9 @@ def _assert_straight_arm(tpl, b, tag):
     need = max(_cs + [tt_c[0], tt_c[1], 0.0]) + float(r.TYPE_ARM_STYLE['wrist_join_pad_src'])
     exp = max(float(r.TYPE_ARM_STYLE['cuff_overlap_src']), min(need, _ov_max))
     assert abs(ov - exp) < 1e-3, (tag, 'wrist join overlap', ov, exp, need, mt, tt_c)
-    assert tuple(float(t) for t in b.get('wrist_miter_t', ())) == (float(mt[0]), float(mt[1])), tag
+    _wmt = b.get('wrist_miter_t', ())
+    assert len(_wmt) == 2 and abs(float(_wmt[0]) - float(mt[0])) < 1e-6 and \
+        abs(float(_wmt[1]) - float(mt[1])) < 1e-6, (tag, _wmt, mt)
     assert abs(float(b['wrist_axis_deg']) - float(tpl.wrist_axis_off_deg)) < 1e-6, (
         tag, 'wrist axis must follow the vertical paw', b['wrist_axis_deg'])
     # sleeve ink half width == paw wrist band half width at hand_scale -> outlines

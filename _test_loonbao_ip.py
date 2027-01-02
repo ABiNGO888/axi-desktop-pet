@@ -1550,9 +1550,11 @@ class LoonbaoTests(unittest.TestCase):
         # -- templates are the original open type paw (no dome / no ball cap) --
         st = loonbao_ip._assets(315, 386, 255)
         tpl = loonbao_ip._bone_arm_templates(st['meta'])
-        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.05, places=6)
-        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('hand_scale', 0.0)), 0.75, places=6,
-                               msg='Round 44: 手臂變細一些些 (0.88 -> 0.75), taper 1.16 -> 1.05')
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.035, places=6)
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('hand_scale', 0.0)), 0.71, places=6,
+                               msg='Round 44/45: 手臂變細 (0.88 -> 0.75 -> 0.71), taper 1.16 -> 1.05 -> 1.035')
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('outline_add_src', 0.0)), 2.1, places=6)
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('shoulder_in_src', 0.0)), 5.0, places=6)
         for side in ('left', 'right'):
             self.assertFalse(hasattr(tpl[side], 'ball_radius_src'), side)
             self.assertFalse(getattr(tpl[side], 'wrist_closed_cap', False), side)
@@ -1672,7 +1674,7 @@ class LoonbaoTests(unittest.TestCase):
         import animation_rig as rig
 
         T = rig.TYPE_ARM_STYLE
-        self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.05, places=6)
+        self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.035, places=6)
         self.assertEqual(float(T.get('wrist_join_pad_src', 0.0)), 1.0)
         self.assertFalse(T.get('wrist_ball_joint'))
         self.assertFalse(T.get('root_cap'))
@@ -1697,7 +1699,7 @@ class LoonbaoTests(unittest.TestCase):
         al = u8[..., 3]
         R = float(b['sleeve_half_root_src'])
         Rw = float(b['sleeve_half_width_src'])
-        self.assertAlmostEqual(R, Rw * 1.05, delta=0.05)
+        self.assertAlmostEqual(R, Rw * float(T.get('sleeve_taper', 1.0)), delta=0.05)
         # Round 44: straight-down chord (parallel to the band) -> tiny pad-level
         # overlap only (top-cut corner tt ≈ 0.67 + pad 1.0).
         self.assertGreaterEqual(float(b['wrist_join_ov']), float(T['wrist_join_pad_src']) - 1e-6)
@@ -1706,10 +1708,14 @@ class LoonbaoTests(unittest.TestCase):
         ys, xs = np.where(al >= 128)
         top = int((ys + y0).min())
         # open root: the topmost opaque row sits a few px BELOW S (root feather),
-        # never above S (no closed cap behind the shoulder).
-        self.assertGreaterEqual(top, int(S[1]) - 1, (top, S[1]))
+        # never above S (no closed cap behind the shoulder).  Round 45: the
+        # post-render outline dilation (outline_add_src) may grow the ink rim a
+        # couple of px outward past the root cut — allow exactly that slack.
+        _oa = float(T.get('outline_add_src', 0.0) or 0.0)
+        self.assertGreaterEqual(top, int(S[1] - _oa) - 1, (top, S[1], _oa))
         self.assertLessEqual(top, int(S[1]) + 10, (top, S[1]))
-        self.assertEqual(int(al[(ys + y0) < int(S[1]) - 2].max()) if ((ys + y0) < int(S[1]) - 2).any() else 0, 0)
+        _cut = int(S[1] - _oa) - 2
+        self.assertEqual(int(al[(ys + y0) < _cut].max()) if ((ys + y0) < _cut).any() else 0, 0)
         # widths shrink monotonically shoulder -> wrist (hand zone excluded)
         ws = []
         for dyv in (70, 110, 160, 210, 260, 310):
@@ -1718,8 +1724,8 @@ class LoonbaoTests(unittest.TestCase):
             ws.append(float(cols.max() - cols.min() + 1) if len(cols) else 0.0)
         for a, c in zip(ws[:-1], ws[1:]):
             self.assertGreaterEqual(a, c, ws)
-        # Round 44: taper 1.05 (was 1.16) still gives a few px of gentle cone.
-        self.assertGreater(ws[0] - ws[-1], 2.0, ws)
+        # Round 44/45: taper 1.035 (was 1.16 → 1.05) still gives a gentle cone.
+        self.assertGreater(ws[0] - ws[-1], 0.5, ws)
 
         # -- ③ all 60 keys: chord through W, ov == b_half*sin − h0*cos + pad -----
         ovs = []
@@ -1766,29 +1772,41 @@ class LoonbaoTests(unittest.TestCase):
         self.assertGreaterEqual(min(ovs), 0.0)
 
     def test_round44_slim_arm_and_wrist_miter_closed(self):
-        """Round 44（「手臂按鈕時依然肩膀出框…建議手臂變細一些些，手掌與手臂
-        變連接處要對準，不可斷開」）:
+        """Round 44/45（「手臂按鈕時依然肩膀出框…手臂再收進來一點點，然後手的線
+        要跟外面的黑框線一樣粗，現在太細了」）:
 
-        ① 打字袖整體變細：hand_scale 0.75、sleeve_taper 1.05（腕半寬 38.65、
-           根半寬 40.6 < 43；r42 是 0.88/1.16 → 45.3/52.6）。
+        ① 打字袖整體變細：hand_scale 0.71、sleeve_taper 1.035（模板腕半寬 36.6、
+           根半寬 37.9）；肩錨點再向身體內收 shoulder_in_src=5（_type_shoulder_src，
+           只作用於打字袖），肩根外緣因此落在軀幹輪廓內側。
         ② 手腕斜接（miter）：band_out_line / band_in_line 由原畫腕帶墨線量出，
            ov 覆蓋到袖/爪墨線交點與腕帶上切角（_wrist_miter / tt_c）。
-        ③ 全 60 鍵實畫：袖＋爪為單一連通域（無斷開白縫）、miter 記錄存在。
-        ④ _arm_root_clip_len 60px 上限：左臂 KeyO 這類「探針一路在體內」的鍵
-           不會把根剪裁視窗拉到手腕（曾把整條袖乘上柔化剪影、在腕部撕出半透明縫）。"""
+        ③ 描邊粗細：outline_add_src=2.1 於 render 尾端以 thicken_outline_premult
+           對已合成的袖＋爪＋斜接輪廓做等比外擴（與 hand_scale 無關）：實測模板墨線
+           9.3/9.8 src px → 13.5/14.0，對齊身體外框 12–14 src px；且 thicken 後
+           的墨線像素數明顯多於 outline_add_src=0。
+        ④ 全 60 鍵實畫：袖＋爪為單一連通域（無斷開白縫）、miter 記錄存在。
+        ⑤ _arm_root_clip_len 60px 上限：左臂 KeyO 這類「探針一路在體內」的鍵
+           不會把根剪裁視窗拉到手腕（曾把整條袖乘上柔化剪影、在腕部撕出半透明縫），
+           探針半寬並加上 outline_add_src 以追到真實墨線外緣。"""
         import inspect
         import cv2
         import animation_rig as rig
         T = rig.TYPE_ARM_STYLE
-        self.assertAlmostEqual(float(T['hand_scale']), 0.75, places=6)
-        self.assertAlmostEqual(float(T['sleeve_taper']), 1.05, places=6)
+        self.assertAlmostEqual(float(T['hand_scale']), 0.71, places=6)
+        self.assertAlmostEqual(float(T['sleeve_taper']), 1.035, places=6)
+        self.assertAlmostEqual(float(T['outline_add_src']), 2.1, places=6)
+        self.assertAlmostEqual(float(T['shoulder_in_src']), 5.0, places=6)
         src = inspect.getsource(rig.BoneArmTemplate.render)
         self.assertIn('wrist_miter_t', src)
         self.assertIn('band_out_line', src)
         self.assertIn('in_band', src)
+        self.assertIn('thicken_outline_premult', src)
         self.assertIn('band_out_line', inspect.getsource(rig.BoneArmTemplate.__init__))
         self.assertIn('_wrist_miter', inspect.getsource(rig.BoneArmTemplate.solve))
-        self.assertIn('60.0', inspect.getsource(loonbao_ip._arm_root_clip_len))
+        clip_len_src = inspect.getsource(loonbao_ip._arm_root_clip_len)
+        self.assertIn('60.0', clip_len_src)
+        self.assertIn('outline_add_src', clip_len_src)
+        self.assertIn('_type_shoulder_src', inspect.getsource(loonbao_ip._draw_rig_arm))
 
         st = loonbao_ip._assets(315, 386, 255)
         s, dx, dy = st['scale'], st['dx'], st['dy']
@@ -1803,7 +1821,7 @@ class LoonbaoTests(unittest.TestCase):
                 self.assertIsNotNone(getattr(tpl[side], line_name), (side, line_name))
         n = 0
         for side in ('left', 'right'):
-            S = np.asarray(rig.skeleton_arm(st['meta'], side)['shoulder'], dtype=np.float64)
+            S = np.asarray(loonbao_ip._type_shoulder_src(st, side, rig.TYPE_ARM_STYLE), dtype=np.float64)
             sty = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
             for code, (u, v) in kb['key_centers'].items():
                 if ('right' if u >= 0.5 else 'left') != side:
@@ -1814,11 +1832,27 @@ class LoonbaoTests(unittest.TestCase):
                                                       finger_deg=0.0)
                 self.assertIsNotNone(b.get('wrist_miter_t'), code)
                 self.assertLess(float(b['sleeve_half_root_src']), 43.0, code)
+                self.assertAlmostEqual(float(b.get('outline_add_src', 0.0)), 2.1, places=6)
                 al = arr[..., 3] > 40
                 nlab, _ = cv2.connectedComponents(al.astype(np.uint8), connectivity=8)
                 self.assertEqual(nlab - 1, 1, (side, code, 'sleeve + paw severed at wrist'))
                 n += 1
         self.assertEqual(n, 60)
+        # ③ functional: post-render outline dilation really thickens the ink band
+        # (compare alpha>40 pixel count at outline_add 0 vs 2.1 on a vertical key).
+        S = np.asarray(loonbao_ip._type_shoulder_src(st, 'right', T), dtype=np.float64)
+        sty0 = loonbao_ip._arm_out_style(st, T, 'right')
+        sty0['outline_add_src'] = 0.0
+        K = (float(S[0]), float(S[1]) + 420.0)
+        a0, _, b0 = tpl['right'].render(S, K, 'right', press=0.0, style=sty0, finger_deg=0.0)
+        a1, _, b1 = tpl['right'].render(S, K, 'right', press=0.0,
+                                        style=loonbao_ip._arm_out_style(st, T, 'right'),
+                                        finger_deg=0.0)
+        px0 = int((a0[..., 3] > 40).sum())
+        px1 = int((a1[..., 3] > 40).sum())
+        self.assertGreater(px1, px0 + 1000, (px0, px1))
+        # outline weight: template ink (~9-10 px) + 2k -> body contour 12-14 px.
+        self.assertGreaterEqual(2.0 * float(T['outline_add_src']) + 9.0, 13.0)
 
 
 if __name__ == '__main__':

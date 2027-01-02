@@ -1194,14 +1194,14 @@ TYPE_ARM_STYLE = {
     'force_finger_deg': True,
     'wrist_ball_joint': False,
     'cuff_overlap_src': 0.0,
-    # Round 43/44 (「手臂按鈕時依然肩膀出框…建議手臂變細一些些」): the typing paw /
-    # sleeve drops 0.88 → 0.75 (paw band half 51.5*0.75 = 38.65 src px, wrist
-    # half width) with sleeve_taper 1.16 → 1.05 (root half 40.6): ~15 % slimmer
-    # than r42's 45.3, so the sleeve's outer ink edge grows out of the torso
-    # flank instead of poking past the shoulder contour (~40 px from S).
-    # _clip_arm_root's silhouette clip still trims the first few px at the root
-    # (window from _arm_root_clip_len, capped at 60 px).
-    'hand_scale': 0.75,
+    # Round 43/44/45 (「手臂按鈕時依然肩膀出框…手臂再收進來一點點」): the typing paw /
+    # sleeve drops 0.88 → 0.75 → 0.71 (paw band half 51.5*0.71 = 36.6 src px, wrist
+    # half width) with sleeve_taper 1.16 → 1.05 → 1.035 (root half 37.9), so the
+    # sleeve's outer ink edge sits inside the torso flank instead of poking past
+    # the shoulder contour; shoulder_in_src (below) tucks the shoulder anchor a
+    # further 5 px inward.  _clip_arm_root's silhouette clip still trims the
+    # first few px at the root (window from _arm_root_clip_len, capped at 60 px).
+    'hand_scale': 0.71,
     'wrist_join_open': True,
     'wrist_join_pad_src': 1.0,
     'wrist_join_max_src': 26.0,
@@ -1209,8 +1209,25 @@ TYPE_ARM_STYLE = {
     # straight sleeve is a gentle cone — shoulder end wider than the wrist
     # end (wrist half width stays == paw band at hand_scale so the sleeve ink
     # lines meet the paw's wrist-band ink lines seamlessly).  Round 44 kept the
-    # cone but slimmed it (1.16 → 1.05).
-    'sleeve_taper': 1.05,
+    # cone but slimmed it (1.16 → 1.05); round 45: 1.035.
+    'sleeve_taper': 1.035,
+    # Round 45 (手臂再收進來一點點): tuck the typing shoulder anchor toward the
+    # body centre by this many src px (left +x, right -x; loonbao_ip.
+    # _type_shoulder_src).  Canonical skeleton shoulder untouched for rest /
+    # mouse / hug.  With 5 px the sleeve root outer edge sits ~2 px inside the
+    # torso contour instead of riding its outline (visible arm ~5 px further in).
+    'shoulder_in_src': 5.0,
+    # Round 45 (「手的線要跟外面的黑框線一樣粗，現在太細了」): the hand_scale
+    # reduction had shrunk the rendered sleeve/paw ink to ~9.5 effective src px
+    # while the body contour is 12-14 src px (dark core ~2 px → 1.5 px on the
+    # 304 window).  This post-render outline dilation adds k src px on every
+    # side of the already-composed arm (sleeve + paw + wrist miter together),
+    # so the visible stroke weight is independent of hand_scale and matches the
+    # body contour.  Because it also grows the outer silhouette by k px, the
+    # hand_scale above is compensated (template root half 37.9 + 2.1 = 40.0,
+    # wrist half 36.6 + 2.1 = 38.7 — same visible outer width as r44, minus the
+    # 5 px shoulder tuck).
+    'outline_add_src': 2.1,
 }
 
 
@@ -1681,6 +1698,54 @@ def _thicken_ink_stroke_rows(arr, k_rows):
     if edge.any():
         al = np.clip(k_rows + 0.5 - dist, 0.0, 1.0) * 255.0
         out[edge, 3] = np.maximum(arr[edge, 3], al[edge].astype(np.uint8))
+    return out
+
+
+def thicken_outline_premult(arr_u8, k):
+    """Round 45 (手的線要跟外面的黑框線一樣粗): thicken the outline of an already
+    rendered arm (source-space PREMULTIPLIED RGBA) by ``k`` src px symmetrically.
+
+    Unlike ``thicken_ink_stroke`` (applied on the straight-RGBA template BEFORE
+    hand_scale), this runs on the hand-scaled result, so ``k`` maps 1:1 to the
+    visible outline weight regardless of hand_scale: the r44 slimming
+    (hand_scale 0.75) had shrunk the 12-13 src px template ink to ~9.5
+    effective px, visibly thinner than the body's 12-14 src px contour.
+    Applied AFTER the wrist miter composition so sleeve and paw ink bands grow
+    together and the wrist joint stays continuous.
+    """
+    arr = np.asarray(arr_u8, dtype=np.uint8)
+    k = float(k)
+    if k <= 0.01:
+        return arr
+    a = arr[..., 3].astype(np.float32) / 255.0
+    if float(a.max()) <= 0.01:
+        return arr
+    safe = np.maximum(a, 1e-3)
+    rgb = arr[..., :3].astype(np.float32) / safe[..., None]
+    lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ink = (lum < 105.0) & (a > 0.5)
+    if not ink.any():
+        return arr
+    dist = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 5)
+    grow = (dist <= k) & (~ink)
+    if not grow.any():
+        return arr
+    ink_col = np.median(rgb[ink], axis=0)
+    out = arr.copy()
+    core = grow & (dist <= k - 0.5)
+    edge = grow & (~core)
+    if core.any():
+        out[core, 0] = int(round(float(ink_col[0])))
+        out[core, 1] = int(round(float(ink_col[1])))
+        out[core, 2] = int(round(float(ink_col[2])))
+        out[core, 3] = 255
+    if edge.any():
+        al = np.clip(k + 0.5 - dist, 0.0, 1.0)
+        an = np.maximum(a[edge], al[edge])
+        out[edge, 0] = np.clip(np.rint(ink_col[0] * an), 0, 255).astype(np.uint8)
+        out[edge, 1] = np.clip(np.rint(ink_col[1] * an), 0, 255).astype(np.uint8)
+        out[edge, 2] = np.clip(np.rint(ink_col[2] * an), 0, 255).astype(np.uint8)
+        out[edge, 3] = np.clip(np.rint(an * 255.0), 0, 255).astype(np.uint8)
     return out
 
 
@@ -2493,6 +2558,13 @@ class BoneArmTemplate:
             comp = self._paint_root_cap(comp, x0, y0, b, half_root, st)
         comp = np.clip(comp, 0.0, 1.0, out=comp)
         u8 = cv2.convertScaleAbs(comp, alpha=255.0)
+        outline_add = float(st.get('outline_add_src', 0.0) or 0.0)
+        if outline_add > 0.01:
+            # Round 45: uniform post-render outline thickening (hand-scale
+            # independent; applied after the wrist miter so sleeve + paw inks
+            # grow together as one continuous contour).
+            u8 = thicken_outline_premult(u8, outline_add)
+        b['outline_add_src'] = float(outline_add)
         b['hand_scale_effective'] = self.hand_scale
         b['hand_height_src_px'] = float(self.paw_h) * self.hand_scale
         b['tip_error'] = float(np.hypot(*(b['tip_actual'] - np.asarray(target_src, dtype=np.float64)))) if not press else None
