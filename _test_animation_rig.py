@@ -130,13 +130,13 @@ for side in ('left', 'right'):
         # Round 39: runtime contract = fingers flat down (finger_deg 0.0).
         _, _, b = tpl_type[side].render(S0, K, side, style=r.TYPE_ARM_STYLE, finger_deg=0.0)
         assert np.allclose(b['S'], S0, atol=1e-4), (side, b['S'], S0)
-        assert abs(b['hand_scale_effective'] - r.BONE_ARM_STYLE['hand_scale']) < 1e-9
+        assert abs(b['hand_scale_effective'] - r.TYPE_ARM_STYLE['hand_scale']) < 1e-9
         assert np.hypot(b['tip_actual'][0] - K[0], b['tip_actual'][1] - K[1]) < 0.05
         assert b['kappa_max'] < 1.0 / 40.0, (side, K, b['kappa_max'])
         assert abs(float(b['finger_deg'])) < 1e-9, (side, K, b['finger_deg'])
         # Sleeve half-width stays constant (arm stretches, never thickens).
         ws = np.asarray(b['widths'], dtype=float) if 'widths' in b else None
-print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, tip error <0.05px, zero curvature (straight sleeve), vertical paw (finger_deg 0)')
+print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=TYPE_ARM_STYLE constant, tip error <0.05px, zero curvature (straight sleeve), vertical paw (finger_deg 0)')
 
 # Hug: sweep t in [0,1] from rest_tip to head_sides, shoulder fixed, paw scale 0.80 constant, smooth curve.
 for side in ('left', 'right'):
@@ -212,7 +212,10 @@ def _assert_paw_pixels_match_reference(tpl, side, S0, K_t, style, fdeg, eoff=Non
     rad = math.radians(b['finger_deg'])
     dpalm = np.array([math.sin(rad), math.cos(rad)])
     along = (gx - Wx) * dpalm[0] + (gy - Wy) * dpalm[1]
-    distal = along > 25.0
+    # Round 43/44: the wrist miter legitimately clips the paw's band-top hook
+    # near the wrist (along ~ -20..25), so the pixel contract compares the palm
+    # and fingers only (along > 40 src px past W) where the paw is untouched.
+    distal = along > 40.0
     act = (u8[..., 3] > 128) & distal
     ref = (ref_alpha > 0.5) & distal
     inter = int((act & ref).sum())
@@ -328,25 +331,36 @@ def _assert_straight_arm(tpl, b, tag):
     ov = float(np.hypot(*(Ws - W)))
     assert abs(ov - float(b['wrist_join_ov'])) < 1e-6, (tag, 'sleeve must end W + chord*ov', ov, b.get('wrist_join_ov'))
     assert 0.0 <= ov <= float(r.TYPE_ARM_STYLE['wrist_join_max_src']) + 1e-6, (tag, ov)
-    # overlap == clamp(b_half*sin|θ| − h0*cos θ + pad, min 0, max)
-    wd = np.array([math.sin(math.radians(float(b['wrist_axis_deg']))),
-                   math.cos(math.radians(float(b['wrist_axis_deg'])))], dtype=float)
+    # Round 43/44 (手腕斜接): overlap == clamp(max(t_out, t_in, tt_corner_out,
+    # tt_corner_in, 0) + pad, min cuff_overlap, max) — the sleeve end must reach
+    # both ink-edge crossings (_wrist_miter) and the paw band's top-cut corners
+    # so the outline hands over with no gap / hook / flap.
     d = v / L
-    cosang = min(1.0, abs(float(d[0] * wd[0] + d[1] * wd[1])))
-    sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
-    b_half = float(tpl.wrist_band_half_src) * float(tpl.hand_scale)
-    h0 = float(tpl.paw_pivot[1]) * float(tpl.hand_scale)
-    need = b_half * sinang - h0 * cosang + float(r.TYPE_ARM_STYLE['wrist_join_pad_src'])
-    exp = max(float(r.TYPE_ARM_STYLE['cuff_overlap_src']), min(need, float(r.TYPE_ARM_STYLE['wrist_join_max_src'])))
-    assert abs(ov - exp) < 1e-4, (tag, 'wrist join overlap', ov, exp, need, sinang, cosang)
+    assert tpl.band_out_line is not None and tpl.band_in_line is not None, tag
+    hw_w = float(tpl.strip_hw) * float(tpl.sleeve_scale)
+    mt = tpl._wrist_miter(W, float(b['sprite_deg']), hw_w, d)
+    assert mt is not None, (tag, 'miter crossings')
+    Rm_s = r.rot_from_down(float(b['sprite_deg']))
+    pv_s = np.asarray(tpl.paw_pivot, dtype=np.float64)
+    tt_c = []
+    for ln in (tpl.band_out_line, tpl.band_in_line):
+        v_c = np.array([float(ln[1]) - pv_s[0], -pv_s[1]], dtype=np.float64)
+        pc = Rm_s @ v_c * float(tpl.hand_scale)
+        tt_c.append(float(pc[0] * d[0] + pc[1] * d[1]))
+    _ov_max = float(r.TYPE_ARM_STYLE['wrist_join_max_src'])
+    _cs = [float(t) for t in (mt[0], mt[1]) if float(t) <= _ov_max]
+    need = max(_cs + [tt_c[0], tt_c[1], 0.0]) + float(r.TYPE_ARM_STYLE['wrist_join_pad_src'])
+    exp = max(float(r.TYPE_ARM_STYLE['cuff_overlap_src']), min(need, _ov_max))
+    assert abs(ov - exp) < 1e-3, (tag, 'wrist join overlap', ov, exp, need, mt, tt_c)
+    assert tuple(float(t) for t in b.get('wrist_miter_t', ())) == (float(mt[0]), float(mt[1])), tag
     assert abs(float(b['wrist_axis_deg']) - float(tpl.wrist_axis_off_deg)) < 1e-6, (
         tag, 'wrist axis must follow the vertical paw', b['wrist_axis_deg'])
     # sleeve ink half width == paw wrist band half width at hand_scale -> outlines
     # meet seamlessly (no width step at the wrist)
     assert abs(b['sleeve_half_width_src'] - tpl.wrist_band_half_src * tpl.hand_scale) < 0.05, (
         tag, b['sleeve_half_width_src'], tpl.wrist_band_half_src * tpl.hand_scale)
-    # Round 40 taper kept (手臂粗細不用再調): gentle cone, shoulder end wider.
-    assert float(b['sleeve_taper']) > 1.05, (tag, b['sleeve_taper'])
+    # Round 44 (手臂變細一些些): gentle cone kept, shoulder end slightly wider.
+    assert float(b['sleeve_taper']) > 1.0, (tag, b['sleeve_taper'])
     assert abs(float(b['sleeve_half_root_src'])
                - float(b['sleeve_half_width_src']) * float(b['sleeve_taper'])) < 0.05, tag
     # Round 42 (肩部也不是封閉線條): NO closed shoulder cap on typing / mouse.

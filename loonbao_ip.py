@@ -1446,6 +1446,7 @@ def _arm_out_style(st: dict, base: dict, side: str) -> dict:
       artwork (no finger pop).
     """
     style = dict(base)
+    style['arm_side'] = side   # Round 43: wrist miter clip needs the outer side
     cw = float(st['center_x']) / max(1e-6, float(_CENTER_FRAC))
     style['finger_out_center_x'] = ((0.5 * cw) - float(st['dx'])) / max(1e-6, float(st['scale']))
     try:
@@ -1512,22 +1513,98 @@ def _draw_shoulder_socket(p: QPainter, st: dict, side: str) -> None:
     p.drawImage(QRectF(dx + x0 * scale, dy + y0 * scale, w * scale, h * scale), img)
 
 
-def _clip_arm_root(arr_u8, rect, S_src, pts):
-    """Round 11b: keep the sleeve's root cap inside the body silhouette.
+def _arm_root_clip_len(bones, side):
+    """Round 43 (肩膀不出身體外): centreline travel to clip, from the OUTER edge.
 
-    Only centreline travel up to ``_ARM_ROOT_CLIP_LEN_SRC`` px from the fixed
-    shoulder S is clipped to the body alpha (outside-body pixels fade to 0 over
-    ``_ARM_ROOT_CLIP_FADE_PX`` px); the rest of the topmost sleeve keeps its
-    full premultiplied RGBA at every angle. The body is rigidly rotated about the
-    waist above _UPPER_RIGID_SRC_Y (=1000) together with the arm painter, so the
-    source-space silhouette lines up with the warped torso in mouse-lean frames.
+    The r42 window clipped only the first 8 src px from S to the body
+    silhouette.  Whenever the sleeve's OUTER ink edge crosses the torso contour
+    further than 8 px from S (every tilted key: the root corner sits 3-8 px
+    outside the flank and the tube leaves the silhouette obliquely), the r42
+    window left the outer line / corner poking out of the body contour
+    (「手臂按鈕時依然肩膀出框」).
+
+    Here the outer ink edge itself is traced from S outwards:
+      * P0 outside the body (slimmer root corner pokes out) -> clip until the
+        edge re-enters the silhouette (contour widens below the shoulder);
+      * P0 inside (edge starts in the body) -> clip until the edge first
+        leaves the silhouette.
+    At that station the trim depth shrinks to zero continuously (two straight
+    lines crossing), so the hard silhouette clip hands the outline over to the
+    sleeve's own edge with no notch and no fade band.  Beyond it the arm is the
+    normal topmost sprite.  Returns None when the outer edge never changes
+    side (no clip needed).
+    """
+    try:
+        if not bones or not side:
+            return None
+        pts = bones.get('pts')
+        nrm = bones.get('normals')
+        s_arc = bones.get('s_arc')
+        if pts is None or nrm is None or s_arc is None:
+            return None
+        pts = np.asarray(pts, dtype=np.float64)
+        nrm = np.asarray(nrm, dtype=np.float64)
+        s_arc = np.asarray(s_arc, dtype=np.float64)
+        if pts.ndim != 2 or s_arc.shape[0] != pts.shape[0] or pts.shape[0] < 3:
+            return None
+        hw0 = bones.get('sleeve_half_root_src')
+        hw1 = bones.get('sleeve_half_width_src')
+        if hw0 is None or hw1 is None:
+            return None
+        stot = max(1e-6, float(s_arc[-1]))
+        t = np.clip(s_arc / stot, 0.0, 1.0)
+        hw = float(hw0) + (float(hw1) - float(hw0)) * t
+        sgn = 1.0 if side == 'right' else -1.0
+        probe = pts + nrm * ((hw + 1.5) * sgn)[:, None]
+        sil = _body_silhouette()
+        mh, mw = sil.shape[:2]
+        xs = np.clip(np.rint(probe[:, 0]).astype(np.int32), 0, mw - 1)
+        ys = np.clip(np.rint(probe[:, 1]).astype(np.int32), 0, mh - 1)
+        ins = sil[ys, xs] >= 0.5
+        first = bool(ins[0])
+        flip = np.nonzero(ins != first)[0]
+        if flip.size == 0:
+            return None
+        val = float(s_arc[int(flip[0])])
+        # Round 43b: the root clip window must stay near the shoulder.  Keys
+        # whose outer edge stays inside the torso all the way down (left KeyO
+        # 441.8, KeyU 491.7, Digit0 424 …; right KeyR 102.4, KeyC 252.8 …) hit
+        # their flip at/below the belly contour — using that as the window made
+        # clip_root_outside_silhouette multiply the WHOLE arm by the soft body
+        # silhouette and tore a translucent slit into the sleeve at the wrist.
+        # A flip beyond ~60 src px means the root corner never pokes out -> the
+        # plain 8 px fallback window is enough.
+        if val > 60.0:
+            return None
+        return val
+    except Exception:
+        return None
+
+
+def _clip_arm_root(arr_u8, rect, S_src, pts, bones=None, side=None):
+    """Round 11b / 43: keep the sleeve root inside the body silhouette.
+
+    Clips the sleeve to the body alpha along the centreline up to the station
+    where its OUTER ink edge crosses the torso contour (round 43, see
+    ``_arm_root_clip_len``; falls back to ``_ARM_ROOT_CLIP_LEN_SRC`` when the
+    bone info is absent). Outside-body pixels in that window are cut to the
+    silhouette (no long fade: the crossing itself releases the clip smoothly);
+    the rest of the topmost sleeve keeps its full premultiplied RGBA at every
+    angle. The body is rigidly rotated about the waist above _UPPER_RIGID_SRC_Y
+    (=1000) together with the arm painter, so the source-space silhouette lines
+    up with the warped torso in mouse-lean frames.
     """
     if arr_u8 is None or pts is None:
+        return arr_u8
+    root_len = _arm_root_clip_len(bones, side)
+    if root_len is None:
+        root_len = _ARM_ROOT_CLIP_LEN_SRC
+    if root_len <= 1.0:
         return arr_u8
     return rig.clip_root_outside_silhouette(
         arr_u8, rect, _body_silhouette(), 0.0, 0.0, 1.0,
         (float(S_src[0]), float(S_src[1])), pts,
-        fade_px=_ARM_ROOT_CLIP_FADE_PX, root_len_src=_ARM_ROOT_CLIP_LEN_SRC)
+        fade_px=_ARM_ROOT_CLIP_FADE_PX, root_len_src=root_len)
 
 
 _BODY_YELLOW_CACHE = None
@@ -2048,7 +2125,7 @@ def _draw_mouse_arm(p: QPainter, st: dict, A: dict, side: str, dx: float, dy: fl
         arr_u8 = rig.reveal_straight_arm_root(
             arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
             bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
-        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
+        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'), bones, side)
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
                  QImage.Format_RGBA8888_Premultiplied).copy()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -2369,7 +2446,7 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
         arr_u8 = rig.reveal_straight_arm_root(
             arr_u8, (x0, y0, w_im, h_im), tuple(float(v) for v in S_src),
             bones.get('pts'), pad_px=_ARM_ROOT_PAD_PX, fade_px=_ARM_ROOT_FADE_PX)
-        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'))
+        arr_u8 = _clip_arm_root(arr_u8, (x0, y0, w_im, h_im), S_src, bones.get('pts'), bones, side)
         arr_u8 = _clip_arm_shoulder(arr_u8, (x0, y0, w_im, h_im), S_src,
                                     bones.get('pts'), _arm_allow_mask(st))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,

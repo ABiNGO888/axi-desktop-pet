@@ -1194,14 +1194,23 @@ TYPE_ARM_STYLE = {
     'force_finger_deg': True,
     'wrist_ball_joint': False,
     'cuff_overlap_src': 0.0,
+    # Round 43/44 (「手臂按鈕時依然肩膀出框…建議手臂變細一些些」): the typing paw /
+    # sleeve drops 0.88 → 0.75 (paw band half 51.5*0.75 = 38.65 src px, wrist
+    # half width) with sleeve_taper 1.16 → 1.05 (root half 40.6): ~15 % slimmer
+    # than r42's 45.3, so the sleeve's outer ink edge grows out of the torso
+    # flank instead of poking past the shoulder contour (~40 px from S).
+    # _clip_arm_root's silhouette clip still trims the first few px at the root
+    # (window from _arm_root_clip_len, capped at 60 px).
+    'hand_scale': 0.75,
     'wrist_join_open': True,
     'wrist_join_pad_src': 1.0,
     'wrist_join_max_src': 26.0,
     # Round 40 (手臂要有些些粗細分別，越上臂越粗一些些，不是生硬的柱狀体): the
-    # straight sleeve is a gentle cone — shoulder end 16 % wider than the wrist
+    # straight sleeve is a gentle cone — shoulder end wider than the wrist
     # end (wrist half width stays == paw band at hand_scale so the sleeve ink
-    # lines meet the paw's wrist-band ink lines seamlessly).
-    'sleeve_taper': 1.16,
+    # lines meet the paw's wrist-band ink lines seamlessly).  Round 44 kept the
+    # cone but slimmed it (1.16 → 1.05).
+    'sleeve_taper': 1.05,
 }
 
 
@@ -1830,6 +1839,42 @@ class BoneArmTemplate:
         self.wrist_band_half_src = float(np.mean(band_w)) if band_w else 49.5
         if st.get('sleeve_match_band', True):
             self.sleeve_scale = float(self.hand_scale) * self.wrist_band_half_src / float(self.strip_hw)
+        # Round 43 (手掌與手臂變連接處要對準，不可斷開): wrist-band OUTER / INNER ink
+        # edge lines in paw-local coords: ``x = a * y_local + b`` with y_local =
+        # art_row - hy0 (0 at the paw crop top cut, 14 at the wrist row).  The
+        # bent-wrist miter in ``render`` / the sleeve overlap in ``solve`` cut
+        # sleeve and paw band exactly where their ink edges cross, so the tilted
+        # sleeve hands its outline over to the vertical paw band with no hook, no
+        # flap and no gap.  sign = +1 when the outer edge is the +x side.
+        self.band_out_line = None
+        self.band_in_line = None
+        side = st.get('arm_side')
+        if side not in ('left', 'right'):
+            # templates are built once from the shared TYPE style (no arm_side
+            # key): derive the outer side from the art's wrist-band lean.
+            side = ('right' if self.wrist_band_deg < 0.0 else 'left') \
+                if abs(self.wrist_band_deg) > 1.0 else None
+        if side in ('left', 'right') and not bool(st.get('wrist_ball_joint', False)):
+            ys_l, xo, xi = [], [], []
+            for r in range(self.hy0, min(self.h, self.wr + 1)):
+                xs_b = np.where(mask[r])[0]
+                if len(xs_b) < 2:
+                    continue
+                ys_l.append(float(r - self.hy0))
+                if side == 'right':
+                    xo.append(float(xs_b.max()))
+                    xi.append(float(xs_b.min()))
+                else:
+                    xo.append(float(xs_b.min()))
+                    xi.append(float(xs_b.max()))
+            if len(ys_l) >= 5:
+                yo = np.asarray(ys_l, dtype=np.float64)
+                ao, bo = np.polyfit(yo, np.asarray(xo, dtype=np.float64), 1)
+                ai, bi = np.polyfit(yo, np.asarray(xi, dtype=np.float64), 1)
+                self.band_out_line = (float(ao), float(bo),
+                                      1.0 if side == 'right' else -1.0)
+                self.band_in_line = (float(ai), float(bi),
+                                     -1.0 if side == 'right' else 1.0)
         if bool(st.get('wrist_ball_joint', False)):
             self._apply_wrist_ball(arr, st)
 
@@ -2024,6 +2069,50 @@ class BoneArmTemplate:
         self.ball_ink_src = ink_w
         self.wrist_closed_cap = True
 
+    def _wrist_miter(self, W, sprite_deg, hw, d):
+        """Round 43: axial stations where the sleeve's outer / inner ink edge
+        lines cross the paw band's outer / inner ink edge lines along the chord
+        direction ``d`` from the wrist pivot ``W`` (see ``band_out_line``).
+
+        Returns ``(t_out, t_in)`` in src px along ``d`` (positive = past W), or
+        ``None`` when the template carries no band lines (mouse / hug / old
+        styles: the r42 overlap formula is used instead).
+        """
+        if self.band_out_line is None or self.band_in_line is None:
+            return None
+        hs = float(self.hand_scale)
+        W = np.asarray(W, dtype=np.float64)
+        d = np.asarray(d, dtype=np.float64)
+        dl = float(np.hypot(d[0], d[1]))
+        if dl < 1e-6:
+            return None
+        d = d / dl
+        n_s = np.array([d[1], -d[0]], dtype=np.float64)
+        side = 1.0 if self.band_out_line[2] > 0 else -1.0
+        Rm = rot_from_down(float(sprite_deg))
+        pv = np.asarray(self.paw_pivot, dtype=np.float64)
+
+        def _f(line, P):
+            a, bb, sg = line
+            vx = (P[0] - W[0]) / hs
+            vy = (P[1] - W[1]) / hs
+            qx = pv[0] + Rm[0, 0] * vx + Rm[1, 0] * vy
+            qy = pv[1] + Rm[0, 1] * vx + Rm[1, 1] * vy
+            return sg * (qx - (a * qy + bb)) / math.sqrt(1.0 + a * a)
+
+        def _cross(line, P0):
+            f0 = _f(line, P0)
+            f1 = _f(line, P0 + d) - f0
+            if abs(f1) < 1e-7:
+                return None
+            return float(-f0 / f1)
+
+        t_out = _cross(self.band_out_line, W + side * hw * n_s)
+        t_in = _cross(self.band_in_line, W - side * hw * n_s)
+        if t_out is None or t_in is None:
+            return None
+        return (t_out, t_in)
+
     def solve(self, shoulder, target_src, side, press=0.0, style=None,
               finger_deg=None, elbow_offset=None):
         st = _bstyle(style)
@@ -2073,14 +2162,44 @@ class BoneArmTemplate:
             dl = float(np.hypot(d[0], d[1]))
             if dl > 1e-6:
                 d = d / dl
-                cosang = abs(float(d[0] * wd[0] + d[1] * wd[1]))
-                cosang = min(1.0, max(0.0, cosang))
-                sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
-                b_half = float(self.wrist_band_half_src) * float(self.hand_scale)
-                h0 = float(self.paw_pivot[1]) * float(self.hand_scale)
-                need = b_half * sinang - h0 * cosang + float(st.get('wrist_join_pad_src', 1.0))
                 ov0 = float(st.get('cuff_overlap_src', 0.0) or 0.0)
                 ov_max = float(st.get('wrist_join_max_src', 26.0))
+                pad = float(st.get('wrist_join_pad_src', 1.0))
+                # Round 43: exact overlap to the sleeve/paw ink-edge crossings
+                # (see _wrist_miter) so the sleeve always reaches the paw band
+                # top corners (no white nick at the inner corner, as happened on
+                # the left arm when the r42 corner formula went negative -> ov 0).
+                hw_w = float(self.strip_hw) * float(self.sleeve_scale)
+                mt = self._wrist_miter(b['W'], b['sprite_deg'], hw_w, d)
+                if mt is not None:
+                    # Round 43b: the sleeve must also reach past the paw band's
+                    # TOP CUT corners (local row 0, both band edge lines): when
+                    # the chord is steep (left arm KeyU/KeyM …) the edge-line
+                    # crossing lies ABOVE the top cut, and an overlap stopping
+                    # at the crossing left an uncovered wedge between the sleeve
+                    # end-cut and the band top-cut (white nick at the wrist).
+                    Rm_s = rot_from_down(b['sprite_deg'])
+                    pv_s = np.asarray(self.paw_pivot, dtype=np.float64)
+                    tt_c = []
+                    for ln in (self.band_out_line, self.band_in_line):
+                        v_c = np.array([float(ln[1]) - pv_s[0], -pv_s[1]], dtype=np.float64)
+                        pc = Rm_s @ v_c * float(self.hand_scale)
+                        tt_c.append(float(pc[0] * d[0] + pc[1] * d[1]))
+                    # Round 43d: a crossing that would land beyond the allowed
+                    # overlap (|chord| nearly parallel to the vertical band ->
+                    # t_in ≈ 33 for straight-down Digit6) is irrelevant: the
+                    # sleeve already covers the top-cut corners there and the
+                    # render-side trim clips any sliver along the band line.
+                    cs = [float(v) for v in (mt[0], mt[1]) if float(v) <= ov_max]
+                    need = max(cs + [tt_c[0], tt_c[1], 0.0]) + pad
+                    b['wrist_miter_t'] = (float(mt[0]), float(mt[1]))
+                else:
+                    cosang = abs(float(d[0] * wd[0] + d[1] * wd[1]))
+                    cosang = min(1.0, max(0.0, cosang))
+                    sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
+                    b_half = float(self.wrist_band_half_src) * float(self.hand_scale)
+                    h0 = float(self.paw_pivot[1]) * float(self.hand_scale)
+                    need = b_half * sinang - h0 * cosang + pad
                 ov = max(ov0, min(need, ov_max))
                 b['wrist_join_ov'] = float(ov)
                 W_sleeve = b['W'] + d * ov
@@ -2261,6 +2380,60 @@ class BoneArmTemplate:
                 rgba *= (t_f * t_f * (3.0 - 2.0 * t_f)).astype(np.float32)[:, None]
             comp[(iy_s + sy0 - y0), (ix_s + sx0 - x0)] = rgba
 
+        # Round 43 (手掌與手臂變連接處要對準，不可斷開): bent-wrist MITER clip.
+        # Both the sleeve and the paw band are straight strips of the SAME ink
+        # width meeting at the wrist pivot W at an angle.  Their union has a
+        # hook (paw band corner poking past the tilted sleeve edge, above the
+        # crossing) and a flap (sleeve corner poking past the vertical paw band
+        # edge, below the crossing).  Here the sleeve layer is cut where it lies
+        # outside the paw band's ink-edge line past the axial crossing, and —
+        # after the paw is composited — the paw's hook above the crossing is cut
+        # the same way: the two ink outlines meet exactly at the crossing point
+        # (sharp pipe-bend miter, no closed cap, no gap, no step).
+        miter = None
+        if (self.band_out_line is not None and self.band_in_line is not None
+                and bool(st.get('wrist_join_open', False)) and b.get('wrist_miter_t') is not None):
+            mt = b['wrist_miter_t']
+            Wm = np.asarray(b['W'], dtype=np.float64)
+            pd = np.asarray(pts[-1] - pts[0], dtype=np.float64)
+            pd = pd / max(1e-9, float(np.hypot(pd[0], pd[1])))
+            Rmi = Rm.T
+            pv_ = np.asarray(self.paw_pivot, dtype=np.float64)
+            yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
+            gx = (xx + np.float32(x0) + 0.5 - np.float32(Wm[0])) / np.float32(hs)
+            gy = (yy + np.float32(y0) + 0.5 - np.float32(Wm[1])) / np.float32(hs)
+            qx_ = np.float32(pv_[0]) + np.float32(Rmi[0, 0]) * gx + np.float32(Rmi[1, 0]) * gy
+            qy_ = np.float32(pv_[1]) + np.float32(Rmi[0, 1]) * gx + np.float32(Rmi[1, 1]) * gy
+            tt = ((xx + np.float32(x0 + 0.5) - np.float32(Wm[0])) * np.float32(pd[0])
+                  + (yy + np.float32(y0 + 0.5) - np.float32(Wm[1])) * np.float32(pd[1]))
+            lat = ((xx + np.float32(x0 + 0.5) - np.float32(Wm[0])) * np.float32(pd[1])
+                   - (yy + np.float32(y0 + 0.5) - np.float32(Wm[1])) * np.float32(pd[0]))
+            lat = lat * np.float32(1.0 if self.band_out_line[2] > 0 else -1.0)
+
+            def _dist_line(line):
+                a, bb, sg = line
+                return (np.float32(sg / math.sqrt(1.0 + a * a))
+                        * (qx_ - (np.float32(a) * qy_ + np.float32(bb))))
+
+            f_out = _dist_line(self.band_out_line)
+            f_in = _dist_line(self.band_in_line)
+            t_out, t_in = float(mt[0]), float(mt[1])
+            # Round 44b: with a near-vertical chord the edge lines are almost
+            # parallel and a "crossing" can land 43 px (KeyB) or −148 px away;
+            # trimming against such a phantom station severed the whole sleeve
+            # along the band's inner line.  Only real wrist-zone crossings
+            # (|t| ≤ 32 src px) take part in the miter.
+            out_ok = -32.0 <= t_out <= 32.0
+            in_ok = -32.0 <= t_in <= 32.0
+            miter = (f_out, f_in, tt, lat, float(half_wrist), t_out, t_in, out_ok, in_ok)
+            kill_s = np.zeros((rh, rw), dtype=bool)
+            if out_ok:
+                kill_s |= (f_out > 0.0) & (tt > np.float32(t_out))
+            if in_ok:
+                kill_s |= (f_in > 0.0) & (tt > np.float32(t_in))
+            if kill_s.any():
+                comp[kill_s] = 0.0
+
         # Rigid paw: pure rotation + uniform hand_scale + translation (NEVER flexes/skews/scales with reach).
         # Forward map src(paw_pm local) -> dst(comp local): p_dst = W + hs*Rm@(p_src - pv).
         # Explicit WARP_INVERSE_MAP + inverse matrix M_inv is identical across OpenCV 4 and 5
@@ -2287,6 +2460,33 @@ class BoneArmTemplate:
             sub = comp[qy0:qy1, qx0:qx1]
             wa = warped[..., 3:4]
             comp[qy0:qy1, qx0:qx1] = warped + sub * (1.0 - wa)
+        if miter is not None:
+            # Round 43: cut ONLY the paw band's hook — pixels OUTSIDE the sleeve
+            # tube (|lat| > hw) beyond the band ink-edge line and ABOVE the axial
+            # crossing with the sleeve edge (the protrusion that read as a
+            # "hook/knob" beside the tilted sleeve).  The inner half of the sleeve
+            # itself lies on the f_in>0 side, hence the lateral (tube) guard.
+            f_out, f_in, tt, lat, hw_m, t_out, t_in, out_ok, in_ok = miter
+            # Above the crossings the union's outline must be the SLEEVE edge
+            # line itself: cut every paw pixel outside the sleeve tube that sits
+            # above the crossing (the paw's 12px ink band otherwise pokes out as
+            # a dark vertical hook beside the diagonal sleeve ink line).
+            # Inner side: only ABOVE the wrist row (tt < 0) — below it the thumb
+            # lobe legitimately flares outside the sleeve (Digit6 etc).
+            # Round 43c: restrict to the paw's wrist-BAND rows (local qy < 18 =
+            # band rows 0..14 + margin).  For strongly outward keys (chord
+            # leaning out >20°, e.g. left (-160,520)) t_out sits well below the
+            # wrist and the palm's outer bulge (local qy > 25) satisfied the
+            # lat/tt test — a real bite out of the pinky side (centroid 6 px).
+            in_band = qy_ < np.float32(18.0)
+            kill_p = np.zeros_like(in_band, dtype=bool)
+            if out_ok:
+                kill_p |= in_band & (lat > np.float32(hw_m + 0.5)) & (tt < np.float32(t_out))
+            if in_ok:
+                kill_p |= in_band & (lat < np.float32(-hw_m - 0.5)) & \
+                    (tt < np.float32(min(t_in, 0.0)))
+            if kill_p.any():
+                comp[kill_p] = 0.0
         if cap_on:
             # Round 38/40: closed rounded shoulder root UNDER sleeve+paw; radius
             # == half_root so the capsule is tangent to the tapered cone at S.

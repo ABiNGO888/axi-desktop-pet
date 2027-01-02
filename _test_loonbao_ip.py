@@ -677,7 +677,10 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLessEqual(loonbao_ip._ARM_ROOT_CLIP_FADE_PX, 0.05)
         clip_src = inspect.getsource(loonbao_ip._clip_arm_root)
         self.assertIn('clip_root_outside_silhouette', clip_src)
-        self.assertIn('root_len_src=_ARM_ROOT_CLIP_LEN_SRC', clip_src)
+        # Round 44: the window now comes from _arm_root_clip_len(bones, side),
+        # falling back to _ARM_ROOT_CLIP_LEN_SRC when bone info is absent.
+        self.assertIn('_arm_root_clip_len(bones, side)', clip_src)
+        self.assertIn('_ARM_ROOT_CLIP_LEN_SRC', clip_src)
         self.assertIn('fade_px=_ARM_ROOT_CLIP_FADE_PX', clip_src)
         self.assertNotIn('hide_limb_root_in_mask', arm_src)
         self.assertNotIn('clip_root_outside_silhouette', arm_src)
@@ -922,7 +925,7 @@ class LoonbaoTests(unittest.TestCase):
             self.assertTrue(sh_lab, code)
             self.assertTrue(paw_lab, code)
             self.assertTrue(sh_lab & paw_lab, code)     # round 24/25 severed this
-            self.assertGreater(int(kept.sum()), 30000, code)   # whole arm present
+            self.assertGreater(int(kept.sum()), 26000, code)   # whole arm present (r44 slimmer: 0.75/1.05)
 
     def test_round26_doze_nod_head_stays_above_resting_arms(self):
         """Round 26 (打瞌睡時頭的圖層在上面): the whole head rides the doze nod
@@ -1547,7 +1550,9 @@ class LoonbaoTests(unittest.TestCase):
         # -- templates are the original open type paw (no dome / no ball cap) --
         st = loonbao_ip._assets(315, 386, 255)
         tpl = loonbao_ip._bone_arm_templates(st['meta'])
-        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.16, places=6)
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.05, places=6)
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('hand_scale', 0.0)), 0.75, places=6,
+                               msg='Round 44: 手臂變細一些些 (0.88 -> 0.75), taper 1.16 -> 1.05')
         for side in ('left', 'right'):
             self.assertFalse(hasattr(tpl[side], 'ball_radius_src'), side)
             self.assertFalse(getattr(tpl[side], 'wrist_closed_cap', False), side)
@@ -1653,20 +1658,21 @@ class LoonbaoTests(unittest.TestCase):
         self.assertEqual(calls2, ['right', 'left'])
 
     def test_round40_42_tapered_sleeve_open_paw_wrist_join(self):
-        """Round 40/42（手臂粗細不用再調 / 手與手臂連起來、不是封閉線條）:
+        """Round 40/42/44（手臂變細一些些 / 手與手臂連起來、不是封閉線條）:
 
-        ① 錐形袖保留：肩端半寬 = 腕端半寬 × sleeve_taper（1.16），沿臂單調收窄。
-        ② 手掌是原畫開口爪（無圓頂/球節）：直臂（θ=0）時 wrist_join_ov == 0，
-           袖管止於 W，爪腕帶原畫墨線直接接上袖線（無任何封閉線條）。
-        ③ 彎腕（θ>0）：袖管弦線穿過 W 再沿弦延伸 ov = b_half·sin|θ| − h0·cosθ + pad，
-           外彎楔形缺口剛好被袖管補滿、袖線交於爪腕帶外上角（半徑/偏移公式）；
-           全部 60 鍵 ov ∈ [0, max] 且極端外傾鍵（θ≈37°）ov 最大。"""
+        ① 錐形袖保留但整體變細（Round 44：hand_scale 0.75、sleeve_taper 1.05），
+           肩端半寬 = 腕端半寬 × sleeve_taper，沿臂單調收窄。
+        ② 手掌是原畫開口爪（無圓頂/球節）：直臂（θ=0，弦與腕帶平行）沒有需要
+           跨越的墨線交點，ov = pad（1.0），墨線直接對接（無任何封閉線條）。
+        ③ 彎腕：袖管弦線穿過 W 再沿弦延伸 ov = max(t_out, t_in, 腕帶上切角 tt,
+           0) + pad（clamp 到 max；_wrist_miter 的墨線交點與上切角公式，見
+           animation_rig.BoneArmTemplate._wrist_miter）。全部 60 鍵 ov ∈ [0, max]。"""
         import inspect
         import math
         import animation_rig as rig
 
         T = rig.TYPE_ARM_STYLE
-        self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.16, places=6)
+        self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.05, places=6)
         self.assertEqual(float(T.get('wrist_join_pad_src', 0.0)), 1.0)
         self.assertFalse(T.get('wrist_ball_joint'))
         self.assertFalse(T.get('root_cap'))
@@ -1691,8 +1697,11 @@ class LoonbaoTests(unittest.TestCase):
         al = u8[..., 3]
         R = float(b['sleeve_half_root_src'])
         Rw = float(b['sleeve_half_width_src'])
-        self.assertAlmostEqual(R, Rw * 1.16, delta=0.05)
-        self.assertAlmostEqual(float(b['wrist_join_ov']), 0.0, places=6)
+        self.assertAlmostEqual(R, Rw * 1.05, delta=0.05)
+        # Round 44: straight-down chord (parallel to the band) -> tiny pad-level
+        # overlap only (top-cut corner tt ≈ 0.67 + pad 1.0).
+        self.assertGreaterEqual(float(b['wrist_join_ov']), float(T['wrist_join_pad_src']) - 1e-6)
+        self.assertLessEqual(float(b['wrist_join_ov']), float(T['wrist_join_pad_src']) + 2.0)
         self.assertFalse(hasattr(tpl['right'], 'ball_radius_src'))
         ys, xs = np.where(al >= 128)
         top = int((ys + y0).min())
@@ -1709,7 +1718,8 @@ class LoonbaoTests(unittest.TestCase):
             ws.append(float(cols.max() - cols.min() + 1) if len(cols) else 0.0)
         for a, c in zip(ws[:-1], ws[1:]):
             self.assertGreaterEqual(a, c, ws)
-        self.assertGreater(ws[0] - ws[-1], 6.0, ws)
+        # Round 44: taper 1.05 (was 1.16) still gives a few px of gentle cone.
+        self.assertGreater(ws[0] - ws[-1], 2.0, ws)
 
         # -- ③ all 60 keys: chord through W, ov == b_half*sin − h0*cos + pad -----
         ovs = []
@@ -1728,15 +1738,23 @@ class LoonbaoTests(unittest.TestCase):
             # chord passes through the wrist pivot W
             self.assertLess(abs(float(d[0] * (W - Ss)[1] - d[1] * (W - Ss)[0])), 1e-6, code)
             ov = float(np.hypot(*(Ws - W)))
-            wd = np.array([math.sin(math.radians(float(bb['wrist_axis_deg']))),
-                           math.cos(math.radians(float(bb['wrist_axis_deg'])))], dtype=np.float64)
-            cosang = min(1.0, abs(float(d[0] * wd[0] + d[1] * wd[1])))
-            sinang = math.sqrt(max(0.0, 1.0 - cosang * cosang))
-            b_half = float(tpl[side].wrist_band_half_src) * float(tpl[side].hand_scale)
-            h0 = float(tpl[side].paw_pivot[1]) * float(tpl[side].hand_scale)
-            need = b_half * sinang - h0 * cosang + float(T['wrist_join_pad_src'])
-            exp = max(float(T['cuff_overlap_src']), min(need, float(T['wrist_join_max_src'])))
-            self.assertAlmostEqual(ov, exp, delta=1e-4, msg=(code, ov, exp))
+            # Round 44: ov == clamp(max(t_out, t_in, tt_corner_out, tt_corner_in,
+            # 0) + pad) — same miter contract as animation_rig.BoneArmTemplate.solve.
+            hw_w = float(tpl[side].strip_hw) * float(tpl[side].sleeve_scale)
+            mt = tpl[side]._wrist_miter(W, float(bb['sprite_deg']), hw_w, d)
+            self.assertIsNotNone(mt, code)
+            Rm_s = rig.rot_from_down(float(bb['sprite_deg']))
+            pv_s = np.asarray(tpl[side].paw_pivot, dtype=np.float64)
+            tt_c = []
+            for ln in (tpl[side].band_out_line, tpl[side].band_in_line):
+                v_c = np.array([float(ln[1]) - pv_s[0], -pv_s[1]], dtype=np.float64)
+                pc = Rm_s @ v_c * float(tpl[side].hand_scale)
+                tt_c.append(float(pc[0] * d[0] + pc[1] * d[1]))
+            _mx = float(T['wrist_join_max_src'])
+            cs = [float(v) for v in mt if float(v) <= _mx]
+            need = max(cs + [tt_c[0], tt_c[1], 0.0]) + float(T['wrist_join_pad_src'])
+            exp = max(float(T['cuff_overlap_src']), min(need, _mx))
+            self.assertAlmostEqual(ov, exp, delta=1e-3, msg=(code, ov, exp))
             self.assertAlmostEqual(ov, float(bb['wrist_join_ov']), delta=1e-6, msg=code)
             ovs.append(ov)
             # open palm: no ball cap attrs on the template or the bones dict
@@ -1746,6 +1764,61 @@ class LoonbaoTests(unittest.TestCase):
         self.assertGreaterEqual(max(ovs), 15.0, 'extreme outward keys need a real wrist overlap')
         self.assertLessEqual(max(ovs), float(T['wrist_join_max_src']) + 1e-6)
         self.assertGreaterEqual(min(ovs), 0.0)
+
+    def test_round44_slim_arm_and_wrist_miter_closed(self):
+        """Round 44（「手臂按鈕時依然肩膀出框…建議手臂變細一些些，手掌與手臂
+        變連接處要對準，不可斷開」）:
+
+        ① 打字袖整體變細：hand_scale 0.75、sleeve_taper 1.05（腕半寬 38.65、
+           根半寬 40.6 < 43；r42 是 0.88/1.16 → 45.3/52.6）。
+        ② 手腕斜接（miter）：band_out_line / band_in_line 由原畫腕帶墨線量出，
+           ov 覆蓋到袖/爪墨線交點與腕帶上切角（_wrist_miter / tt_c）。
+        ③ 全 60 鍵實畫：袖＋爪為單一連通域（無斷開白縫）、miter 記錄存在。
+        ④ _arm_root_clip_len 60px 上限：左臂 KeyO 這類「探針一路在體內」的鍵
+           不會把根剪裁視窗拉到手腕（曾把整條袖乘上柔化剪影、在腕部撕出半透明縫）。"""
+        import inspect
+        import cv2
+        import animation_rig as rig
+        T = rig.TYPE_ARM_STYLE
+        self.assertAlmostEqual(float(T['hand_scale']), 0.75, places=6)
+        self.assertAlmostEqual(float(T['sleeve_taper']), 1.05, places=6)
+        src = inspect.getsource(rig.BoneArmTemplate.render)
+        self.assertIn('wrist_miter_t', src)
+        self.assertIn('band_out_line', src)
+        self.assertIn('in_band', src)
+        self.assertIn('band_out_line', inspect.getsource(rig.BoneArmTemplate.__init__))
+        self.assertIn('_wrist_miter', inspect.getsource(rig.BoneArmTemplate.solve))
+        self.assertIn('60.0', inspect.getsource(loonbao_ip._arm_root_clip_len))
+
+        st = loonbao_ip._assets(315, 386, 255)
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        kb = loonbao_ip._keyboard_prop_cfg()
+        kw = max(8, int(round(255 * float(kb.get('scale_w', 0.56)))))
+        kh = max(6, int(round(386 * float(kb.get('scale_h', 0.102)))))
+        kb_left = round(float(kb.get('x', 0.5)) * 255 - kw / 2.0)
+        kb_top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        for side in ('left', 'right'):
+            for line_name in ('band_out_line', 'band_in_line'):
+                self.assertIsNotNone(getattr(tpl[side], line_name), (side, line_name))
+        n = 0
+        for side in ('left', 'right'):
+            S = np.asarray(rig.skeleton_arm(st['meta'], side)['shoulder'], dtype=np.float64)
+            sty = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
+            for code, (u, v) in kb['key_centers'].items():
+                if ('right' if u >= 0.5 else 'left') != side:
+                    continue
+                tx, ty = kb_left + u * kw, kb_top + v * kh
+                K = ((tx - dx) / s, (ty - dy) / s)
+                arr, (ax0, ay0), b = tpl[side].render(S, K, side, press=0.0, style=sty,
+                                                      finger_deg=0.0)
+                self.assertIsNotNone(b.get('wrist_miter_t'), code)
+                self.assertLess(float(b['sleeve_half_root_src']), 43.0, code)
+                al = arr[..., 3] > 40
+                nlab, _ = cv2.connectedComponents(al.astype(np.uint8), connectivity=8)
+                self.assertEqual(nlab - 1, 1, (side, code, 'sleeve + paw severed at wrist'))
+                n += 1
+        self.assertEqual(n, 60)
 
 
 if __name__ == '__main__':
