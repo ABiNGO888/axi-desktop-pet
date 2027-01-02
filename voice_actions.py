@@ -22,6 +22,11 @@ try:
 except Exception:  # 缺失时退回纯中文指令，不影响原有功能
     i18n = None
 
+try:
+    import music_channels
+except Exception:  # 缺失时退回普通放音乐，不影响其它语音指令
+    music_channels = None
+
 LOG_PATH = Path(__file__).with_name("voice_actions.log")
 _LOG_LOCK = __import__("threading").Lock()
 # 最近一次 execute 命中的动作类型（music/media/close/app/url…），供对话层决定是否结束本轮聆听。
@@ -146,6 +151,10 @@ MUSIC_APPS = {
 }
 # 兜底哨兵：不写死任何品牌。真正默认由 _detect_favorite_player() 按本机情况探测。
 DEFAULT_MUSIC_APP = None
+# 「按频道/歌单播放」支持的播放器（与 music_channels.SUPPORTED_APPS 保持一致）：
+# 目前只有网易云音乐有可用的频道协议（orpheus:// webcmd）；点名其它播放器（QQ音乐等）
+# 说「放点早晨的音乐」时退回普通放音乐。
+_CHANNEL_CAPABLE_PLAYERS = ("网易云音乐",)
 
 # 各播放器的用户数据目录（存在且最近修改＝用户最近在用它）。用于自动识别「常用播放器」。
 _PLAYER_DATA_DIRS = {
@@ -899,8 +908,19 @@ def _interpret_core(text, cfg=None, lang="zh"):
     is_next = any(v in n for v in NEXT_WORDS)
     is_prev = any(v in n for v in PREV_WORDS)
     is_pause = any(v in n for v in PAUSE_WORDS)
+    # 语义点歌：「放点早晨的音乐」「能不能播放点爵士乐」→ 解析出场景/曲风/歌手关键词，
+    # 用来找对应的频道歌单（music_channels）。纯「放音乐」「来首歌」不命中（返回 None）。
+    # 放在同音兜底之前：命中语义点歌后不再走 _sound_music_command 的近音匹配，
+    # 免得「放点轻音乐」被它误判成暂停、「放点好听的音乐」被误判成停止。
+    channel = None
+    if not (is_stop or is_next or is_prev or is_pause) and music_channels is not None:
+        try:
+            channel = music_channels.parse_play_command(n)
+        except Exception as exc:
+            _log("music_channel_parse_failed", error=repr(exc))
+            channel = None
     is_play_sound = False
-    if not (is_stop or is_next or is_prev or is_pause or any(v in n for v in PLAY_VERBS)):
+    if not channel and not (is_stop or is_next or is_prev or is_pause or any(v in n for v in PLAY_VERBS)):
         snd = _sound_music_command(n)
         if snd == "next":
             is_next = True
@@ -912,7 +932,7 @@ def _interpret_core(text, cfg=None, lang="zh"):
             is_stop = True
         elif snd == "play":
             is_play_sound = True
-    is_play = (any(v in n for v in PLAY_VERBS) or is_play_sound) and not is_stop
+    is_play = (any(v in n for v in PLAY_VERBS) or is_play_sound or bool(channel)) and not is_stop
     is_music = is_play or is_next or is_prev or is_pause or is_stop
     # 句子里点名了某个音乐 App（如「开网易云音乐」「qq音乐」）
     named_music = None
@@ -950,6 +970,15 @@ def _interpret_core(text, cfg=None, lang="zh"):
         else:
             # 暂停/切歌/停止：谁此刻真的在出声就用谁；没有出声的再用锁定的播放器。
             app = _detect_audible_player() or _get_active_player(cfg)
+        # 语义点歌：走支持「按频道播歌单」的播放器（网易云）；没点名时优先用常用播放器，
+        # 常用播放器不支持频道（如 QQ 音乐）就换网易云。点名了不支持的播放器 → chan_app=None
+        # → 下面照旧走普通放音乐。
+        if pure_play and channel:
+            chan_app = _channel_capable_app(chosen, preferred=app)
+            if chan_app:
+                _set_active_player(chan_app)
+                return {"kind": "music", "name": chan_app, "targets": _builtin_targets(chan_app),
+                        "channel": channel, "lang": lang, "message": _msg(lang, "m_playing")}
         if is_stop:
             return {"kind": "media", "media": "stop", "app": app, "lang": lang, "message": _msg(lang, "m_stop")}
         if is_next:
@@ -1394,6 +1423,30 @@ def _proc_pids(procs):
     return pids
 
 
+# 播放器辅助窗口标题关键词（歌词/迷你播放器/GDI+/IME/托盘…）。
+# ASCII 词按整词匹配：歌名里的正常字词（如「Faime」含 ime、「Dumb」含 dum）不能误判成辅助窗口，
+# 否则主窗口标题会被整条过滤掉，聚焦和「频道是否切过去」的判断都会失败。
+_AUX_TITLE_WORDS = ("歌词", "迷你", "dum", "menu", "plugin", "toast", "提示",
+                    "队列", "msctf", "default", "dummy", "dynamic",
+                    "desktop", "desktoplyric", "tray")
+_AUX_TITLE_STRONG = ("gdi+", "com_wnd", "_wnd")
+_AUX_TITLE_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(re.escape(w) for w in _AUX_TITLE_WORDS if w.isascii()) + r")(?![a-z0-9])")
+_AUX_TITLE_CN = tuple(w for w in _AUX_TITLE_WORDS if not w.isascii())
+
+
+def _is_aux_window_title(title):
+    """播放器辅助窗口（歌词/迷你播放器/GDI+/IME/托盘…）标题判定；空标题也算辅助/未就绪。"""
+    low = str(title or "").strip().lower()
+    if not low:
+        return True
+    if "default ime" in low or "msctfime" in low or low == "ime" or low.startswith("ime "):
+        return True
+    if any(w in low for w in _AUX_TITLE_CN) or any(w in low for w in _AUX_TITLE_STRONG):
+        return True
+    return bool(_AUX_TITLE_RE.search(low))
+
+
 def _focus_player(name):
     """按进程 PID 找到该播放器的可见主窗口并切到前台。返回是否成功。"""
     if os.name != "nt" or not name:
@@ -1433,14 +1486,7 @@ def _focus_player(name):
         # 必须排除辅助窗口（GDI+/歌词/迷你/IME 等）。冷启动网易云时主窗口还没出来，
         # 只剩「GDI+ Window (cloudmusic.exe)」；若把空格发进 GDI+ 窗口不会播放，
         # 所以这里返回 False 让上层重试等待真正的主窗口，绝不向辅助窗口发按键。
-        bad = ("歌词", "迷你", "gdi+", "dum", "ime", "menu", "plugin", "toast", "提示",
-               "队列", "msctf", "default", "com_wnd", "_wnd", "dummy", "dynamic",
-               "desktop", "desktoplyric", "tray")
-
-        def _is_main_title(title):
-            return bool(title.strip()) and not any(b in title.lower() for b in bad)
-
-        good = [item for item in hits if _is_main_title(item[1])]
+        good = [item for item in hits if not _is_aux_window_title(item[1])]
         if not good:
             _log("focus_player_no_main_window", name=name,
                  titles=[t for _, t, _ in hits[:8]])
@@ -2212,6 +2258,230 @@ def _play_routine(target, token=None):
             _log("music_play_failed", target=target, error=repr(exc))
 
 
+
+def _channel_capable_app(named=None, preferred=None):
+    """挑一个能按频道/歌单播放的播放器。
+
+    - 点名了（named）：必须是支持频道协议的播放器且本机装了；否则返回 None（走普通放音乐）。
+    - 没点名：优先用常用播放器（preferred），它不支持频道就换支持的那个（网易云）。
+    """
+    capable = {_norm(x) for x in _CHANNEL_CAPABLE_PLAYERS}
+    if named:
+        if _norm(named) in capable and _builtin_targets(named):
+            return named
+        return None
+    for cand in (preferred,) + tuple(_CHANNEL_CAPABLE_PLAYERS):
+        if not cand or _norm(cand) not in capable:
+            continue
+        if _builtin_targets(cand):
+            return cand
+    return None
+
+
+def _player_main_title(app):
+    """取播放器主窗口标题（通常是「歌名 - 歌手」）；还没就绪 / 找不到返回 ""。
+
+    与 _focus_player 同一套辅助窗口黑名单：冷启动时只剩「GDI+ Window」这类窗口时
+    不能当成主窗口就绪。
+    """
+    if os.name != "nt" or not app:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        pids = _proc_pids(_PLAYER_PROCS.get(app, ()))
+        if not pids:
+            return ""
+        u32 = ctypes.windll.user32
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        titles = []
+
+        @EnumWindowsProc
+        def _cb(hwnd, lparam):
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in pids:
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            t = buf.value.strip()
+            if t and not _is_aux_window_title(t):
+                titles.append(t)
+            return True
+
+        u32.EnumWindows(_cb, 0)
+        if not titles:
+            return ""
+        return max(titles, key=len)
+    except Exception as exc:
+        _log("player_main_title_failed", app=app, error=repr(exc))
+        return ""
+
+
+def _send_channel_uri(app, playlist, token):
+    """向播放器发「切到该歌单并播放」指令，并校验真的切过去了。
+
+    网易云 PC 版认 orpheus:// webcmd：再起一个 `cloudmusic.exe --webcmd="orpheus://…"`
+    会把指令交给已在运行的实例。实测只有「App 已起来」后发才生效（冷启动首次带参无效），
+    所以调用方先等主窗口就绪。校验：主窗口标题变成该歌单里的歌 + 音频峰值确认在出声。
+    """
+    if music_channels is None:
+        return False
+    uri = music_channels.channel_uri(app, playlist)
+    targets = _builtin_targets(app)
+    if not uri or not targets:
+        _log("music_channel_no_uri", app=app)
+        return False
+    exe = targets[0]
+    before = _player_main_title(app)
+    for attempt in (1, 2):
+        if not _play_token_live(token):
+            return False
+        try:
+            _launch([exe, "--webcmd=" + uri])
+        except Exception as exc:
+            _log("music_channel_send_failed", app=app, attempt=attempt, error=repr(exc))
+            time.sleep(0.6)
+            continue
+        # 1) 等窗口标题变化（切歌单成功后标题=该歌单第一首）
+        changed = False
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            if not _play_token_live(token):
+                return False
+            cur = _player_main_title(app)
+            if cur and cur != before:
+                changed = True
+                break
+            time.sleep(0.5)
+        if not changed:
+            _log("music_channel_title_unchanged", app=app, attempt=attempt, title=before)
+            continue
+        # 2) 标题变了还要确认真在出声（峰值复核；音频接口不可用时只能信标题）
+        audible = False
+        deadline = time.time() + 4.0
+        while time.time() < deadline:
+            probe = _player_is_playing(app, samples=3, gap=0.12)
+            if probe is True or probe is None:
+                audible = True
+                break
+            time.sleep(0.4)
+        if audible:
+            _write_music_state(app, True)
+            _log("music_channel_ok", app=app, playlist=playlist.get("name"),
+                 playlist_id=playlist.get("id"), attempt=attempt, before=before,
+                 after=_player_main_title(app))
+            return True
+        _log("music_channel_silent", app=app, attempt=attempt)
+    return False
+
+
+def _channel_routine(app, channel, playlist, token):
+    """后台线程：等播放器就绪 →（持锁）暂停其它播放器 → 发频道指令 → 失败退回播放键。"""
+    try:
+        # 等待阶段不持 _PLAY_CONTROL_LOCK，免得卡住用户随后的「暂停/停止」。
+        # 就绪判据：连续两次读到相同的非空主窗口标题（冷启动会先闪「网易云音乐」再恢复
+        # 上次播放的歌名，等到标题稳定再发指令，before 快照才准，免得把「恢复上次播放」
+        # 当成频道切换成功）。
+        deadline = time.time() + 30.0
+        ready = False
+        last_title = ""
+        while time.time() < deadline:
+            if not _play_token_live(token):
+                _log("music_channel_cancelled", app=app, reason="superseded")
+                return
+            title = _player_main_title(app) if _player_running(app) else ""
+            if title and title == last_title:
+                ready = True
+                break
+            last_title = title
+            time.sleep(0.8)
+        if not ready:
+            _log("music_channel_not_ready", app=app, query=channel.get("query"))
+        with _PLAY_CONTROL_LOCK:
+            if not _play_token_live(token):
+                _log("music_channel_cancelled", app=app, reason="superseded")
+                return
+            for other in list(_PLAYER_PROCS):
+                if _norm(other) == _norm(app):
+                    continue
+                if not _play_token_live(token):
+                    _log("music_channel_cancelled", app=app, reason="superseded")
+                    return
+                try:
+                    if _player_is_playing(other, samples=2, gap=0.06) is True:
+                        _log("music_pause_other", other=other, target=app)
+                        _send_player_key("pause", other)
+                except Exception:
+                    pass
+            if not _play_token_live(token):
+                _log("music_channel_cancelled", app=app, reason="superseded")
+                return
+            ok = False
+            try:
+                ok = _send_channel_uri(app, playlist, token)
+            except Exception as exc:
+                _log("music_channel_failed", app=app, error=repr(exc))
+            if not ok and _play_token_live(token):
+                # 兜底：频道指令没生效时，至少把播放键按下去（_send_player_key 自带
+                # 「已在播就不按」的峰值判断，不会把刚播起来的歌按停）。
+                _log("music_channel_fallback_playkey", app=app)
+                try:
+                    _send_player_key("play", app)
+                except Exception as exc:
+                    _log("music_channel_fallback_failed", app=app, error=repr(exc))
+    except Exception as exc:
+        _log("music_channel_routine_failed", app=app, error=repr(exc))
+
+
+def _play_channel_music(plan, dry_run):
+    """按语义频道播放：找该频道的歌单 → 启动播放器 → 切到歌单并播放。
+
+    搜不到歌单 / 出错时退回普通放音乐（_play_music），保证「放点…音乐」至少能出声。
+    """
+    name = plan.get("name") or ""
+    channel = plan.get("channel") or {}
+    lang = plan.get("lang", "zh")
+    query = channel.get("query") or ""
+    label = channel.get("label") or query
+    if dry_run:
+        _log("music_channel_dry", app=name, query=query, label=label)
+        return True, _msg(lang, "m_channel_dry", app=_dname(name, lang), channel=label)
+    playlist = None
+    if music_channels is not None and query:
+        try:
+            playlist = music_channels.find_playlist(name, query)
+        except Exception as exc:
+            _log("music_channel_search_failed", app=name, query=query, error=repr(exc))
+    if not playlist:
+        _log("music_channel_no_result", app=name, query=query)
+        return _play_music(plan, dry_run)
+    targets = plan.get("targets") or _builtin_targets(name)
+    if not targets:
+        _log("music_channel_no_targets", app=name)
+        return False, _msg(lang, "no_player")
+    launched = False
+    if not _player_running(name):
+        try:
+            _launch(targets)
+            launched = True
+            _log("music_launch", name=name, targets=targets)
+        except Exception as exc:
+            _log("music_launch_failed", name=name, error=repr(exc))
+            return False, _msg(lang, "no_player")
+    token = _new_play_token()
+    threading.Thread(target=_channel_routine, args=(name, channel, playlist, token),
+                     daemon=True).start()
+    _log("music_channel_play", app=name, query=query, playlist_id=playlist.get("id"),
+         playlist=playlist.get("name"), track_count=playlist.get("track_count"),
+         launched=launched)
+    title = music_channels.short_title(playlist.get("name")) if music_channels is not None else ""
+    return True, _msg(lang, "m_channel_playing", name=title)
+
+
 def execute(text, cfg=None, dry_run=False):
     """返回 (是否执行, 给用户看的提示)。未识别的命令返回 (False, '')。"""
     global LAST_KIND
@@ -2319,7 +2589,10 @@ def execute(text, cfg=None, dry_run=False):
             return True, _msg(lang, key)
         return False, _msg(lang, "volume_failed")
     if plan["kind"] == "music":
-        ok, message = _play_music(plan, dry_run)
+        if plan.get("channel"):
+            ok, message = _play_channel_music(plan, dry_run)
+        else:
+            ok, message = _play_music(plan, dry_run)
         _log("music", raw=text, result=(ok, message))
         return ok, message
     if plan["kind"] == "url":
