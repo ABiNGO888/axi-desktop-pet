@@ -2025,6 +2025,52 @@ class LoonbaoTests(unittest.TestCase):
         self.assertIn("and not _chat_busy", msrc)
         self.assertIn("not _sleeping and self._wake_gate.pending(mono)", msrc)
 
+    # ---------------------------------------------------- round 49: user-drawn paw
+    def test_round49_user_drawn_paw_seamless_wrist_and_compact_paw(self):
+        """Round 49 (v2.6.58): user drew the key-pressing fingers (手指.png) and
+        gave the original whole arm as shape reference (龙宝打字.png).  The
+        type_rig arm keeps that original arm silhouette, flares into a compact
+        rounded palm with three stubby downward fingers + a small inner thumb,
+        and — unlike r46 — its ink outline is carved from one continuous outer
+        mask so there is no seam/crack at the wrist."""
+        import json
+        d = ROOT / 'assets' / 'ips' / 'loonbao'
+        meta = json.loads((d / 'meta.json').read_text(encoding='utf-8'))
+        st = loonbao_ip._assets(315, 386, 255)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        for side in ('left', 'right'):
+            tv = meta['arms'][side]['variants']['type_rig']
+            bx0, by0, bx1, by1 = tv['bbox']
+            self.assertLessEqual(bx1 - bx0, 215, (side, 'paw must stay compact like 圖1/圖3'))
+            self.assertLessEqual(by1 - by0, 402, side)
+            self.assertLess(abs(float(tpl[side].wrist_axis_off_deg)), 0.15, side)
+            # silhouette at the wrist seam matches the original arm art (`type`)
+            # within 1px on every band row: no step between arm and palm.
+            new = np.array(Image.open(d / tv['file']).convert('RGBA'))
+            orig = np.array(Image.open(d / f'arm_{side}_type.png').convert('RGBA'))
+            wr = int(tv['wrist_row']); hy0 = wr - 14
+            for ly in range(hy0, wr + 1):
+                y = by0 + ly
+                nx = np.where(new[y, :, 3] > 128)[0]
+                ox = np.where(orig[y, :, 3] > 128)[0]
+                self.assertLessEqual(abs(int(nx.min()) - int(ox.min())), 1, (side, ly))
+                self.assertLessEqual(abs(int(nx.max()) - int(ox.max())), 1, (side, ly))
+            # the wrist outline is one unbroken ink stroke across the join row
+            # (dark pixels on both outer edges for every row around hy0+1)
+            rgb = new[..., :3].astype(float)
+            lum = rgb @ np.array([0.299, 0.587, 0.114])
+            for ly in range(hy0 - 3, wr + 1):
+                y = by0 + ly
+                xs = np.where(new[y, :, 3] > 128)[0]
+                L, R = int(xs.min()), int(xs.max())
+                for xx in (L + 2, R - 2):
+                    self.assertTrue(new[y, xx, 3] > 128 and lum[y, xx] < 120, (side, ly, xx))
+            # palm bottom is genuinely wider than the sleeve wrist (ref 圖1 fan):
+            # 3 fingers + thumb fan out below the wrist band.
+            paw_a = new[by0 + wr + 10:by1, :, 3] > 128
+            paw_w = int(np.where(paw_a.any(axis=0))[0].max() - np.where(paw_a.any(axis=0))[0].min() + 1)
+            self.assertGreater(paw_w, 145, (side, paw_w))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -86,3 +86,10 @@
 - 整合：`main.py` 註冊 `"shitailong"`／`"DJ 史太龍"`；換班緩衝不畫共用鍵鼠道具（該道具只屬阿蜥／龍寶）；`pet_actions.ShiftChange.SIDES` 加 `shitailong:1.0`。
 - 測試：`_test_shitailong_ip.py` 7 tests OK；`_test_loonbao_ip.py` 27 OK、`_test_ip_action_parity.py` PASS。
 - 重建：`python _build_shitailong_assets.py`（由 `source_v4_rgb.png` 重新去背、切 head/body/tail、補畫與輸出 meta）。
+
+## 龍寶按鍵手指重做（v2.6.58，2027-01-02）
+- 依據：使用者提供 `手指.png`（圖1：三根圓潤短指往下按＋內側小拇指）與 `龙宝打字.png`（圖3：整隻手臂參考，等於原 `arm_left_type.png`／`arm_right_type.png` 外型）。
+- 新資產：`assets/ips/loonbao/arm_left_type_rig.png`、`arm_right_type_rig.png`（207×396，鏡像；rows 0..269 保留原臂像素，rows 270+ 連續手掌與短指）；`meta.json` 的 `type_rig` bbox `[539,935,746,1331]`／右 `[795,935,1002,1331]`、wrist_row 283、wrist_center 104.33／101.67、tip_src `[676.3,1321.79]`／`[863.7,1321.79]`。
+- 做法：`_build_loonbao_idle_assets.py` → `build_type_rig_arms()` 以 `TYPE_RIG` 參數在 4× 超取樣網格畫單一外輪廓（arm collar 47.2 → palm 72 → 中指 tip v85 r21 + 兩側指 + 小拇指），再以 distance transform 內縮 8.4px 挖出單一連續黑墨框，所以手臂、掌、指共用同一條黑線，腕部沒有拼貼接縫。
+- 模板相容：`BoneArmTemplate` 量得 wrist_band_deg ±17.56°、wrist_axis_off_deg ±0.06°、wrist_band_half_src 51.57；`force_finger_deg=True` 下手指朝正下方按鍵，`tip_error<0.05`；原 `TYPE_ARM_STYLE`（hand_scale 0.71、sleeve_scale 0.88、outline_add 2.1 等）不變。
+- 測試：`_test_loonbao_ip.py` 28 tests OK（含 round49：掌寬上限、腕部輪廓與原臂逐行 ≤1px、腕部外緣黑線連續、掌底寬 >145）。
