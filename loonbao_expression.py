@@ -46,6 +46,8 @@ EXPR_PRESETS = {
     'whistle': ('eyes_sleep', 'mouth_whistle'),
     'idea': ('eyes_surprised', 'mouth_laugh'),
     'focus': ('eyes_angry', 'mouth_neutral'),
+    # Round 34 (遇到好吃的): 瞇眼（eyes_happy 彎彎笑眼）＋嘴角右下方伸出舌頭。
+    'yummy': ('eyes_happy', 'mouth_yummy_tongue'),
 }
 
 # Text mood → (eyes, static mouth, default effect, default torso sway amp °).
@@ -65,10 +67,12 @@ TEXT_MOODS = {
     'idea': ('eyes_surprised', 'mouth_laugh', None, 0.55),
     'focus': ('eyes_angry', 'mouth_neutral', None, 0.0),
     'curious': ('eyes_open', 'mouth_wink_tongue', None, 0.4),
+    # Round 34 (遇到好吃的): 瞇眼彎彎笑眼＋舌頭從嘴巴右下角伸出（舔嘴角），帶一點閃光。
+    'yummy': ('eyes_happy', 'mouth_yummy_tongue', 'sparkle', 0.6),
 }
 
 MOOD_PRIORITY = ('angry', 'sad', 'surprised', 'confused', 'dazed', 'sleepy',
-                 'star', 'cheer', 'wink', 'happy')
+                 'yummy', 'star', 'cheer', 'wink', 'happy')
 
 # Multilingual keyword tables (zh simplified/traditional, en, ja, ko).
 _KEYWORDS = {
@@ -141,6 +145,17 @@ _KEYWORDS = {
         'blank', 'speechless', 'dazed', 'zoned out', 'no comment',
         '呆然', 'ぼーっと', '無言', '멍하니', '어이없어',
     ),
+    'yummy': (
+        # Round 34 (遇到好吃的): 吃到／看到好吃的 → 瞇眼＋從嘴巴右下角吐舌頭。
+        '好吃', '好好吃', '超好吃', '真好吃', '好吃極了', '好吃极了', '美味', '美味極了',
+        '人間美味', '人间美味', '佳餚', '佳肴', '可口', '好香', '真香', '香甜', '流口水',
+        '嘴饞', '嘴馋', '解饞', '解馋', '開胃', '开胃', '食指大動', '食指大动', '色香味',
+        '想吃', '好想吃',
+        'yummy', 'delicious', 'tasty', 'mouthwatering', 'mouth-watering',
+        'scrumptious', 'delectable', 'savory', 'savoury', 'finger-licking',
+        'おいしい', '美味しい', 'おいしそう', '美味しそう', 'うまい', '美味い', '絶品',
+        '맛있', '맛집', '냠냠', '꿀맛', '먹고 싶', '군침',
+    ),
     'happy': (
         '开心', '開心', '高兴', '高興', '快乐', '快樂', '太好了', '好棒', '喜欢',
         '喜歡', '爱你', '愛你', '谢谢', '謝謝', '感谢', '感謝', '哈哈', '嘿嘿',
@@ -165,6 +180,7 @@ _HEART_WORDS = ('爱你', '愛你', '喜欢', '喜歡', '谢谢', '謝謝', '感
                 '고마워', '감사', '좋아', '❤', '💕', '💖', '🥰', '😍')
 _EMOJI = (
     ('happy', '😂🤣😄😊🙂😍🥰❤️💕👍'),
+    ('yummy', '😋🤤'),
     ('angry', '😡😠🤬'),
     ('sad', '😢😭😞😔💔'),
     ('surprised', '😲😱🤯'),
@@ -235,6 +251,10 @@ def analyze_text(text: str) -> dict:
         # Negative forms must not be scored as positive.
         if mood == 'happy' and any(k in t for k in ('不开心', '不開心', '不高兴', '不高興',
                                                     '不快乐', '不快樂', 'not happy', 'unhappy')):
+            n = 0
+        if mood == 'yummy' and any(k in t for k in ('不好吃', '不美味', '不香', '難吃', '难吃',
+                                                    'not delicious', 'not tasty', 'not yummy',
+                                                    'まずい', '맛없')):
             n = 0
         if n:
             scores[mood] = n

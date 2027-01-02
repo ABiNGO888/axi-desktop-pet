@@ -2352,6 +2352,7 @@ _EXPR_PRESETS = {
     'cheer': ('eyes_happy', 'mouth_cheer'),
     'sleepy': ('eyes_sleepy', 'mouth_sleepy'),
     'dazed': ('eyes_dazed', 'mouth_daze'),
+    'yummy': ('eyes_happy', 'mouth_yummy_tongue'),
 }
 
 

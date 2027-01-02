@@ -543,6 +543,48 @@ class ExpressionDirectorTests(unittest.TestCase):
         self.assertLess(back.index("_expr_pm(st, ex['eyes'])"), back.index("st['cheek']"))
         self.assertLess(back.index("st['cheek']"), back.index("ex.get('mouth')"))
 
+    # ---------------------------------------------------- round 34: yummy
+    def test_round34_yummy_corner_tongue_and_squint_eyes(self):
+        # 1) 遇到好吃的 → 瞇眼（eyes_happy 彎彎笑眼）＋嘴巴右下角吐舌。
+        self.assertEqual(lbe.TEXT_MOODS['yummy'], ('eyes_happy', 'mouth_yummy_tongue', 'sparkle', 0.6))
+        self.assertEqual(lbe.EXPR_PRESETS['yummy'], ('eyes_happy', 'mouth_yummy_tongue'))
+        for text in ('這家拉麵好好吃！', '看起來好美味～', 'yummy!', 'This cake is delicious',
+                     'おいしい！', '맛있어'):
+            got = lbe.analyze_text(text)
+            self.assertEqual(got['mood'], 'yummy', (text, got))
+        # Negated / bad-food phrases must not trigger the yummy face.
+        self.assertEqual(lbe.analyze_text('不好吃')['mood'], 'neutral')
+        self.assertEqual(lbe.analyze_text('這道菜好難吃')['mood'], 'neutral')
+        now = 1000.0
+        p = base_pet(now, _loon_heard_text='這家拉麵好好吃！', _loon_heard_at=now)
+        ex = resolve(p, now + 0.2)
+        self.assertEqual((ex['scene'], ex['mood'], ex['eyes'], ex['mouth']),
+                         ('heard', 'yummy', 'eyes_happy', 'mouth_yummy_tongue'))
+        p = base_pet(now, loonbao_expr='yummy')
+        ex = resolve(p, now + 0.2)
+        self.assertEqual((ex['eyes'], ex['mouth']), ('eyes_happy', 'mouth_yummy_tongue'))
+        # 2) 舌頭從嘴巴右下角伸出往下：所有粉色舌肉都在臉部中線右側、弧線右端之外，
+        #    最低點低於嘴角，且嘴巴上緣仍是完整未動的閉嘴微笑弧線。
+        expr = ROOT / 'assets' / 'ips' / 'loonbao' / 'expr'
+        from PIL import Image
+        im = np.asarray(Image.open(expr / 'mouth_yummy_tongue.png').convert('RGBA')).astype(int)
+        smile = np.asarray(Image.open(expr / 'mouth_neutral.png').convert('RGBA')).astype(int)
+        al = im[..., 3] > 128
+        ys, xs = np.nonzero(al)
+        self.assertEqual(xs.min(), 667)                 # 微笑弧線左端原封不動
+        self.assertGreaterEqual(xs.max(), 890)          # 舌頭伸到弧線右端(844)之外
+        self.assertGreaterEqual(ys.max(), 940)          # 舌頭垂到嘴角下方
+        pink = (im[..., 0] > 200) & (im[..., 1] < 170) & (im[..., 2] < 170) & al
+        py, px = np.nonzero(pink)
+        self.assertGreater(int(pink.sum()), 3500)
+        self.assertEqual(int(pink[:, :800].sum()), 0)   # 中線左邊沒有舌肉（不是正中央吐舌）
+        self.assertGreater(px.max(), 885)
+        self.assertGreater(py.max(), 935)
+        self.assertLessEqual(py.min(), 880)             # 舌根接在嘴角下方
+        # 弧線像素原樣壓在最上層（閉嘴微笑沒被舌頭切斷）。
+        strong = smile[..., 3] == 255
+        self.assertTrue(np.array_equal(im[strong], smile[strong]))
+
 
 if __name__ == '__main__':
     unittest.main()
