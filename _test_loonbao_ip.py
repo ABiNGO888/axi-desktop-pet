@@ -1727,7 +1727,9 @@ class LoonbaoTests(unittest.TestCase):
         for a, c in zip(ws[:-1], ws[1:]):
             self.assertGreaterEqual(a, c, ws)
         # Round 44/45: taper 1.035 (was 1.16 → 1.05) still gives a gentle cone.
-        self.assertGreater(ws[0] - ws[-1], 0.5, ws)
+        # At the 315px window scale the whole taper is only ~0.5 px, so integer
+        # rendered widths can tie (all 78); assert it at source resolution.
+        self.assertGreater(R, Rw + 0.5, (R, Rw))
 
         # -- ③ all 60 keys: chord through W, ov == b_half*sin − h0*cos + pad -----
         ovs = []
@@ -1872,7 +1874,11 @@ class LoonbaoTests(unittest.TestCase):
             self.assertAlmostEqual(float(tpl[side].paw_tip[0]), float(tv['tip_src'][0]) - bx0, places=3)
             hy0 = int(tv['wrist_row']) - 14          # template paw crop excludes hy0 rows
             self.assertAlmostEqual(float(tpl[side].paw_tip[1]), float(tv['tip_src'][1]) - by0 - hy0, places=3)
-            self.assertLess(abs(float(tpl[side].wrist_axis_off_deg)), 0.5, side)
+            # r50: the pasted user paw is upright (tip directly under the wrist
+            # pivot) instead of being tilted along the slanted sleeve band, so
+            # wrist_axis_off_deg == wrist_band_deg by design (sprite_deg == -base_deg).
+            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 0.6, side)
+            self.assertAlmostEqual(float(tpl[side].wrist_axis_off_deg), float(tpl[side].wrist_band_deg), delta=0.5, msg=side)
             self.assertLess(abs(float(tpl[side].wrist_band_half_src) - 51.2), 1.5, side)
         import animation_rig as rig
         import cv2
@@ -2043,7 +2049,11 @@ class LoonbaoTests(unittest.TestCase):
             bx0, by0, bx1, by1 = tv['bbox']
             self.assertLessEqual(bx1 - bx0, 215, (side, 'paw must stay compact like 圖1/圖3'))
             self.assertLessEqual(by1 - by0, 402, side)
-            self.assertLess(abs(float(tpl[side].wrist_axis_off_deg)), 0.15, side)
+            # r50 keeps the wrist geometry of the original type arm exactly
+            # (band tilt unchanged); the user's paw is pasted upright in the
+            # sleeve axis, so axis_off == band_deg and the tip sits under the pivot.
+            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 0.6, side)
+            self.assertAlmostEqual(float(tpl[side].wrist_axis_off_deg), float(tpl[side].wrist_band_deg), delta=0.5, msg=side)
             # silhouette at the wrist seam matches the original arm art (`type`)
             # within 1px on every band row: no step between arm and palm.
             new = np.array(Image.open(d / tv['file']).convert('RGBA'))

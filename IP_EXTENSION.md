@@ -93,3 +93,10 @@
 - 做法：`_build_loonbao_idle_assets.py` → `build_type_rig_arms()` 以 `TYPE_RIG` 參數在 4× 超取樣網格畫單一外輪廓（arm collar 47.2 → palm 72 → 中指 tip v85 r21 + 兩側指 + 小拇指），再以 distance transform 內縮 8.4px 挖出單一連續黑墨框，所以手臂、掌、指共用同一條黑線，腕部沒有拼貼接縫。
 - 模板相容：`BoneArmTemplate` 量得 wrist_band_deg ±17.56°、wrist_axis_off_deg ±0.06°、wrist_band_half_src 51.57；`force_finger_deg=True` 下手指朝正下方按鍵，`tip_error<0.05`；原 `TYPE_ARM_STYLE`（hand_scale 0.71、sleeve_scale 0.88、outline_add 2.1 等）不變。
 - 測試：`_test_loonbao_ip.py` 28 tests OK（含 round49：掌寬上限、腕部輪廓與原臂逐行 ≤1px、腕部外緣黑線連續、掌底寬 >145）。
+
+## 龍寶按鍵手指改用使用者親畫像素（v2.6.59，2027-01-02，取代 v2.6.58）
+- 依據：使用者退回 v2.6.58 程式重畫的扭曲手掌，要求直接使用 `手指.png`（圖1）的手繪手掌像素；`龙宝打字.png`（圖3）手臂外型等於原 `arm_left_type.png`／`arm_right_type.png`。
+- 新素材：`assets/ips/loonbao/type_paw_source.png`（`手指.png` 原樣拷貝）；`arm_left_type_rig.png`、`arm_right_type_rig.png` 由原臂像素＋使用者掌像素合成（不用鏡像，左右各用自己那隻掌）。
+- 做法：`_build_loonbao_idle_assets.py` → `build_type_rig_arms()`：`TYPE_RIG={source_file:"type_paw_source.png", crops:{left:(36,73,61,89), right:(121,63,145,79)}, scale:6.8, cut_row:288, overlap:28, keep_rows:286}`；premultiplied-alpha LANCZOS 放大（左 170×109、右 163×109），rows≤286 保留原臂、rows≥289 清空、rows≥287 alpha-over 使用者掌；掌底指尖對齊手腕軸；局部畫布左臂加寬到 200px。
+- 量測：bbox 左 `[539,935,739,1304]`／右 `[822,935,1002,1304]`、wrist_row 283、wrist_center 103.92／75.17、tip_src `[643,1303]`／`[897,1303]`；`wrist_band_deg` +18.47°／−17.73°（同原 type）、`wrist_band_half_src` 51.57／51.54、`paw_tip` 對 `pivot` 誤差 0.08／0.17px、`wrist_axis_off_deg` 18.42°／−17.62°（=band_deg，手掌直立不旋轉）。
+- 測試：`_test_loonbao_ip.py` 28 OK（round49 的輪廓／腕部黑線／掌寬測試仍通過；round46/49 軸偏斷言與 round40 錐形寬度斷言依 r50 校正）。
