@@ -211,30 +211,35 @@ class LoonbaoTests(unittest.TestCase):
         self.assertEqual(loonbao_ip._lid_cover(d, 10.0, False), 0.0)  # blink starts
         self.assertAlmostEqual(loonbao_ip._lid_cover(d, 10.095, False), 1.0, places=2)
         self.assertEqual(loonbao_ip._lid_cover(d, 10.45, False), 0.0)
-        # Dozing: 0->0.5 over 1.25s, hold ~1.5s, then 0.5->1.0.
+        # Round 30 doze eyes: close slowly — 80 % closed at the 1st nod peak
+        # (1.30 + 0.16 = 1.46 s), fully closed at the 2nd nod peak (4.06 s),
+        # then stay shut through the 3rd/4th nod and deep sleep.
         d2 = DummyPet()
         loonbao_ip.random.seed(7)
         t, deep = loonbao_ip._sleep_state(d2, 100.0, True)
         self.assertEqual((t, deep), (0.0, 0.0))
         self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0, True, 0.0), 0.0)
-        half = loonbao_ip._lid_cover(d2, 101.25, True, 1.25)
-        self.assertAlmostEqual(half, 0.5, places=3)
-        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 102.60, True, 2.60), 0.5, places=3)
-        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 103.20, True, 3.20), 1.0, places=3)
-        # Round 23: deep sleep (tilt/Zzz) only starts after the episode's final
-        # nod cycle (3 or 4, rolled once when the episode starts).
+        p1 = loonbao_ip._DOZE_NOD_SLOW_S + loonbao_ip._DOZE_NOD_SNAP_S
+        p2 = loonbao_ip._DOZE_NOD_PERIOD + p1
+        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0 + p1, True, p1), 0.80, places=3)
+        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0 + 2.60, True, 2.60), 0.80, places=3)
+        self.assertGreater(loonbao_ip._lid_cover(d2, 100.0 + p2 - 0.3, True, p2 - 0.3), 0.80)
+        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0 + p2, True, p2), 1.0, places=3)
+        self.assertAlmostEqual(loonbao_ip._lid_cover(d2, 100.0 + 9.5, True, 9.5), 1.0, places=3)
+        # Round 30: exactly 4 nods per episode, then deep sleep (drooped head,
+        # tiny tilt, slow breathing, Zzz, drool).
         nods = loonbao_ip._sleep_nods(d2)
-        self.assertIn(nods, (3, 4))
+        self.assertEqual(nods, 4)
+        self.assertEqual(loonbao_ip._DOZE_NOD_COUNTS, (4,))
         self.assertEqual(d2._loonbao_sleep_state['nods'], nods)
         t_deep = nods * loonbao_ip._DOZE_NOD_PERIOD
         self.assertEqual(loonbao_ip._sleep_state(d2, 100.0 + t_deep - 0.01, True)[1], 0.0)
         self.assertAlmostEqual(loonbao_ip._sleep_state(d2, 100.0 + 1.0, True)[1], 0.0)
         _, deep = loonbao_ip._sleep_state(d2, 100.0 + t_deep + 0.60, True)
         self.assertGreater(deep, 0.9)
-        # Episodes roll 3 or 4 (both outcomes occur) and the count stays fixed
-        # for the whole episode.
+        # The 4-nod count stays fixed for the whole episode.
         seen = set()
-        for seed in range(24):
+        for seed in range(12):
             dx = DummyPet()
             loonbao_ip.random.seed(seed)
             loonbao_ip._sleep_state(dx, 50.0, True)
@@ -242,7 +247,7 @@ class LoonbaoTests(unittest.TestCase):
             seen.add(n1)
             loonbao_ip._sleep_state(dx, 53.4, True)
             self.assertEqual(loonbao_ip._sleep_nods(dx), n1)
-        self.assertEqual(seen, {3, 4})
+        self.assertEqual(seen, {4})
         # Wake clears the sleep state.
         self.assertEqual(loonbao_ip._sleep_state(d2, 100.0 + t_deep + 1.0, False), (0.0, 0.0))
         # Mouse-reach keyframes: anticipation -> overshoot -> settle -> ease out.
@@ -736,8 +741,10 @@ class LoonbaoTests(unittest.TestCase):
         self.assertGreaterEqual(len(rb), 5)
         self.assertEqual(len(rb), len(rp))
         shifts = [rp[i][0] - rb[i][0] for i in range(len(rb))]
-        # Horn tip, horn base, cheek arc, eye line and the CHIN ink line all move
-        # by the same nod; the belly / paw ink lines (trailing runs) stay put.
+        # Horn tip, horn base, cheek arc and the CHIN ink line all move by the
+        # same nod; the belly / paw ink lines (trailing runs) stay put.
+        # (Round 30: doze eyes are drawn procedurally at lid 0.8, so the thin
+        # layer-art eye line no longer adds a centre-column run -> >= 4 runs.)
         k = len(shifts) - 1
         while k > 0 and shifts[k] == 0:
             k -= 1
@@ -745,7 +752,7 @@ class LoonbaoTests(unittest.TestCase):
         for sh in head_shifts:
             self.assertLessEqual(abs(sh - nod), 1.2, (shifts, nod))
         self.assertTrue(len(planted) >= 1 and all(s == 0 for s in planted), shifts)
-        self.assertGreaterEqual(len(head_shifts), 5)
+        self.assertGreaterEqual(len(head_shifts), 4)
         # Silhouette: top of the head drops with the nod, feet never leave the floor.
         ys_b = np.where((base[..., 3] > 128).any(axis=1))[0]
         ys_p = np.where((peak[..., 3] > 128).any(axis=1))[0]
@@ -792,29 +799,27 @@ class LoonbaoTests(unittest.TestCase):
         self.assertIn('Loonbao\'s own sign caption', src)
 
     def test_round27_typing_arm_stays_whole_for_every_key(self):
-        """Round 27 (按鍵時動作破面 + 肩部收進來): whole-sleeve allow clip retired,
-        shoulder-root-only allow clip added.
+        """Round 27 + Round 28 (按鍵時肩膀圖層): typing arm whole/top-layer,
+        shoulder NO longer allow-clipped, only the inner root ink is melted.
 
-        Round 24/25 multiplied the WHOLE sleeve by ``_arm_allow_mask`` (= body
-        fill ∪ deep body interior ∪ keyboard alpha). That mask has a HOLE over
-        the background between the torso's right flank and the keyboard's right
-        half, so 12 far right-hand keys (KeyZ / ShiftLeft / ControlLeft / Tab /
-        Backquote / CapsLock / KeyQ / KeyA / KeyW / Digit1 / Digit2 / MetaLeft)
-        rendered as a floating paw with NO sleeve at all, and ~15 more lost a
-        strip of sleeve along the path.
+        Round 24/25 multiplied the WHOLE sleeve by ``_arm_allow_mask`` (hole
+        over the background between torso flank and keyboard → severed far-key
+        sleeves). Round 27 restricted that allow clip to the sleeve root
+        (proj <= 72, fade to 104) — which left a notch / broken step on every
+        key's shoulder contour, because the allow mask excludes body.png's ink
+        band and the rotated sleeve's outer line sits 1-2 px outside the torso
+        contour where the clip releases.
 
-        Round 27:
-        * ``_draw_rig_arm`` no longer calls ``_clip_arm_sleeve``; instead
-          ``_clip_arm_shoulder`` applies the same allow mask ONLY to the sleeve
-          root: weight 1 for proj <= ``_ARM_SHOULDER_CLIP_SRC`` (72 src px),
-          smoothstep to 0 by + ``_ARM_SHOULDER_CLIP_FADE_SRC`` (32 px) — so the
-          rotated sleeve's square root corner cannot poke past the torso's
-          shoulder outline, while the limb below is drawn whole.
-        * for every tested key: shoulder zone (proj <= 72) outside allow is
-          removed (alpha <= 6), inside allow is untouched; past 104 px the
-          sprite is pixel-identical to the template render (round-25 topmost
-          normal-layer property by construction).
-        * the limb is ONE connected alpha component from shoulder to paw.
+        Round 28:
+        * ``_clip_arm_shoulder`` = ``_arm_melt_inner_root`` only: fades the
+          INNER (chest-facing) sleeve half inside the body silhouette over the
+          radial zone ``_ARM_INNER_MELT_ZONE_SRC`` from S; the OUTER edge and
+          everything past the zone are untouched (no allow clip, no fade band
+          → shoulder outline = the sleeve's own continuous ink contour).
+        * for every tested key: pixels past the melt zone are pixel-identical
+          to the pre-shoulder-step sprite; the outer side is never attenuated;
+          the inner ink stub near the root IS attenuated; the limb stays ONE
+          connected alpha component from shoulder to paw.
         """
         import inspect
         import math
@@ -826,6 +831,15 @@ class LoonbaoTests(unittest.TestCase):
         self.assertIn('_clip_arm_root', rig_code)
         self.assertIn('_clip_arm_shoulder', rig_code)
         self.assertNotIn('_clip_arm_sleeve', rig_code)   # round 27: retired
+        # round 28: the old allow clip weights are gone from the shoulder step
+        sh_src = inspect.getsource(loonbao_ip._clip_arm_shoulder)
+        sh_code = '\n'.join(l for l in sh_src.splitlines()
+                            if not l.lstrip().startswith('#'))
+        self.assertNotIn('_ARM_SHOULDER_CLIP_SRC', sh_code)
+        self.assertIn('_arm_melt_inner_root', sh_code)
+        melt_src = inspect.getsource(loonbao_ip._arm_melt_inner_root)
+        self.assertIn('_ARM_INNER_MELT_ZONE_SRC', melt_src)
+        self.assertIn('_body_silhouette', melt_src)
 
         st = loonbao_ip._assets(315, 386, 255)
         st.pop('arm_allow_src', None)
@@ -848,8 +862,8 @@ class LoonbaoTests(unittest.TestCase):
         codes = ('KeyZ', 'ShiftLeft', 'ControlLeft', 'Tab', 'Backquote',
                  'CapsLock', 'KeyQ', 'KeyA', 'KeyW', 'Digit1', 'Digit2',
                  'MetaLeft', 'KeyM', 'KeyJ', 'KeyU', 'Space', 'Enter', 'KeyH')
-        w0 = float(loonbao_ip._ARM_SHOULDER_CLIP_SRC)
-        w1 = w0 + float(loonbao_ip._ARM_SHOULDER_CLIP_FADE_SRC)
+        d0, d1 = loonbao_ip._ARM_INNER_MELT_ZONE_SRC
+        sil = loonbao_ip._body_silhouette()
         for code in codes:
             u, v = kb['key_centers'][code]
             side = 'right' if u >= 0.5 else 'left'
@@ -859,41 +873,52 @@ class LoonbaoTests(unittest.TestCase):
             arr, (x0, y0), bones = tpl[side].render(S_src, K_src, side, press=0.0,
                                                     style=style)
             h_im, w_im = arr.shape[:2]
-            prod = rig.reveal_straight_arm_root(
+            pre = rig.reveal_straight_arm_root(
                 arr, (x0, y0, w_im, h_im), tuple(float(q) for q in S_src),
                 bones.get('pts'), pad_px=loonbao_ip._ARM_ROOT_PAD_PX,
                 fade_px=loonbao_ip._ARM_ROOT_FADE_PX)
-            prod = loonbao_ip._clip_arm_root(prod, (x0, y0, w_im, h_im), S_src,
-                                             bones.get('pts'))
-            prod = loonbao_ip._clip_arm_shoulder(prod, (x0, y0, w_im, h_im), S_src,
+            pre = loonbao_ip._clip_arm_root(pre, (x0, y0, w_im, h_im), S_src,
+                                            bones.get('pts'))
+            prod = loonbao_ip._clip_arm_shoulder(pre, (x0, y0, w_im, h_im), S_src,
                                                  bones.get('pts'), allow)
-            # straight-chord projection (same frame as the clamps)
+            # chord frame (same frame as the melt zone)
             sx, sy = float(S_src[0]), float(S_src[1])
             ex, ey = float(bones['pts'][-1][0]), float(bones['pts'][-1][1])
             L = math.hypot(ex - sx, ey - sy)
             ux, uy = (ex - sx) / L, (ey - sy) / L
             xs = np.arange(x0, x0 + w_im, dtype=np.float32) + 0.5
             ys = np.arange(y0, y0 + h_im, dtype=np.float32) + 0.5
-            proj = ((xs - sx) * ux)[None, :] + ((ys - sy) * uy)[:, None]
-            al = allow[y0:y0 + h_im, x0:x0 + w_im]
-            # (1) shoulder zone (proj <= 72): outside-allow pixels (the root
-            # corner that used to poke past the shoulder outline) are gone ...
-            sh_out = (proj <= w0) & (al < 0.02)
-            self.assertLessEqual(int(prod[..., 3][sh_out].max(initial=0)), 6, code)
-            # ... pixels inside allow (past the 8 px root ramp) are untouched
-            sh_in = ((proj > loonbao_ip._ARM_ROOT_CLIP_LEN_SRC + 1.0)
-                     & (proj <= w0) & (al > 0.999))
-            self.assertTrue(np.array_equal(prod[sh_in], arr[sh_in]), code)
-            # (2) past the shoulder window (proj >= 104) NOTHING is masked: the
-            # sleeve is the untouched template render (top-layer arm, no holes)
-            past = proj >= w1 + 1.0
-            self.assertTrue(np.array_equal(prod[past], arr[past]), code)
-            # (3) the limb is ONE connected alpha component, shoulder → paw
+            px = xs[None, :] - sx
+            py = ys[:, None] - sy
+            d = np.sqrt(px * px + py * py)
+            signed = ux * py - uy * px
+            rx_ref, ry_ref = loonbao_ip._ARM_INNER_BODY_REF_SRC
+            if (ex - sx) * (ry_ref - sy) - (ey - sy) * (rx_ref - sx) < 0.0:
+                signed = -signed
+            # (1) past the melt zone NOTHING is masked (no allow clip / fade band):
+            # the sleeve is the untouched top-layer sprite.
+            past = d >= d1 + 1.0
+            self.assertTrue(np.array_equal(prod[past], pre[past]), code)
+            # (2) the OUTER side of the sleeve is never attenuated either
+            outer = signed < -2.0
+            self.assertTrue(np.array_equal(prod[outer], pre[outer]), code)
+            # (3) the inner ink stub near the root IS melted into the chest:
+            # inner side inside the body silhouette has attenuated pixels in
+            # the root zone (proj < 45), none on the outer side.
+            silv = sil[y0:y0 + h_im, x0:x0 + w_im]
+            inner_root = (signed > 1.0) & (d < 45.0) & (silv > 0.5) \
+                & (pre[..., 3] > 40)
+            self.assertTrue(inner_root.any(), code)
+            self.assertTrue(bool((prod[..., 3][inner_root] < pre[..., 3][inner_root]).any()),
+                            code)
+            self.assertEqual(int((prod[..., 3].astype(np.int16)
+                                  > pre[..., 3].astype(np.int16) + 1).sum()), 0, code)
+            # (4) the limb is ONE connected alpha component, shoulder → paw
             kept = prod[..., 3] > 40
             _n, labels = cv2.connectedComponents(kept.astype(np.uint8),
                                                  connectivity=8)
-            sh_lab = set(np.unique(labels[kept & (proj < 40.0)])) - {0}
-            paw_lab = set(np.unique(labels[kept & (proj >= L)])) - {0}
+            sh_lab = set(np.unique(labels[kept & (d < 40.0)])) - {0}
+            paw_lab = set(np.unique(labels[kept & (d >= L)])) - {0}
             self.assertTrue(sh_lab, code)
             self.assertTrue(paw_lab, code)
             self.assertTrue(sh_lab & paw_lab, code)     # round 24/25 severed this
@@ -998,9 +1023,140 @@ class LoonbaoTests(unittest.TestCase):
             hm_s = loonbao_ip._body_head_mask_scaled(stx['body'].width())
             self.assertEqual(hm_s.shape, (stx['body'].width(),) * 2)
             self.assertGreater(float(hm_s.max()), 0.99)
-        # deep sleep (nod == 0) keeps the round-25 path: gate is False
+        # Gate is purely nod driven: zero nod -> False. Round 30 deep sleep now
+        # droops the head (nod > 0), so the deep-sleep pose also keeps the head
+        # layer above the resting arms.
         self.assertFalse(loonbao_ip._doze_head_over_arms(
             {'dozing': True, 'nod_px': 0.0, 'sleep_deep': 1.0}))
+        self.assertTrue(loonbao_ip._doze_head_over_arms(
+            {'dozing': True, 'nod_px': 6.0, 'sleep_deep': 1.0}))
+
+    def test_round30_doze_gradual_eyes_deep_sleep_breathing_and_wake(self):
+        from unittest.mock import patch
+        import loonbao_expression as lbe
+        st = loonbao_ip._assets(315, 386, 255)
+        p1 = loonbao_ip._DOZE_NOD_SLOW_S + loonbao_ip._DOZE_NOD_SNAP_S      # 1.46
+        p2 = loonbao_ip._DOZE_NOD_PERIOD + p1                               # 4.06
+        self.assertAlmostEqual(p1, 1.46, places=3)
+        self.assertAlmostEqual(p2, 4.06, places=3)
+        t_deep = loonbao_ip._DOZE_NOD_COUNTS[0] * loonbao_ip._DOZE_NOD_PERIOD
+        self.assertAlmostEqual(t_deep, 10.4, places=3)
+        ph = loonbao_ip._SLEEP_BREATH_PERIOD
+
+        # --- dozing: graded procedural eyes 0 -> 80 % (nod 1) -> 100 % (nod 2) ---
+        p = DummyPet(); p.dozing = True
+        def params(now):
+            with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                return loonbao_ip._scene_params(p, st, now)
+        P0 = params(300.0)
+        self.assertTrue(P0['dozing'])
+        self.assertAlmostEqual(P0['expr']['eye_lid'], 0.0, places=3)
+        self.assertTrue(P0['expr'].get('procedural_eyes'))
+        self.assertEqual(P0['expr']['scene'], 'sleep')
+        P1 = params(300.0 + p1)
+        self.assertAlmostEqual(P1['expr']['eye_lid'], 0.80, places=3)
+        self.assertTrue(P1['expr'].get('procedural_eyes'))
+        P15 = params(300.0 + 3.0)
+        self.assertAlmostEqual(P15['expr']['eye_lid'], 0.80, places=3)
+        P2 = params(300.0 + p2)
+        self.assertAlmostEqual(P2['expr']['eye_lid'], 1.0, places=3)
+        self.assertEqual(P2['expr']['eyes'], 'eyes_sleepy')   # deep not yet
+        P9 = params(300.0 + 9.5)
+        self.assertAlmostEqual(P9['expr']['eye_lid'], 1.0, places=3)
+
+        # --- deep sleep: head droops + tilted + slow breathing oscillation ---
+        t0 = 300.0 + t_deep
+        Pa = params(t0 + 0.25 * ph)     # breath = +1
+        Pb = params(t0 + 0.75 * ph)     # breath = -1
+        self.assertGreater(Pa['sleep_deep'], 0.99)
+        self.assertEqual(Pa['expr']['eyes'], 'eyes_sleep')
+        self.assertEqual(Pa['expr']['mouth'], 'mouth_doze')
+        self.assertAlmostEqual(Pa['expr']['eye_lid'], 1.0, places=3)
+        char_h = float(st['char_h'])
+        droop = char_h * loonbao_ip._SLEEP_DROOP_FRAC
+        breath = char_h * loonbao_ip._SLEEP_BREATH_FRAC
+        self.assertGreater(Pa['nod_px'], droop + breath * 0.9)
+        self.assertLess(Pb['nod_px'], droop - breath * 0.9)
+        self.assertAlmostEqual(Pa['nod_px'] - Pb['nod_px'], 2.0 * breath, delta=0.2)
+        self.assertAlmostEqual(Pa['sway_deg'], loonbao_ip._SLEEP_TILT_DEG + loonbao_ip._SLEEP_BREATH_DEG, delta=0.05)
+        self.assertAlmostEqual(Pb['sway_deg'], loonbao_ip._SLEEP_TILT_DEG - loonbao_ip._SLEEP_BREATH_DEG, delta=0.05)
+        self.assertEqual(Pa['nod_band'], (loonbao_ip._DOZE_NOD_RIGID_SRC_Y, loonbao_ip._DOZE_NOD_FIXED_SRC_Y))
+        self.assertTrue(loonbao_ip._doze_head_over_arms(Pa))
+
+        # --- wake-up clock: starts when dozing ends, runs 2 frames, then stops ---
+        w = DummyPet()
+        self.assertEqual(loonbao_ip._wake_state(w, 10.0, True), -1.0)
+        self.assertEqual(loonbao_ip._wake_state(w, 10.5, True), -1.0)
+        self.assertEqual(loonbao_ip._wake_state(w, 20.0, False), 0.0)
+        self.assertAlmostEqual(loonbao_ip._wake_state(w, 20.3, False), 0.3, places=5)
+        f = loonbao_ip._WAKE_FRAME_S
+        self.assertAlmostEqual(loonbao_ip._wake_state(w, 20.0 + f + 0.05, False), f + 0.05, places=5)
+        self.assertEqual(loonbao_ip._wake_state(w, 20.0 + loonbao_ip._WAKE_TOTAL_S + 0.01, False), -1.0)
+        self.assertEqual(loonbao_ip._wake_state(w, 21.0, False), -1.0)
+        # a new doze aborts the running wake animation (clock restarts on wake)
+        w2 = DummyPet()
+        loonbao_ip._wake_state(w2, 30.0, True)
+        self.assertEqual(loonbao_ip._wake_state(w2, 31.0, False), 0.0)
+        self.assertEqual(loonbao_ip._wake_state(w2, 31.2, True), -1.0)
+        self.assertEqual(loonbao_ip._wake_state(w2, 31.3, False), 0.0)
+        self.assertEqual(loonbao_ip._wake_state(w2, 40.0, False), -1.0)
+
+        # --- two wake frames: barely-open eyes glance left / right + "?" ---
+        args = dict(dozing=False, sleep_deep=0.0, speaking=0.0, music=0.0, dizzy=False)
+        wp = DummyPet()
+        ex0 = lbe.resolve_expression(wp, 50.0, wake_t=0.10, **args)
+        self.assertEqual((ex0['scene'], ex0['label'], ex0['wake_frame']), ('wake', 'wake:0', 0))
+        self.assertEqual((ex0['fx'], ex0['mouth']), ('question', 'mouth_sleepy'))
+        self.assertTrue(ex0['procedural_eyes'])
+        self.assertEqual(ex0['eye_gaze'], (-0.85, 0.0))
+        self.assertGreater(ex0['eye_lid'], 0.6)
+        ex1 = lbe.resolve_expression(wp, 50.0, wake_t=f + 0.10, **args)
+        self.assertEqual((ex1['scene'], ex1['label'], ex1['wake_frame']), ('wake', 'wake:1', 1))
+        self.assertEqual(ex1['eye_gaze'], (0.85, 0.0))
+        self.assertEqual(ex1['fx'], 'question')
+        self.assertLess(ex1['eye_lid'], 0.45)
+        self.assertLess(ex1['eye_lid'], ex0['eye_lid'])
+        exn = lbe.resolve_expression(wp, 50.0, wake_t=loonbao_ip._WAKE_TOTAL_S + 0.01, **args)
+        self.assertEqual(exn['scene'], 'idle')
+        self.assertFalse(exn.get('procedural_eyes', False))
+        self.assertEqual(lbe._WAKE_TOTAL_S, loonbao_ip._WAKE_TOTAL_S)
+        self.assertEqual(lbe._WAKE_FRAME_S, loonbao_ip._WAKE_FRAME_S)
+
+        # --- renderer smoke: doze frames, deep-sleep breathing, wake frames ---
+        def render(pet, now):
+            with patch.object(loonbao_ip.time, 'monotonic', return_value=now):
+                pm = QPixmap(315, 386); pm.fill(Qt.transparent)
+                painter = QPainter(pm); render_loonbao(pet, painter); painter.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            return np.frombuffer(img.constBits(), np.uint8,
+                                 count=315 * 386 * 4).reshape(386, 315, 4).copy()
+        pet = DummyPet(); pet.dozing = True
+        r0 = render(pet, 500.0)
+        r1 = render(pet, 500.0 + p1)
+        r2 = render(pet, 500.0 + p2)
+        ra = render(pet, 500.0 + t_deep + 0.25 * ph)
+        rb = render(pet, 500.0 + t_deep + 0.75 * ph)
+        for tag, arr in (('lid0', r0), ('nod1', r1), ('nod2', r2), ('deep+', ra), ('deep-', rb)):
+            self.assertGreater(int((arr[..., 3] > 100).sum()), 8000, tag)
+        # nod1 (eyes 80 % closed) differs from the start frame in the eye area
+        eye_d = np.abs(r1[170:235, 85:235, 3].astype(int) - r0[170:235, 85:235, 3].astype(int))
+        self.assertGreater(int((eye_d > 20).sum()), 150)
+        # slow breathing: the two opposite breath phases differ around the head
+        br_d = np.abs(ra[..., 3].astype(int) - rb[..., 3].astype(int))
+        self.assertGreater(int((br_d > 8).sum()), 200)
+        # user input / timeout ends the sleep -> wake frames -> back to normal
+        pet.dozing = False
+        T = 500.0 + t_deep + ph
+        w0 = render(pet, T)
+        w1 = render(pet, T + f + 0.10)
+        w2 = render(pet, T + loonbao_ip._WAKE_TOTAL_S + 0.30)
+        for tag, arr in (('wake0', w0), ('wake1', w1), ('normal', w2)):
+            self.assertGreater(int((arr[..., 3] > 100).sum()), 8000, tag)
+        # the two wake frames differ (glance left vs right + eyelids opening)
+        wd = np.abs(w0[..., 3].astype(int) - w1[..., 3].astype(int))
+        self.assertGreater(int((wd > 8).sum()), 150)
+        # after the wake animation the normal idle face returns (no "?" fx)
+        self.assertFalse(bool((w0 - w2)[..., 3].sum() == 0))
 
 
 if __name__ == '__main__':

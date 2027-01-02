@@ -23,6 +23,13 @@ import math
 import re
 import time
 
+# Round 30 甦醒動畫 (must match loonbao_ip._WAKE_FRAME_S / _WAKE_TOTAL_S):
+# two frames before the normal expression returns — barely-open eyes glancing
+# left, then right, with the chunky "?" floating over the head.
+_WAKE_FRAME_S = 0.62
+_WAKE_FRAMES = 2
+_WAKE_TOTAL_S = _WAKE_FRAME_S * _WAKE_FRAMES
+
 # Manual ``pet.loonbao_expr`` presets (eyes, mouth) — same names as the v8/v9
 # expression sheet so existing overrides keep working.
 EXPR_PRESETS = {
@@ -698,9 +705,13 @@ def _pick_scene(pet, now: float, *, speaking: float, music: float) -> dict:
 
 def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
                        speaking: float, music: float, dizzy: bool,
-                       lid: float = 0.0) -> dict:
-    """Full expression state consumed by the Loonbao renderer each frame."""
-    # Preserve existing precedence: dizzy > doze > manual override.
+                       lid: float = 0.0, wake_t: float = -1.0) -> dict:
+    """Full expression state consumed by the Loonbao renderer each frame.
+
+    ``wake_t`` (round 30) is the wake-up animation clock in seconds since the
+    doze episode ended (negative = no wake animation running).
+    """
+    # Preserve existing precedence: dizzy > doze/wake > manual override.
     if dizzy:
         idx = int(now * 12.5) % 16
         return {'eyes': f'dizzy_eyes_f{idx:02d}', 'mouth': 'mouth_dizzy',
@@ -708,14 +719,34 @@ def resolve_expression(pet, now: float, *, dozing: bool, sleep_deep: float,
                 'fx_power': 0.0, 'eye_scale': 1.0, 'eye_dx': 0.0, 'eye_dy': 0.0,
                 'sway_deg': 0.0, 'sway_rate': 2.0, 'scene': 'dizzy',
                 'mood': 'dizzy', 'label': 'dizzy', 'talk': False}
+    if (not dozing and 0.0 <= wake_t < _WAKE_TOTAL_S
+            and getattr(pet, 'sign_state', 'hidden') == 'hidden'):
+        # Round 30 甦醒動畫: 兩幀 — frame 0 微微張開眼往左看, frame 1 往右看,
+        # 兩幀頭頂都有「?」(fx=question); 眼用程序化眼簾 gradual lid 由 0.86 張開到 0.10,
+        # 之後才回到正常表情/動作。
+        frame_i = 0 if wake_t < _WAKE_FRAME_S else 1
+        u = max(0.0, min(1.0, (wake_t - frame_i * _WAKE_FRAME_S) / _WAKE_FRAME_S))
+        lid_w = (0.86 - 0.42 * u) if frame_i == 0 else (0.44 - 0.34 * u)
+        gx = -0.85 if frame_i == 0 else 0.85
+        return {'eyes': 'eyes_sleepy', 'mouth': 'mouth_sleepy', 'stars': None,
+                'fx': 'question', 'fx_power': 0.92, 'eye_scale': 1.0,
+                'eye_dx': 0.0, 'eye_dy': 0.0, 'sway_deg': 0.0, 'sway_rate': 2.0,
+                'scene': 'wake', 'mood': 'sleepy', 'label': f'wake:{frame_i}',
+                'talk': False, 'procedural_eyes': True,
+                'eye_lid': max(0.0, min(1.0, lid_w)), 'wake_frame': frame_i,
+                'eye_gaze': (gx, 0.0)}
     if dozing:
-        # 打瞌睡：半閉眼 -> 閉眼，但嘴巴一律用「微張、兩嘴角微垂」的嘴型；
-        # 口水與頭部點頭動畫由 loonbao_ip 依 dozing 時間軸程序化疊加。
+        # 打瞌睡 (round 30): 眼神慢慢閉上 — 第 1 次點頭 80%、第 2 次點頭 100%，
+        # 之後全閉。眼睛由 renderer 用程序化 _draw_eyes 以 eye_lid 畫，
+        # 嘴巴一律用「微張、兩嘴角微垂」的嘴型；點頭/口水/Zzz/深睡呼吸由
+        # loonbao_ip 依 dozing 時間軸程序化疊加。
         eyes = 'eyes_sleep' if sleep_deep > 0.05 else 'eyes_sleepy'
         return {'eyes': eyes, 'mouth': 'mouth_doze', 'stars': None, 'fx': None,
                 'fx_power': 0.0, 'eye_scale': 1.0, 'eye_dx': 0.0, 'eye_dy': 0.0,
                 'sway_deg': 0.0, 'sway_rate': 2.0, 'scene': 'sleep',
-                'mood': 'sleep', 'label': 'sleep', 'talk': False}
+                'mood': 'sleep', 'label': 'sleep', 'talk': False,
+                'procedural_eyes': True,
+                'eye_lid': max(0.0, min(1.0, float(lid)))}
     override = getattr(pet, 'loonbao_expr', None)
     if override in EXPR_PRESETS:
         eyes, mouth = EXPR_PRESETS[override]

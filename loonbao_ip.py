@@ -86,12 +86,27 @@ _MOUSE_HAND_OUT_DEG = 20.0
 _MOUSE_ENTER_KEYS = ((0.0, 0.0), (0.10, -0.06), (0.34, 1.06), (0.46, 1.0))
 _MOUSE_EXIT_KEYS = ((0.0, 1.0), (0.16, 0.98), (0.46, 0.0))
 
-# Sleep timeline (seconds since dozing starts): slow half-lid, 1.5s hold,
-# then full close, head tilt + Zzz + drool.
-_SLEEP_HALF_DUR = 1.25
-_SLEEP_HOLD_END = 2.75
-_SLEEP_CLOSE_DUR = 0.45
+# Sleep timeline (round 30: 打瞌睡眼神慢慢閉上 -> 4 次點頭 -> 深睡垂頭歪一邊緩慢呼吸).
+# 眼閉曲線 (seconds since dozing starts):
+#   0 .. 1.46s  (第 1 次點頭峰值 1.30+0.16)  慢慢閉上 -> 0.80
+#   1.46 .. 3.30                             停在 0.80
+#   3.30 .. 4.06 (第 2 次點頭峰值 2.60+1.46)  閉合到 1.00 (全閉)
+#   4.06 ..                                  維持 1.00 (之後第 3、4 次點頭都是閉眼)
+_SLEEP_LID_KEYS = ((0.0, 0.0), (1.46, 0.80), (3.30, 0.80), (4.06, 1.0))
 _SLEEP_TILT_DEG = 4.2
+# Round 30 深睡 (第 4 次點頭結束 t_deep = 4 * 2.6 = 10.4s): 頭再垂下去一點點、
+# 微微歪一邊 (上面 _SLEEP_TILT_DEG)，加上緩慢呼吸起伏 (頭部上下 + 身體微幅)。
+_SLEEP_DROOP_FRAC = 0.042        # extra head drop in deep sleep (fraction of char_h)
+_SLEEP_BREATH_FRAC = 0.015       # slow breathing rise/fall of the head (char_h)
+_SLEEP_BREATH_DEG = 1.1          # slow breathing micro tilt (deg)
+_SLEEP_BREATH_PERIOD = 3.8       # seconds per breath
+# Round 30 甦醒動畫 (醒來後、恢復正常動作前): 兩幀，每幀 0.62s —
+#   frame 0: 微微張開眼、往左看 + 頭頂問號
+#   frame 1: 微微張開眼、往右看 + 頭頂問號
+# 之後才回到平常的表情/動作 (loonbao_expression.resolve_expression 同用此值)。
+_WAKE_FRAME_S = 0.62
+_WAKE_FRAMES = 2
+_WAKE_TOTAL_S = _WAKE_FRAME_S * _WAKE_FRAMES
 
 # Round 23 (打瞌睡：整顆頭往下 + 慢慢下沉→突然用力點頭→恢復，重複隨機 3 或 4 次):
 # One nod cycle (seconds):
@@ -101,9 +116,10 @@ _SLEEP_TILT_DEG = 4.2
 #   .. +RECOVER_S              恢復正常: ease-out lift back upright 1.0 -> 0
 #   .. +REBOUND_S/+SETTLE_BACK_S  tiny rebound above upright (-REBOUND) and settle
 #   .. PERIOD                  upright pause before the next cycle
-# A doze episode repeats the cycle a random 3 or 4 times (_DOZE_NOD_COUNTS,
-# rolled once per episode in _sleep_state) and then falls into the steady
-# deep-sleep pose (head tilt + Zzz + drool, no more nodding).
+# A doze episode repeats the cycle a fixed 4 times (_DOZE_NOD_COUNTS = (4,))
+# and then falls into the steady deep-sleep pose (head drooped + tiny tilt +
+# slow breathing + Zzz + drool, no more nodding).
+# Round 30: 第 1 次點頭眼閉 80%、第 2 次點頭全閉、再點第 3、4 次後進入深睡。
 _DOZE_NOD_PERIOD = 2.6
 _DOZE_NOD_SLOW_S = 1.30
 _DOZE_NOD_SLOW_LVL = 0.42
@@ -114,7 +130,7 @@ _DOZE_NOD_RECOVER_S = 0.48
 _DOZE_NOD_REBOUND = -0.035
 _DOZE_NOD_REBOUND_S = 0.11
 _DOZE_NOD_SETTLE_BACK_S = 0.12
-_DOZE_NOD_COUNTS = (3, 4)
+_DOZE_NOD_COUNTS = (4,)
 _DOZE_NOD_DEEP_FADE_S = 0.55
 _DOZE_NOD_FRAC = 0.055
 _DOZE_DROOL_PERIOD = 2.2
@@ -694,9 +710,9 @@ def _keyed(keys, t: float) -> float:
 def _sleep_state(pet, now: float, dozing: bool) -> tuple[float, float]:
     """(seconds since sleep began, deep-sleep weight after the last nod cycle).
 
-    Round 23: each doze-off episode repeats the nod cycle a random 3 or 4
-    times (rolled once when the episode starts). Deep sleep (head tilt, Zzz,
-    drool) only begins after the final nod has recovered upright.
+    Round 30: every doze-off episode repeats the nod cycle exactly 4 times
+    (_DOZE_NOD_COUNTS = (4,)). Deep sleep (head drooped + tiny tilt + slow
+    breathing + Zzz + drool) only begins after the 4th nod has recovered.
     """
     state = pet.__dict__.setdefault('_loonbao_sleep_state', {})
     if not dozing:
@@ -704,11 +720,40 @@ def _sleep_state(pet, now: float, dozing: bool) -> tuple[float, float]:
         return 0.0, 0.0
     if 't0' not in state:
         state['t0'] = now
-        state['nods'] = random.choice(_DOZE_NOD_COUNTS)
+        state['nods'] = _DOZE_NOD_COUNTS[0]
     t = max(0.0, now - float(state['t0']))
     t_deep = float(state.get('nods', _DOZE_NOD_COUNTS[0])) * _DOZE_NOD_PERIOD
     deep = float(rig.smoothstep(max(0.0, min(1.0, (t - t_deep) / _DOZE_NOD_DEEP_FADE_S))))
     return t, deep
+
+
+def _wake_state(pet, now: float, dozing: bool) -> float:
+    """Round 30: wake-up animation clock (seconds since a doze episode ended).
+
+    Returns -1.0 when no wake animation is running. The moment dozing turns
+    False (natural sleep timeout, or any real user input waking the pet) the
+    clock starts at 0.0 and runs for ``_WAKE_TOTAL_S``; the expression layer
+    plays two wake frames (barely open eyes glancing left / right + "?" over
+    the head) before the normal expression takes over again.
+    """
+    state = pet.__dict__.setdefault('_loonbao_wake_state', {})
+    prev = bool(pet.__dict__.get('_loonbao_doze_active', False))
+    if dozing:
+        pet.__dict__['_loonbao_doze_active'] = True
+        state['t0'] = None
+        return -1.0
+    if prev:
+        pet.__dict__['_loonbao_doze_active'] = False
+        state['t0'] = float(now)
+        return 0.0
+    t0 = state.get('t0')
+    if t0 is None:
+        return -1.0
+    t = float(now) - float(t0)
+    if t < 0.0 or t >= _WAKE_TOTAL_S:
+        state['t0'] = None
+        return -1.0
+    return t
 
 
 def _sleep_nods(pet) -> int:
@@ -780,18 +825,16 @@ def _lid_cover(pet, now: float, dozing: bool, sleep_t: float = 0.0) -> float:
     """0 = open, 1 = fully closed.
 
     Awake: ONLY quick full blinks (never a lingering half-lidded look).
-    Dozing: slowly half-close over 1.25s -> hold 1.5s -> close fully, then the
-    sleep pose (head tilt, Zzz, drool) comes from ``_sleep_state``.
+    Dozing (round 30): eyes close slowly — 80 % closed at the 1st nod peak,
+    fully closed at the 2nd nod peak, then stay shut (3rd/4th nod + deep
+    sleep). The closed eyes during dozing are drawn procedurally with
+    ``_draw_eyes`` at this exact cover value (expression flag
+    ``procedural_eyes``), so the gradual closing is visible frame by frame.
     """
     state = pet.__dict__.setdefault('_loonbao_eye_state', {})
     if dozing:
         state['blink_start'] = None
-        if sleep_t < _SLEEP_HALF_DUR:
-            return 0.5 * float(rig.smoothstep(sleep_t / _SLEEP_HALF_DUR))
-        if sleep_t < _SLEEP_HOLD_END:
-            return 0.5
-        return 0.5 + 0.5 * float(rig.smoothstep(
-            min(1.0, (sleep_t - _SLEEP_HOLD_END) / _SLEEP_CLOSE_DUR)))
+        return max(0.0, min(1.0, _keyed(_SLEEP_LID_KEYS, float(sleep_t))))
     if 'next_blink' not in state:
         state['next_blink'] = now + random.uniform(1.8, 4.0)
         state['blink_start'] = None
@@ -1235,6 +1278,23 @@ _ARM_SLEEVE_CLIP_SOFT_SRC = 6.0
 #   (32 px) so the rest of the limb is drawn whole (round-27 connectivity).
 _ARM_SHOULDER_CLIP_SRC = 72.0
 _ARM_SHOULDER_CLIP_FADE_SRC = 32.0
+# * Round 28 (按鍵時肩膀圖層又破了): round 27's shoulder allow-clip is RETIRED.
+#   The allow mask excludes body.png's outer ink band, so on the shoulder flank
+#   the sleeve was cut to the torso silhouette for proj <= 72 and then faded
+#   back in over 32 px — where the rotated sleeve's own outer line sits 1-2 px
+#   outside the torso contour, the fade band showed up as a notch / broken step
+#   in the shoulder outline (and a faint double line on every key). The typing
+#   sleeve is now drawn whole as the normal top-layer sprite again (round-10 /
+#   round-25 look: outer shoulder contour = the sleeve's own continuous ink
+#   line, no allow clip, no fade band), and the armpit is fixed instead by
+#   melting ONLY the inner (chest-facing) ink edge into the chest:
+#   `_arm_melt_inner_root` fades the inner half of the sleeve inside the body
+#   silhouette over the radial zone `_ARM_INNER_MELT_ZONE_SRC` measured from S,
+#   so the inner outline no longer starts as a floating stub in mid-chest but
+#   dissolves under the chin shadow like the original rest artwork.
+_ARM_INNER_MELT_ZONE_SRC = (15.0, 75.0)
+_ARM_INNER_MELT_SOFT_SRC = 1.2
+_ARM_INNER_BODY_REF_SRC = (768.0, 1100.0)
 _BODY_CONTOUR_DEEP_SRC = 20.0
 _BODY_CONTOUR_DEEP_SOFT_SRC = 3.0
 _KB_PROP_DEFAULTS = {'file': 'assets/props/keyboard_km.png', 'x': 0.5,
@@ -1729,46 +1789,89 @@ def _clip_arm_sleeve(arr_u8, rect, S_src, pts, allow):
     return cv2.multiply(arr_u8, k3, scale=1.0 / 255.0)
 
 
-def _clip_arm_shoulder(arr_u8, rect, S_src, pts, allow):
-    """Round 27 (肩部收進來): allow-clip ONLY the sleeve root / shoulder zone.
+def _arm_melt_inner_root(arr_u8, rect, S_src, pts):
+    """Round 28: dissolve the typing sleeve's INNER (chest-facing) root edge.
 
-    * weight 1 for centreline travel proj <= ``_ARM_SHOULDER_CLIP_SRC`` (72 src
-      px from S): sleeve pixels outside ``allow`` (body fill ∪ deep interior ∪
-      keyboard alpha) are removed, so the rotated sleeve's square root corner
-      cannot poke out past the torso's shoulder outline — the torso's own ink
-      contour stays the visible shoulder outline (round-24 look).
-    * weight smoothsteps to 0 over ``_ARM_SHOULDER_CLIP_FADE_SRC`` (32 px), so
-      from proj >= 104 src px on the limb is NOT masked at all (the whole-sleeve
-      clip severed the arm on far keys: round 27).
+    The rotated straight sleeve's squared root cap at S leaves its inner ink
+    outline starting as a floating stub in the middle of the chest (the rest
+    artwork's armpit line starts under the chin shadow instead). Here the
+    inner half of the sleeve — the side of the chord S->pts[-1] that faces the
+    body centre ``_ARM_INNER_BODY_REF_SRC`` — is faded out inside the body
+    silhouette over the radial zone ``_ARM_INNER_MELT_ZONE_SRC`` = (d0, d1)
+    from S (1 at d0, 0 at d1). Fill pixels are the same yellow as the chest so
+    only the ink edge visibly softens: the line grows out of the yellow chest
+    instead of starting with a hard cut. The OUTER ink edge and everything
+    past d1 stay 100 % opaque (arm is the normal top-layer sprite, no mask,
+    no fade band — the round-27 allow clip that notched the shoulder contour
+    is gone).
+
+    ``rect`` = (x0, y0, w, h) 1:1 source px of ``out``; ``pts`` = centreline;
+    ``out`` is premultiplied RGBA uint8.
     """
-    if arr_u8 is None or pts is None or allow is None:
+    if arr_u8 is None or pts is None:
         return arr_u8
     cp = np.asarray(pts, dtype=np.float64)
-    sx, sy = float(S_src[0]), float(S_src[1])
-    vx, vy = float(cp[-1][0]) - sx, float(cp[-1][1]) - sy
-    L = float(math.hypot(vx, vy))
-    if L < 1e-3:
+    if cp.ndim != 2 or cp.shape[0] < 2:
         return arr_u8
-    ux, uy = vx / L, vy / L
+    sx, sy = float(S_src[0]), float(S_src[1])
+    kx, ky = float(cp[-1][0]) - sx, float(cp[-1][1]) - sy
+    klen = math.hypot(kx, ky)
+    if klen < 1e-3:
+        return arr_u8
+    rx_ref, ry_ref = _ARM_INNER_BODY_REF_SRC
+    ref_cross = kx * (ry_ref - sy) - ky * (rx_ref - sx)
+    if ref_cross < 0.0:
+        kx, ky = -kx, -ky
+    d0, d1 = _ARM_INNER_MELT_ZONE_SRC
+    if d1 <= d0:
+        return arr_u8
+    sil = _body_silhouette()
+    if sil is None:
+        return arr_u8
     x0, y0, w, h = [int(v) for v in rect]
     xs = np.arange(x0, x0 + w, dtype=np.float32) + 0.5
     ys = np.arange(y0, y0 + h, dtype=np.float32) + 0.5
-    proj = ((xs - sx) * ux)[None, :] + ((ys - sy) * uy)[:, None]
-    fade = max(1e-3, float(_ARM_SHOULDER_CLIP_FADE_SRC))
-    t = np.clip((proj - float(_ARM_SHOULDER_CLIP_SRC)) / fade, 0.0, 1.0)
-    wt = (1.0 - t * t * (3.0 - 2.0 * t)).astype(np.float32)
-    mask = np.zeros((h, w), np.float32)
-    H, W = allow.shape[:2]
-    sx0, sy0 = max(0, x0), max(0, y0)
-    sx1, sy1 = min(W, x0 + w), min(H, y0 + h)
-    if sx1 > sx0 and sy1 > sy0:
-        mask[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = allow[sy0:sy1, sx0:sx1]
-    keep = 1.0 - wt * (1.0 - np.clip(mask, 0.0, 1.0))
+    px = xs[None, :] - np.float32(sx)
+    py = ys[:, None] - np.float32(sy)
+    d = np.sqrt(px * px + py * py).astype(np.float32)
+    if float(d.min()) >= float(d1):
+        return arr_u8
+    signed = (np.float32(kx) * py - np.float32(ky) * px) * np.float32(1.0 / klen)
+    inner = np.clip(signed / np.float32(max(1e-3, _ARM_INNER_MELT_SOFT_SRC)) + 0.5,
+                    0.0, 1.0).astype(np.float32)
+    t = np.clip((d - np.float32(d0)) / np.float32(max(1e-3, d1 - d0)),
+                0.0, 1.0).astype(np.float32)
+    zone = 1.0 - (t * t * (np.float32(3.0) - np.float32(2.0) * t))
+    mh, mw = sil.shape[:2]
+    fx = np.broadcast_to((xs - 0.5)[None, :], (h, w)).astype(np.float32)
+    fy = np.broadcast_to((ys - 0.5)[:, None], (h, w)).astype(np.float32)
+    x0i = np.floor(fx).astype(np.int32); y0i = np.floor(fy).astype(np.int32)
+    ax = (fx - x0i).astype(np.float32); ay = (fy - y0i).astype(np.float32)
+    x0c = np.clip(x0i, 0, mw - 1); x1c = np.clip(x0i + 1, 0, mw - 1)
+    y0c = np.clip(y0i, 0, mh - 1); y1c = np.clip(y0i + 1, 0, mh - 1)
+    s00 = sil[y0c, x0c]; s01 = sil[y0c, x1c]; s10 = sil[y1c, x0c]; s11 = sil[y1c, x1c]
+    silv = (s00 * (1 - ax) + s01 * ax) * (1 - ay) + (s10 * (1 - ax) + s11 * ax) * ay
+    keep = (1.0 - zone * inner * silv).astype(np.float32)
     k8 = np.rint(keep * 255.0).astype(np.uint8)
     if int(k8.min()) >= 255:
         return arr_u8
     k3 = np.ascontiguousarray(np.repeat(k8[:, :, None], 4, axis=2))
     return cv2.multiply(arr_u8, k3, scale=1.0 / 255.0)
+
+
+def _clip_arm_shoulder(arr_u8, rect, S_src, pts, allow=None):
+    """Round 28 (按鍵時肩膀圖層): shoulder step for the typing sleeve.
+
+    Round 27's allow-mask clip (proj <= 72 × allow, fade over 32 px) notched
+    the shoulder outline wherever the rotated sleeve's outer line sits 1-2 px
+    outside the torso contour (the allow mask excludes body.png's own ink
+    band). The typing sleeve is now drawn WHOLE as the normal top-layer sprite
+    again — no allow clip, no proj fade band — and only the armpit is melted:
+    ``_arm_melt_inner_root`` dissolves the inner ink edge inside the chest so
+    the inner outline flows out from under the chin shadow. ``allow`` is kept
+    in the signature for callers / tooling and is intentionally unused.
+    """
+    return _arm_melt_inner_root(arr_u8, rect, S_src, pts)
 
 
 def _type_arm_pose(S, T, hand_len, angle_deg):
@@ -2191,18 +2294,20 @@ def _draw_rig_arm(pet, p: QPainter, st: dict, side: str, now: float, P: dict) ->
     #  * The round-24/25 WHOLE-sleeve allow-mask clip is retired: it cut every
     #    sleeve pixel outside (body fill ∪ deep interior ∪ keyboard alpha), and
     #    that mask has a hole over the background between the torso's right
-    #    flank and the keyboard's right half -> 12 of the 60 keys (KeyZ /
-    #    ShiftLeft / ControlLeft / Tab / Backquote / CapsLock / KeyQ / KeyA /
-    #    KeyW / Digit1 / Digit2 / MetaLeft) rendered as a floating paw with NO
-    #    sleeve, and ~15 more lost a strip of sleeve.
-    #  * BUT without any allow clip the rotated sleeve's square root corner
-    #    pokes out past the torso's shoulder outline ("肩部出了") on every key.
-    #    So the allow clip is kept on the SLEEVE ROOT only (_clip_arm_shoulder:
-    #    full weight for the first 72 src px from S, smoothstep to 0 by 104):
-    #    the shoulder outline stays the torso's own ink contour (round-24 look)
-    #    while the rest of the limb below is drawn WHOLE as a normal top-layer
-    #    opaque sprite -> every key has a continuous shoulder -> sleeve -> paw
-    #    limb (round-25 "no holes along inner body lines" holds by construction).
+    #    flank and the keyboard's right half -> 12 of the 60 keys rendered as a
+    #    floating paw with NO sleeve, and ~15 more lost a strip of sleeve.
+    # Round 28 (按鍵時肩膀圖層又破了):
+    #  * The round-27 root-only allow clip (proj <= 72 × allow, fade over 32 px)
+    #    is ALSO retired: the allow mask excludes body.png's ink band, so the
+    #    clipped shoulder followed the torso silhouette and then faded back to
+    #    the sleeve's own outline 1-2 px outside it -> a notch / broken step on
+    #    every key's shoulder contour. The limb is now ONE normal top-layer
+    #    opaque sprite (outer shoulder line = the sleeve's own continuous ink
+    #    contour, no allow clip / fade band); `_clip_arm_shoulder` only melts
+    #    the INNER (chest-facing) ink edge inside the body silhouette near the
+    #    root so the armpit line dissolves out of the chest like the rest art
+    #    instead of starting as a floating stub (round-25 "no holes / topmost
+    #    normal layer" holds by construction).
     arr_u8 = _clip_arm_shoulder(arr_u8, (x0, y0, w_im, h_im), S_src,
                                 bones.get('pts'), _arm_allow_mask(st))
     img = QImage(arr_u8.data, w_im, h_im, w_im * 4,
@@ -2321,16 +2426,17 @@ def _dizzy_spin_phase(pet, now: float) -> float:
 
 def _expression_state(pet, st: dict, now: float, dozing: bool, sleep_deep: float,
                       speaking: float, music: float, dizzy: bool,
-                      lid: float = 0.0) -> dict:
+                      lid: float = 0.0, wake_t: float = -1.0) -> dict:
     """Expression layers authored on the original 龙宝坐姿 face grid.
 
     Selection is delegated to :mod:`loonbao_expression` (text moods + work
     scenes + text-driven visemes). Awake eyes stay fully open except for a
-    quick blink; half-lids appear only during the doze-off timeline.
+    quick blink; doze (round 30: gradual lid 80 % -> 100 %) and the two-frame
+    wake-up animation use the procedural eyes via ``procedural_eyes``.
     """
     return lbe.resolve_expression(
         pet, now, dozing=dozing, sleep_deep=sleep_deep, speaking=speaking,
-        music=music, dizzy=dizzy, lid=lid)
+        music=music, dizzy=dizzy, lid=lid, wake_t=wake_t)
 
 
 def _scene_params(pet, st: dict, now: float):
@@ -2408,11 +2514,22 @@ def _scene_params(pet, st: dict, now: float):
             nod_phase=float(getattr(pet, 'music_nod_phase', 0.0) or 0.0),
             nod_px=nod_amp, nod_up_ratio=float(mc.get('nod_up_ratio', 1.0)), px_scale=1.0)
 
-    # Sleep progression (dozing only): half-lid -> hold 1.5s -> close -> deep.
+    # Sleep progression (dozing only): round 30 — eyes slowly close
+    # (80 % at 1st nod peak -> 100 % at 2nd nod peak), after the 4th nod the
+    # deep-sleep pose takes over: head drooped + slightly tilted + slow breathing.
     sleep_t, sleep_deep = _sleep_state(pet, now, dozing)
     nod_px = (_doze_nod(st, sleep_t, sleep_deep, _sleep_nods(pet)) if dozing else 0.0) + music_nod
     if dozing:
         sway_deg += _SLEEP_TILT_DEG * sleep_deep
+        if sleep_deep > 0.0:
+            char_h = float(st.get('char_h', 199.0))
+            t_deep = _sleep_nods(pet) * _DOZE_NOD_PERIOD
+            breath_ph = max(0.0, sleep_t - t_deep) * (2.0 * math.pi / _SLEEP_BREATH_PERIOD)
+            breath = math.sin(breath_ph)
+            nod_px += char_h * (_SLEEP_DROOP_FRAC + _SLEEP_BREATH_FRAC * breath) * sleep_deep
+            sway_deg += _SLEEP_BREATH_DEG * sleep_deep * breath
+    # Round 30: wake-up animation clock (two frames then back to normal).
+    wake_t = _wake_state(pet, now, dozing)
 
     # Reach-to-mouse keyframes: mouse hand stays on the moving mouse even
     # while the other single hand is typing the whole keyboard.
@@ -2442,6 +2559,12 @@ def _scene_params(pet, st: dict, now: float):
     idle_type_active = bool(idle_type_targets)
 
     gaze = _gaze_state(pet, st, now, w, h, dozing, signing)
+    # Round 30 wake-up animation: frame 0 looks left, frame 1 looks right
+    # (same left/right glance amount as the idle look sweep).
+    wake_frame = -1
+    if 0.0 <= wake_t < _WAKE_TOTAL_S and not signing:
+        wake_frame = min(_WAKE_FRAMES - 1, int(wake_t / _WAKE_FRAME_S))
+        gaze = ((-0.85, 0.0) if wake_frame == 0 else (0.85, 0.0))
     lid = _lid_cover(pet, now, dozing, sleep_t)
     tail_angle, tail_side = _tail_state(pet, st, now, typing_pose, music)
     P = {
@@ -2452,6 +2575,7 @@ def _scene_params(pet, st: dict, now: float):
         'mouse_side': mouse_side, 'mouse_lean_dir': lean_dir,
         'music': music, 'signing': signing, 'dozing': dozing,
         'sleep_t': sleep_t, 'sleep_deep': sleep_deep, 'nod_px': nod_px,
+        'wake_t': wake_t, 'wake_frame': wake_frame,
         'bob': bob, 'sway_deg': sway_deg, 'lean_px': lean_px, 'lean_deg': lean_deg,
         'gaze': gaze, 'lid': lid, 'tail_angle': tail_angle, 'tail_side': tail_side,
         'idle_action': idle_action, 'idle_info': idle_info,
@@ -2490,7 +2614,8 @@ def _scene_params(pet, st: dict, now: float):
     # Exit fades dw 1->0; fold it into raise so the same keyframe rig lowers
     # the paws smoothly back to rest instead of freezing then popping.
     P['dizzy_raise'] = dizzy_raise * dizzy_w
-    P['expr'] = _expression_state(pet, st, now, dozing, sleep_deep, speaking, music, dizzy, lid)
+    P['expr'] = _expression_state(pet, st, now, dozing, sleep_deep, speaking, music,
+                                  dizzy, lid, wake_t)
     ex = P['expr']
     ex_amp = float(ex.get('sway_amp') or 0.0)
     if ex_amp > 0.001 and not dozing:
@@ -2835,21 +2960,29 @@ def _render_back(pet, p: QPainter, st: dict, P: dict):
     # Face layers follow the same rigid waist rotation/nod as the undeformed head.
     p.save()
     _apply_waist_rigid(p, st, ang, nod)
-    eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
-    if eyepm is not None:
-        eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
-        eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
-        eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
-        if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
-            ecx, ecy = st['eye_mid']
-            p.save()
-            p.translate(ecx + eye_dx, ecy + eye_dy)
-            p.scale(eye_scale, eye_scale)
-            p.translate(-ecx, -ecy)
-            p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
-            p.restore()
-        else:
-            p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+    if ex.get('procedural_eyes'):
+        # Round 30: doze-off (gradual lid 0 -> 0.8 -> 1.0) and the two-frame
+        # wake-up animation use the procedural eyes (base + iris + sweeping
+        # eyelid + lash arc) at the exact eye_lid of this frame.
+        gz = P.get('gaze') or (0.0, 0.0)
+        _draw_eyes(pet, p, st, (float(gz[0]), float(gz[1])),
+                   float(ex.get('eye_lid', 0.0)))
+    else:
+        eyepm = _expr_pm(st, ex['eyes']) if ex.get('eyes') else None
+        if eyepm is not None:
+            eye_scale = max(0.85, min(1.18, float(ex.get('eye_scale') or 1.0)))
+            eye_dx = float(ex.get('eye_dx') or 0.0) * st['scale']
+            eye_dy = float(ex.get('eye_dy') or 0.0) * st['scale']
+            if abs(eye_scale - 1.0) > 1e-3 or abs(eye_dx) > 1e-3 or abs(eye_dy) > 1e-3:
+                ecx, ecy = st['eye_mid']
+                p.save()
+                p.translate(ecx + eye_dx, ecy + eye_dy)
+                p.scale(eye_scale, eye_scale)
+                p.translate(-ecx, -ecy)
+                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
+                p.restore()
+            else:
+                p.drawPixmap(QPointF(st['dx'], st['dy']), eyepm)
     # 眼下弧形黑线屬於臉頰（鎖定特徵），獨立於眼睛/表情，永遠繪製在眼睛之上。
     p.drawPixmap(QPointF(st['dx'], st['dy']), st['cheek'])
     mouthpm = _expr_pm(st, ex.get('mouth') or 'mouth_neutral')

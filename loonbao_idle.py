@@ -32,7 +32,8 @@ from sign_animation import smooth
 DEFAULT_CONFIG = {
     'enabled': True,
     'wait_seconds': (9.0, 17.0),
-    'sleep_seconds': (12.0, 22.0),
+    # Round 30: 龍寶打瞌睡睡著後隨機睡 1–5 分鐘才自然醒 (之前 12–22 秒)。
+    'sleep_seconds': (60.0, 300.0),
     'actions': ('hug', 'look', 'curious', 'whistle', 'think', 'sleep'),
     'hug_seconds': 4.8,
     'look_seconds': 5.0,
@@ -53,18 +54,29 @@ KNOWN_ACTIONS = IDLE_ACTIONS + ('sleep',)
 
 def ensure_shared_actions(cfg):
     """Migrate an older saved config (main.py load path only): add actions that
-    were introduced later (curious) so both IPs always run the same action bag.
-    Partial test configs passed straight to LoonbaoIdleCycle are left untouched."""
+    were introduced later (curious) so both IPs always run the same action bag,
+    and lift the legacy 12-22 s 龍寶 sleep timeout to the round-30 60-300 s
+    (1–5 minutes). Partial test configs passed straight to LoonbaoIdleCycle are
+    left untouched."""
     if not isinstance(cfg, dict):
         return cfg
+    out = None
     acts = cfg.get('actions')
-    if not isinstance(acts, (list, tuple)) or not acts:
-        return cfg
-    if 'curious' in [str(a) for a in acts]:
-        return cfg
-    cfg = dict(cfg)
-    cfg['actions'] = [str(a) for a in acts] + ['curious']
-    return cfg
+    if (isinstance(acts, (list, tuple)) and acts
+            and 'curious' not in [str(a) for a in acts]):
+        out = dict(cfg)
+        out['actions'] = [str(a) for a in acts] + ['curious']
+    cur = out if out is not None else cfg
+    ss = cur.get('sleep_seconds')
+    try:
+        pair = (float(ss[0]), float(ss[1]))
+    except Exception:
+        pair = None
+    if pair is not None and max(pair) <= 30.0:
+        if out is None:
+            out = dict(cfg)
+        out['sleep_seconds'] = list(DEFAULT_CONFIG['sleep_seconds'])
+    return out if out is not None else cfg
 
 
 def _merge_cfg(cfg=None):
@@ -113,7 +125,7 @@ def action_duration(action, cfg=None):
     if action == 'think':
         return max(1.0, think_total(c))
     if action == 'sleep':
-        return max(1.0, 0.5 * sum(_pair(c['sleep_seconds'], (12.0, 22.0))))
+        return max(1.0, 0.5 * sum(_pair(c['sleep_seconds'], (60.0, 300.0))))
     return 0.0
 
 
@@ -401,7 +413,7 @@ class LoonbaoIdleCycle:
         self.mode = self.choose(available)
         self.start = float(now)
         if self.mode == 'sleep':
-            sleep_range = _pair(self.cfg.get('sleep_seconds'), (12.0, 22.0))
+            sleep_range = _pair(self.cfg.get('sleep_seconds'), (60.0, 300.0))
             self.deadline = self.start + self.rng.uniform(*sleep_range)
         else:
             self.deadline = self.start + action_duration(self.mode, self.cfg)
