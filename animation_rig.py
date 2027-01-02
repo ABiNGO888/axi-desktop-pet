@@ -1228,6 +1228,14 @@ TYPE_ARM_STYLE = {
     # wrist half 36.6 + 2.1 = 38.7 — same visible outer width as r44, minus the
     # 5 px shoulder tuck).
     'outline_add_src': 2.1,
+    # Round 53 (按鍵的手黑描線必須與手臂的一樣粗): the user-drawn typing paw's
+    # own ink line is already ~14 src px thick vs the sleeve's ~8 px, so the
+    # global ink_boost_src (2.9) made the paw stroke ~40% thicker than the
+    # sleeve.  Keep the sleeve boost but only let pre-paw rows feed the ink
+    # growth mask; the paw's own outline stays at its native weight (and the
+    # two meet at the same ~13 src px after the shared outline_add pass).
+    'paw_ink_from_row': 286,
+    'hand_ink_extra_src': 0.0,
 }
 
 
@@ -1631,12 +1639,15 @@ def hide_hug_inner_root(out, rect, sil, shoulder, target, side, zone_src, soft_p
     return np.ascontiguousarray(np.clip(np.rint(sub), 0, 255).astype(np.uint8))
 
 
-def thicken_ink_stroke(arr, k):
+def thicken_ink_stroke(arr, k, source_rows=None):
     """Thicken the dark outline stroke of original art by ``k`` source px.
 
     Grows the dark ink mask symmetrically (inward over the fill, outward over the
     background) with an antialiased outer rim, so the black outline weight can be
     tuned independently of the fill / sleeve width. Returns a new uint8 RGBA array.
+    ``source_rows`` (bool HxW mask, optional) restricts which ink pixels act as
+    the growth source, while never repainting existing ink (used to boost only
+    the sleeve and leave the user-drawn paw outline at its native thickness).
     """
     arr = np.asarray(arr, dtype=np.uint8)
     k = float(k)
@@ -1646,9 +1657,10 @@ def thicken_ink_stroke(arr, k):
     rgb = arr[..., :3].astype(np.float32)
     lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
     ink = (lum < 105.0) & (a > 0.5)
-    if not ink.any():
+    src_ink = ink if source_rows is None else (ink & source_rows)
+    if not src_ink.any():
         return arr
-    dist = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 5)
+    dist = cv2.distanceTransform((~src_ink).astype(np.uint8), cv2.DIST_L2, 5)
     grow = (dist <= k) & (~ink)
     if not grow.any():
         return arr
@@ -1782,7 +1794,14 @@ class BoneArmTemplate:
         # Optional outline-stroke thickening (黑描线适中加粗) before any measurement:
         # band widths, strip rectification and paw tip are all derived from the
         # thickened art so cuff width matching stays exact automatically.
-        arr = thicken_ink_stroke(arr, float(st.get('ink_boost_src', 0.0) or 0.0))
+        _boost = float(st.get('ink_boost_src', 0.0) or 0.0)
+        _paw_from = st.get('paw_ink_from_row')
+        if _boost > 0.01 and _paw_from is not None:
+            _yy = np.arange(arr.shape[0], dtype=np.int32)[:, None]
+            _src_rows = np.broadcast_to(_yy < int(_paw_from), arr.shape[:2])
+            arr = thicken_ink_stroke(arr, _boost, source_rows=_src_rows)
+        else:
+            arr = thicken_ink_stroke(arr, _boost)
         _extra_paw = float(st.get('hand_ink_extra_src', 0.0) or 0.0)
         if _extra_paw > 0.01:
             # Round 9 手的描边粗一些: extra ink growth on the paw rows only

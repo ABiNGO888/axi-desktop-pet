@@ -113,3 +113,10 @@
 - 做法：`TYPE_RIG`: `scale 9.5`、`cut_row 288`、`paw_top_row 286`、`underlay_rows 28`；`_tr_composite(base, paw, px, py)` 完整 alpha-over 整隻手掌，不再有 keep_rows 遮罩；原袖 row 288 向下延伸 28 列作黃色底，掌頂半透明邊直接融入袖黃。
 - 量測：bbox 左 `[539,935,772,1373]`（233×438）／右 `[791,935,1019,1373]`（228×438）；wrist_row 283、wrist_center 103.92／106.17、tip_src `[643.0,1372.0]`／`[896.5,1372.0]`；paw_tip 104.0 對 pivot 103.92、105.5 對 106.17；band_deg +18.47°／−17.73°、axis_off 18.44°／−17.48°。
 - 測試：`_test_loonbao_ip.py` 28 OK（高度上限 ≤450；新增 r52 掌頂回歸：local 294 寬 <132、local 306 寬 >145）；action parity PASS、史太龍 7 OK；ZIP check_package Failures: 0。
+
+## 龍寶按鍵手掌黑描線等粗＋手腕無縫（v2.6.62，2027-01-02）
+- 依據：使用者「按鍵的手黑描線必須與手臂的一樣粗，銜接處要對上無縫銜接，請自行檢驗，製作直到完成好」。
+- 線寬：`TYPE_ARM_STYLE` 新增 `paw_ink_from_row=286`、`hand_ink_extra_src=0.0`；`thicken_ink_stroke(arr, k, source_rows=...)` 只讓袖子（row<286）墨線增長，使用者手繪掌維持原生線寬；`_build_loonbao_idle_assets.py` 新增 `_tr_trim_ink_inner(paw, 1.0)`，只內縮掌內側墨線 1 放大 px（沿用內側相鄰漸層色，不改外輪廓 alpha）。掌墨線中位 14.14→12.81 px，對齊袖子 boost 後 13.0 px。
+- 接縫：`_tr_scale_prem` 把 LANCZOS 環振後的預乘 RGB 夾在 `[0, alpha]`；`_tr_composite` 改為正確預乘 over（不再把預乘 RGB 二次乘 alpha），消除掌頂半透明黃在袖黃上形成的暗橄欖色摺痕。手腕中央 rows286..295 為純黃 `(253,204,70)`，無接縫線。
+- 範圍：僅改 `animation_rig.py`、`_build_loonbao_idle_assets.py`、`_test_loonbao_ip.py` 與 `arm_{left,right}_type_rig.png`；`meta.json` bbox/meta 不變，未動使用者掌形外輪廓與手指設計。
+- 測試：`_test_loonbao_ip.py` 29 OK（新增 round53 回歸）、action parity PASS、史太龍 7 OK；ZIP check_package Failures: 0。

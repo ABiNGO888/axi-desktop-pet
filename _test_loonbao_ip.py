@@ -2090,6 +2090,70 @@ class LoonbaoTests(unittest.TestCase):
             paw_w = int(np.where(paw_a.any(axis=0))[0].max() - np.where(paw_a.any(axis=0))[0].min() + 1)
             self.assertGreater(paw_w, 190, (side, paw_w))
 
+    # ---------------------------------------------------- round 53: stroke parity + seamless wrist
+    def test_round53_typing_paw_stroke_matches_sleeve_and_seamless_wrist(self):
+        """Round 53: the key-pressing paw's black outline must be the same
+        weight as the sleeve (no extra paw ink boost) and the wrist join must
+        be a clean yellow flow with no dark double-premult seam band."""
+        import cv2
+        import _build_loonbao_idle_assets as B
+        import animation_rig as rig
+        T = rig.TYPE_ARM_STYLE
+        self.assertEqual(int(T.get('paw_ink_from_row', -1)), 286)
+        self.assertAlmostEqual(float(T.get('hand_ink_extra_src', 0.0)), 0.0)
+        d = ROOT / 'assets' / 'ips' / 'loonbao'
+        par = dict(B.TYPE_RIG)
+        src = Image.open(d / par['source_file']).convert('RGBA')
+
+        def _med_stroke(p):
+            a = p[..., 3] / 255.0
+            rgb = p[..., :3] / np.maximum(a[..., None], 1e-4)
+            lum = rgb @ np.array([0.299, 0.587, 0.114])
+            ink = ((lum < 105.0) & (a > 0.5)).astype(np.uint8)
+            dt = cv2.distanceTransform(ink, cv2.DIST_L2, 5)
+            ridge = (dt >= cv2.dilate(dt, np.ones((3, 3), np.float32)))
+            v = 2.0 * dt[ridge & (dt >= 1.0) & (a > 0.5)]
+            return float(np.median(v))
+
+        for side in ('left', 'right'):
+            c0 = par['crops'][side]
+            sub = np.array(src.crop((c0[0], c0[1], c0[2], c0[3])))
+            paw = B._tr_scale_prem(sub, float(par['scale']))
+            # LANCZOS ringing must be clamped: premultiplied RGB in [0, alpha],
+            # otherwise the soft yellow crown paints a dark line on the sleeve.
+            self.assertGreaterEqual(float(paw[..., :3].min()), -1e-4)
+            self.assertTrue(np.all(paw[..., :3] <= paw[..., 3:4] + 1e-3), side)
+            tr = B._tr_trim_ink_inner(paw, float(par['ink_inner_trim']))
+            self.assertTrue(np.array_equal(tr[..., 3], paw[..., 3]),
+                            'inner trim must not move the outer silhouette/alpha')
+            m0, m1 = _med_stroke(paw), _med_stroke(tr)
+            self.assertLess(m1, m0 - 0.2, (side, m0, m1))
+            self.assertLessEqual(abs(m1 - 12.81), 0.6, (side, m1))
+            # seam composite: soft yellow crown on yellow sleeve stays pure yellow
+            base = np.zeros((70, 70, 4), np.uint8)
+            base[..., 0] = 253; base[..., 1] = 204; base[..., 2] = 70; base[..., 3] = 255
+            cen = paw[:, paw.shape[1] // 2 - 15:paw.shape[1] // 2 + 15]
+            ph = min(40, cen.shape[0])
+            comp = B._tr_composite(base, cen[:ph], 20, 0)[:ph, 20:50]
+            self.assertTrue(np.all(comp[..., 3] == 255), side)
+            self.assertTrue(np.all(comp[..., 0] >= 246) and np.all(comp[..., 1] >= 198)
+                            and np.all(comp[..., 2] >= 67),
+                            (side, comp[..., :3].min(axis=(0, 1))))
+
+        # real built asset: yellow flow across the wrist center is unbroken
+        import json
+        meta = json.loads((d / 'meta.json').read_text(encoding='utf-8'))
+        for side in ('left', 'right'):
+            tv = meta['arms'][side]['variants']['type_rig']
+            bx0, by0, bx1, by1 = tv['bbox']
+            im = np.array(Image.open(d / tv['file']).convert('RGBA'))
+            cx = int(round(bx0 + float(tv['wrist_center'])))
+            strip = im[by0 + 286:by0 + 296, cx - 6:cx + 7]
+            self.assertTrue(np.all(strip[..., 3] == 255), side)
+            self.assertTrue(np.all(strip[..., 0] >= 250) and np.all(strip[..., 1] >= 200)
+                            and np.all(strip[..., 2] >= 65),
+                            (side, strip[..., :3].min(axis=(0, 1))))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

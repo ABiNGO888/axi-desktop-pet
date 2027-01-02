@@ -551,7 +551,57 @@ TYPE_RIG = {
     'paw_top_row': 286,     # full paw top (local row); two rows above cut_row
     'underlay_rows': 28,    # continue sleeve row 288 downward behind paw crown
     'axis_rows': (269, 288),  # untouched straight sleeve rows used to fit wrist axis
+    # r53: the user's paw outline is natively a bit heavier than the sleeve
+    # (14 vs 8 src px before boosts; 14 vs 13 after sleeve-only ink boost).
+    # Trim only the INNER (yellow-side) edge of the paw ink by this many scaled
+    # asset px so its visible stroke equals the sleeve without moving the
+    # outer silhouette or deforming any finger.
+    'ink_inner_trim': 1.0,
 }
+
+
+def _tr_trim_ink_inner(paw_prem, d):
+    """Narrow the paw's ink ring from its inner (yellow fill) side only.
+
+    Outer silhouette / alpha is untouched (user art stays the same shape and
+    position); only dark pixels within ``d`` scaled px of the yellow fill are
+    blended back toward the fill colour, thinning the visible black stroke.
+    """
+    if d <= 0.0:
+        return paw_prem
+    a = paw_prem[..., 3] / 255.0
+    rgb = paw_prem[..., :3] / np.maximum(a[..., None], 1e-4)
+    lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ink = (lum < 105.0) & (a > 0.5)
+    # Opaque non-ink pixels are the inner fill (yellow + its 1-2px AA ramp).
+    # Outer edge AA is dark (lum<105) or semi-transparent (a<0.85), so it is
+    # never in this mask: trimming stays strictly on the inner ink boundary.
+    inner = (a > 0.85) & (~ink)
+    if not ink.any() or not inner.any():
+        return paw_prem
+    dist = cv2.distanceTransform((~inner).astype(np.uint8), cv2.DIST_L2, 5)
+    trim = ink & (dist <= float(d))
+    if not trim.any():
+        return paw_prem
+    # Shift the existing inner AA gradient outward by one pixel: every trimmed
+    # ink pixel takes the average colour of its adjacent inner fill pixels, so
+    # the yellow->brown->ink ramp stays monotonic (no bright yellow halo).
+    padded_inner = np.pad(inner, 1, mode='constant', constant_values=False)
+    padded_rgb = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode='constant')
+    acc = np.zeros_like(rgb)
+    cnt = np.zeros(a.shape, dtype=np.float32)
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        nm = padded_inner[1 + dy:1 + dy + a.shape[0], 1 + dx:1 + dx + a.shape[1]]
+        nc = padded_rgb[1 + dy:1 + dy + a.shape[0], 1 + dx:1 + dx + a.shape[1]]
+        acc += nc * nm[..., None]
+        cnt += nm
+    trim = trim & (cnt > 0)
+    if not trim.any():
+        return paw_prem
+    out = paw_prem.copy()
+    new_rgb = acc / np.maximum(cnt[..., None], 1.0)
+    out[..., :3] = np.where(trim[..., None], new_rgb * a[..., None], paw_prem[..., :3])
+    return out.astype(np.float32)
 
 
 def _tr_scale_prem(rgba, scale):
@@ -565,6 +615,11 @@ def _tr_scale_prem(rgba, scale):
     ch = [Image.fromarray(pm[..., i]).resize((W, H), Image.LANCZOS) for i in range(4)]
     r = np.stack([np.array(c) for c in ch], axis=-1)
     r[..., 3] = np.clip(r[..., 3], 0.0, 255.0)
+    # r53: LANCZOS ringing leaves negative / alpha-exceeding premultiplied RGB
+    # in the fully transparent rows around the soft paw top edge; un-premultiplying
+    # it painted a dark olive line across the yellow wrist.  Keep premult RGB
+    # a valid 0..alpha*255 range.
+    r[..., :3] = np.clip(r[..., :3], 0.0, r[..., 3:4])
     return r.astype(np.float32)
 
 
@@ -583,8 +638,12 @@ def _tr_composite(base_rgba, paw_prem, px, py):
     ph, pw = paw_prem.shape[:2]
     reg = out[py:py + ph, px:px + pw]
     pa = paw_prem[..., 3:4] / 255.0
-    reg[..., :3] = paw_prem[..., :3] * pa + reg[..., :3] * (1.0 - pa)
-    reg[..., 3:4] = pa * 255.0 + reg[..., 3:4] * (1.0 - pa)
+    # Premultiplied-alpha "over": paw_prem[..., :3] is ALREADY rgb*alpha
+    # (from _tr_scale_prem), so it must NOT be multiplied by pa a second time
+    # (r53 bug fix: double premultiplication turned the soft yellow crown edge
+    # over the yellow underlay into a dark olive seam band).
+    reg[..., :3] = paw_prem[..., :3] + reg[..., :3] * (1.0 - pa)
+    reg[..., 3:4] = paw_prem[..., 3:4] + reg[..., 3:4] * (1.0 - pa)
     a = out[..., 3:4] / 255.0
     rgb = out[..., :3] / np.maximum(a, 1e-6)
     rgba = np.zeros((H, W, 4), np.uint8)
@@ -621,6 +680,7 @@ def build_type_rig_arms():
         c0 = par['crops'][side]
         sub = np.array(paw_src.crop((c0[0], c0[1], c0[2], c0[3])))
         paw = _tr_scale_prem(sub, S)
+        paw = _tr_trim_ink_inner(paw, float(par.get('ink_inner_trim', 0.0)))
         ph, pw = paw.shape[:2]
         # paw's own bottom silhouette centre for axis alignment
         ys_p = np.where((paw[..., 3] > 128).any(axis=1))[0]
