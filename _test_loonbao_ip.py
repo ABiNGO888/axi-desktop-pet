@@ -1163,14 +1163,15 @@ class LoonbaoTests(unittest.TestCase):
         ② 暈頭抱頭時畫面右邊手臂內側墨線要壓在身體剪影內（腋下不再露背景縫）."""
         from PIL import Image as _Im
         import animation_rig as rig
-        # --- ① mouth_wink_tongue.png = closed-smile arc (mouth_neutral) + big tongue ---
+        # --- ① mouth_wink_tongue.png = closed-smile arc (mouth_neutral) + tongue
+        #     (round 35 shortened the tongue to half & widened the root to the tongue width) ---
         d = ROOT / 'assets/ips/loonbao/expr'
         arr = np.asarray(_Im.open(d / 'mouth_wink_tongue.png').convert('RGBA')).astype(int)
         al = arr[..., 3] > 128
         ys, xs = np.nonzero(al)
-        # big tongue hangs below the smile (tip ~y 1023)
-        self.assertGreaterEqual(int(ys.max()), 1012)
-        self.assertLessEqual(int(ys.max()), 1035)
+        # round 35 short tongue: tip ends ~y 944 (round 33's long tongue hung to y 1024)
+        self.assertGreaterEqual(int(ys.max()), 934)
+        self.assertLessEqual(int(ys.max()), 952)
         # the top is the thin smile arc (~y 844), not a dark lens/open mouth (y<=820)
         self.assertGreaterEqual(int(ys.min()), 838)
         self.assertLessEqual(int(ys.min()), 850)
@@ -1184,9 +1185,10 @@ class LoonbaoTests(unittest.TestCase):
         self.assertLessEqual(int(dark.sum()), 8000)
         self.assertLessEqual(int(dark[800:876].sum()), 3500)
         self.assertLessEqual(int(dark[876:921].sum(axis=1).max()), 60)
-        # big pink tongue kept (r30/r33: ~9000 pink px)
+        # pink tongue kept (round 35 short tongue: ~5100 px; round 33 long tongue was ~9000)
         pink = (arr[..., 0] > 200) & (arr[..., 1] < 170) & (arr[..., 2] < 170) & al
-        self.assertGreater(int(pink.sum()), 8500)
+        self.assertGreater(int(pink.sum()), 4000)
+        self.assertLess(int(pink.sum()), 6000)
 
         # --- ② hold-head arm arc sagitta cap -> right sleeve hugs the torso ---
         self.assertEqual(float(rig.HUG_ARM_STYLE.get('arc_bow_max_src', 0.0)), 56.0)
@@ -1237,6 +1239,100 @@ class LoonbaoTests(unittest.TestCase):
                                                 ('gap at right armpit', dy, y, inner, right_edge[y]))
         # both arms now bow within a few px of each other (was 53 vs 85)
         self.assertLessEqual(abs(max(bows['left']) - max(bows['right'])), 8.0)
+
+    def test_round36_dizzy_right_arm_hugs_cheek_when_leaning(self):
+        """Round 36: 暈頭抱頭＋大傾斜（摸鼠傾 12° ＋ 暈眩 5.5°＝−17.5°）＋最大點頭位移時，
+        畫面右臂內緣必須貼住臉頰、不能露背景縫。
+        根因：`_dizzy_hold_offset_src` 舊公式 R(-ang)·(0,nod)/scale 在軀干座標系又轉了一次；
+        頭部在螢幕上是 R(ang)·(0,nod/s)，掌心卻被送成垂直向上 → 右掌相對頭偏右最多 ~14 源px，
+        臉頰與右臂之間露出背景細縫。修正後掌心位移＝(0, nod/scale)（純軀干垂直），
+        這裡以 684×836 窗（bob 依 scale 放大成 315 默認窗相同的源px 振幅）逐列掃描 alpha，
+        要求臉頰列（源 y 572–760）在右側 src x 690–1260 內只有單一連續前景、沒有任何背景夾縫。"""
+        import math
+        from unittest.mock import patch
+        W, H, CW = 684, 836, 553
+        st = loonbao_ip._assets(W, H, CW)
+        sc, dx, dy = st['scale'], st['dx'], st['dy']
+        st315 = loonbao_ip._assets(315, 386, 255)
+        bob = loonbao_ip._DIZZY_BOB_PX * (sc / st315['scale'])
+        x0 = max(0, int(dx + 690 * sc))
+        x1 = min(W, int(dx + 1260 * sc))
+
+        def render(angle, phase):
+            pet = DummyPet(W, H, CW)
+            pet._loonbao_force_dizzy = True
+            pet._loonbao_force_dizzy_phase = phase
+            pet._loonbao_force_dizzy_raise = 1.0
+            with patch.object(loonbao_ip, '_lean_angle', lambda st_, P: angle), \
+                 patch.object(loonbao_ip, '_DIZZY_BOB_PX', bob):
+                pm = QPixmap(W, H); pm.fill(Qt.transparent)
+                painter = QPainter(pm); render_loonbao(pet, painter); painter.end()
+            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            bpl = img.bytesPerLine()
+            buf = np.frombuffer(img.constBits(), np.uint8, count=bpl * H)
+            return buf.reshape(H, bpl)[:, :W * 4].reshape(H, W, 4).copy()
+
+        for angle in (-17.5, -6.0):
+            for phase in (-math.pi / 2, math.pi / 2, math.pi):
+                a = render(angle, phase)
+                solid = a[..., 3] > 40
+                for sy in range(572, 761, 2):
+                    py = int(round(dy + sy * sc))
+                    if py < 0 or py >= H:
+                        continue
+                    xs = np.nonzero(solid[py, x0:x1])[0]
+                    if len(xs) == 0:
+                        continue
+                    runs = []
+                    s = prev = xs[0]
+                    for x in xs[1:]:
+                        if x - prev > 1:
+                            runs.append((s, prev)); s = x
+                        prev = x
+                    runs.append((s, prev))
+                    gaps = [runs[i + 1][0] - runs[i][1] - 1 for i in range(len(runs) - 1)]
+                    self.assertFalse(any(g >= 1 for g in gaps),
+                                     ('right cheek/arm gap', angle, phase, sy, gaps))
+
+    def test_round35_wink_tongue_short_and_root_as_wide_as_tongue(self):
+        """Round 35: 主吐舌 mouth_wink_tongue.png（wink/curious 共用）——用戶「舌頭收回去些，長度少一半」
+        後再要求「這個表情舌根要寬一些，和舌頭一樣寬」：閉嘴微笑弧線（mouth_neutral）保持不變；
+        舌頭自弧線下伸出的可見長度只剩一半（~76px，舌尖底 y≈944）；舌根列與舌身列同寬（直邊、
+        不呈上窄下寬梯形）。"""
+        from PIL import Image as _Im
+        d = ROOT / 'assets/ips/loonbao/expr'
+        arr = np.asarray(_Im.open(d / 'mouth_wink_tongue.png').convert('RGBA')).astype(int)
+        al = arr[..., 3] > 128
+        ys, xs = np.nonzero(al)
+        # short tongue: same tip height as round 35 squash (old round-33 tongue hung to y 1024)
+        self.assertGreaterEqual(int(ys.max()), 936)
+        self.assertLessEqual(int(ys.max()), 950)
+        # visible length below the smile arc centre (~y 868) is about half of the old ~156 px
+        self.assertLessEqual(int(ys.max()) - 868, 80)
+        # root row (right under the arc) and the straight tongue body share one width
+        # (old r33 flare: root 40 px wide vs body 52 px -> trapezoid; round 35: both ~52+2*ink)
+        w_root = int(al[872].sum())
+        body = [int(al[y].sum()) for y in range(882, 921)]
+        self.assertGreaterEqual(w_root, 95)
+        self.assertLessEqual(max(body) - min(body), 2)
+        self.assertLessEqual(abs(w_root - max(body)), 4)
+        # straight vertical sides: root & body cover the same x extent (704..806)
+        for y in (872, 885, 900, 915):
+            r = np.nonzero(al[y])[0]
+            self.assertGreaterEqual(int(r.min()), 698)
+            self.assertLessEqual(int(r.max()), 812)
+            self.assertLessEqual(int(r.max()) - int(r.min()) + 1, 108)
+        # closed smile arc kept: every opaque mouth_neutral pixel is still opaque here
+        # (the arc stays on top; the tongue only hangs below it)
+        neutral = np.asarray(_Im.open(d / 'mouth_neutral.png').convert('RGBA')).astype(int)
+        arc = neutral[..., 3] > 128
+        self.assertEqual(int((arc & ~al).sum()), 0)
+        # no dark mouth cavity / lens above the arc zone (round 35 dark ink only ~4300 px total)
+        dark = (arr[..., 0] < 70) & (arr[..., 1] < 60) & (arr[..., 2] < 50) & al
+        self.assertLessEqual(int(dark.sum()), 5000)
+        self.assertLessEqual(int(dark[876:921].sum(axis=1).max()), 40)
+
+
 
 
 if __name__ == '__main__':

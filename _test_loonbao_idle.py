@@ -626,10 +626,12 @@ class IdleSceneTests(unittest.TestCase):
         """Round 13: two-anchor skeleton — shoulder/armpit welded to torso, paw welded to head.
 
         Body warp (``_warp_body_image``) nods ONLY the head (src rows <= 780:
-        head_sides + hold target) down by ``nod_px`` window px after the waist
-        rotation; the shoulders (y 946) do not move. So the dizzy arms must be
-        painted in the torso frame (nod=0) with the hold target shifted by
-        R(-ang)*(0, nod) in src px — never translate the whole arm layer.
+        head_sides + hold target) by ``nod_px`` (torso-frame / src y axis)
+        after the waist rotation; the shoulders (y 946) do not move. So the
+        dizzy arms must be painted in the torso frame (nod=0) with the hold
+        target shifted by (0, nod/scale) in src px — never translate the whole
+        arm layer, and (round 36) never rotate the offset again by -ang: the
+        painter's own waist rotation already carries it on screen.
         """
         from unittest.mock import patch
         import animation_rig as rig
@@ -668,9 +670,9 @@ class IdleSceneTests(unittest.TestCase):
             self.assertEqual(len(applied), 1)
             self.assertAlmostEqual(applied[0][0], ang, places=6)
             self.assertEqual(applied[0][1], 0.0)
-            # 2) per-frame hold offset in torso-frame src px = R(-ang)*(0, nod) / scale.
-            a_rad = math.radians(ang)
-            exp_off = np.array([nod * math.sin(a_rad) / scale, nod * math.cos(a_rad) / scale], dtype=float)
+            # 2) per-frame hold offset in torso-frame src px = (0, nod / scale)
+            #    (round 36: no extra R(-ang) — see _dizzy_hold_offset_src docstring).
+            exp_off = np.array([0.0, nod / scale], dtype=float)
             for side, S, K, b in seen:
                 sh = meta['skeleton']['arms'][side]['shoulder']
                 hs = meta['skeleton']['head_sides'][side]
@@ -689,11 +691,17 @@ class IdleSceneTests(unittest.TestCase):
                 self.assertLess(float(b['kappa_max']), 1.0 / 40.0)
                 self.assertAlmostEqual(float(b['hand_scale_effective']),
                                        float(rig.HUG_ARM_STYLE['hand_scale']), places=6)
-            # 3) the offset is expressed in the torso frame: at ang=0 it is pure vertical nod/scale.
-            if abs(ang) < 1e-9 and abs(nod) > 1e-6:
+            # 3) the offset is expressed in the torso frame: pure vertical nod/scale at ANY ang.
+            if abs(nod) > 1e-6:
                 self.assertAlmostEqual(exp_off[0], 0.0, places=9)
                 self.assertLess(exp_off[1], 0.0)   # nod<0 (head bobs up) -> paw target moves up (src y decreases)
                 self.assertAlmostEqual(exp_off[1] * scale, nod, places=6)
+        # Round 36: big sway/lean (-17.5° = mouse lean 12° + dizzy sway 5.5°) must NOT
+        # rotate the offset sideways (the old R(-ang) pushed the right paw ~14 src px
+        # out, opening a background sliver between the right arm and the cheek).
+        off = loonbao_ip._dizzy_hold_offset_src(st, -17.5, -nod_max)
+        self.assertAlmostEqual(off[0], 0.0, places=9)
+        self.assertAlmostEqual(off[1], -nod_max / scale, places=9)
 
     def test_dizzy_holds_both_head_sides_and_sways_with_body(self):
         st = loonbao_ip._assets(315, 386, 255)

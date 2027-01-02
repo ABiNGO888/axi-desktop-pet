@@ -3081,25 +3081,31 @@ def _dizzy_arm_keyframe(side, t, tail=_DIZZY_PALM_TAIL,
 
 
 def _dizzy_hold_offset_src(st: dict, ang: float, nod: float):
-    """Round 13: head-bone nod translation expressed in the torso-frame source px.
+    """Head-bone nod translation expressed in the torso-frame source px.
 
     Body warp (``_warp_body_image``) moves the rigid head — rows above
-    ``_DOZE_NOD_RIGID_SRC_Y`` (round 23: 1016, the whole head incl. cheeks and
-    chin; it was 780 before), which contains ``head_sides`` and the hold
-    target — straight down by ``nod`` *window* px AFTER the rigid waist rotation,
-    while the shoulders (hug root src y ~1020+, at/below the blend band
-    1016 -> 1060) do NOT nod. ``_draw_dizzy_arms`` paints in the torso frame
-    (waist rotation, no nod) so the sleeve root stays welded to the
-    shoulder/armpit on the body; to make the palm ride the head instead, its
-    target is pre-shifted by ``R(-ang)·(0, nod)`` mapped back to source px.
-    Only the paw end moves.
+    ``_DIZZY_NOD_RIGID_SRC_Y`` (780, top of the head incl. ``head_sides``) —
+    by ``nod`` *window* px along the SOURCE (torso-frame) y axis: in
+    ``_body_warp_map`` the nod is subtracted from ``py`` AFTER the waist
+    rotation has been undone, so in the torso frame the head displacement is
+    simply ``(0, nod / scale)`` src px, and it is the painter's waist rotation
+    that turns it into the on-screen direction.
+    ``_draw_dizzy_arms`` paints in the torso frame (waist rotation, no nod)
+    so the sleeve root stays welded to the shoulder/armpit on the body; to
+    make the palm ride the head instead, its target is pre-shifted by that
+    torso-frame displacement. Only the paw end moves.
+
+    Round 36: the old formula ``R(-ang)·(0, nod)/scale`` rotated the offset a
+    second time. When the pet also leaned (mouse lean 12° + dizzy sway 5.5°
+    = ±17.5°), the head really moved R(ang)·(0, nod) on screen while the paw
+    was sent straight up — up to ~14 src px off; the RIGHT paw ended up too
+    far right, leaving a background sliver between the right arm and the
+    cheek. ``ang`` is kept in the signature for callers/tests.
     """
     s = float(st['scale'])
     if abs(float(nod)) <= 1e-4:
         return (0.0, 0.0)
-    a = math.radians(float(ang))
-    n = float(nod)
-    return (n * math.sin(a) / s, n * math.cos(a) / s)
+    return (0.0, float(nod) / s)
 
 
 def _draw_dizzy_arms(p: QPainter, st: dict, alpha: float, P: dict) -> None:
