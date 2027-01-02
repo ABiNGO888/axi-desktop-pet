@@ -563,8 +563,9 @@ class ExpressionDirectorTests(unittest.TestCase):
         p = base_pet(now, loonbao_expr='yummy')
         ex = resolve(p, now + 0.2)
         self.assertEqual((ex['eyes'], ex['mouth']), ('eyes_happy', 'mouth_yummy_tongue'))
-        # 2) 舌頭從嘴巴右下角伸出往下：所有粉色舌肉都在臉部中線右側、弧線右端之外，
-        #    最低點低於嘴角，且嘴巴上緣仍是完整未動的閉嘴微笑弧線。
+        # 2) 舌頭從嘴巴右下角伸出往下：只露出半圓多一點的小圓舌（R=36、直徑 72），
+        #    舌根不變窄（最寬處＝直徑＝2R，半寬＝半徑 R），
+        #    所有粉色舌肉都在臉部中線右側，且嘴巴上緣仍是完整未動的閉嘴微笑弧線。
         expr = ROOT / 'assets' / 'ips' / 'loonbao' / 'expr'
         from PIL import Image
         im = np.asarray(Image.open(expr / 'mouth_yummy_tongue.png').convert('RGBA')).astype(int)
@@ -572,15 +573,26 @@ class ExpressionDirectorTests(unittest.TestCase):
         al = im[..., 3] > 128
         ys, xs = np.nonzero(al)
         self.assertEqual(xs.min(), 667)                 # 微笑弧線左端原封不動
-        self.assertGreaterEqual(xs.max(), 890)          # 舌頭伸到弧線右端(844)之外
-        self.assertGreaterEqual(ys.max(), 940)          # 舌頭垂到嘴角下方
+        self.assertGreaterEqual(xs.max(), 846)          # 舌頭伸到弧線右端(844)之外
+        self.assertLessEqual(xs.max(), 860)
+        self.assertGreaterEqual(ys.max(), 895)          # 舌頭垂到嘴角下方
+        self.assertLessEqual(ys.max(), 912)
         pink = (im[..., 0] > 200) & (im[..., 1] < 170) & (im[..., 2] < 170) & al
         py, px = np.nonzero(pink)
-        self.assertGreater(int(pink.sum()), 3500)
-        self.assertEqual(int(pink[:, :800].sum()), 0)   # 中線左邊沒有舌肉（不是正中央吐舌）
-        self.assertGreater(px.max(), 885)
-        self.assertGreater(py.max(), 935)
-        self.assertLessEqual(py.min(), 880)             # 舌根接在嘴角下方
+        self.assertGreater(int(pink.sum()), 900)        # 小舌頭：比 v2.6.44 的 4350 小很多
+        self.assertLess(int(pink.sum()), 2500)
+        self.assertEqual(int(pink[:, :760].sum()), 0)   # 中線左邊沒有舌肉（不是正中央吐舌）
+        self.assertGreater(px.min(), 780)
+        self.assertGreater(px.max(), 830)
+        self.assertGreater(py.max(), 885)
+        self.assertLessEqual(py.min(), 870)             # 舌根接在嘴角下方
+        # 舌根沒有變小：舌頭上段最寬的列 = 直徑（約 2R = 72），不是上窄下寬的水滴。
+        widest = max(int(row.sum()) for row in pink[860:882])
+        height = int(py.max() - py.min() + 1)
+        self.assertGreaterEqual(widest, 46)             # 粉紅直徑 2*(R-THICK)=50
+        self.assertLessEqual(widest, 54)
+        self.assertGreaterEqual(height, 30)             # 露出高度 ≥ 半個粉紅半圓（25）→ 半圓多一些
+        self.assertLessEqual(height, 44)                # 但仍是「小」舌頭，不是長舌
         # 弧線像素原樣壓在最上層（閉嘴微笑沒被舌頭切斷）。
         strong = smile[..., 3] == 255
         self.assertTrue(np.array_equal(im[strong], smile[strong]))
