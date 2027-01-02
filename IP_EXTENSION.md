@@ -100,3 +100,9 @@
 - 做法：`_build_loonbao_idle_assets.py` → `build_type_rig_arms()`：`TYPE_RIG={source_file:"type_paw_source.png", crops:{left:(36,73,61,89), right:(121,63,145,79)}, scale:6.8, cut_row:288, overlap:28, keep_rows:286}`；premultiplied-alpha LANCZOS 放大（左 170×109、右 163×109），rows≤286 保留原臂、rows≥289 清空、rows≥287 alpha-over 使用者掌；掌底指尖對齊手腕軸；局部畫布左臂加寬到 200px。
 - 量測：bbox 左 `[539,935,739,1304]`／右 `[822,935,1002,1304]`、wrist_row 283、wrist_center 103.92／75.17、tip_src `[643,1303]`／`[897,1303]`；`wrist_band_deg` +18.47°／−17.73°（同原 type）、`wrist_band_half_src` 51.57／51.54、`paw_tip` 對 `pivot` 誤差 0.08／0.17px、`wrist_axis_off_deg` 18.42°／−17.62°（=band_deg，手掌直立不旋轉）。
 - 測試：`_test_loonbao_ip.py` 28 OK（round49 的輪廓／腕部黑線／掌寬測試仍通過；round46/49 軸偏斷言與 round40 錐形寬度斷言依 r50 校正）。
+
+## 龍寶按鍵手掌與手指放大（v2.6.60，2027-01-02）
+- 依據：使用者反饋「手掌與手指放大些，不要扭曲，你在調整一次」（附實際桌寵截圖）。仍直接使用 `手指.png` 的兩隻手繪掌像素（`type_paw_source.png`），不重畫任何手指。
+- 做法：`TYPE_RIG`: `scale 6.8 → 9.5`（左 25×16→238×152、右 24×16→228×152）、`overlap 28 → 31`、`cut_row 288`、`keep_rows 286` 不變；premultiplied-alpha LANCZOS 放大、掌底指尖對齊原手腕軸；`build_type_rig_arms()` 加入 `offx/offy` 負偏移畫布（右掌 `px<0` 外擴到原 bbox 左側仍完整保留），rows≤286 原臂像素不變。
+- 量測：bbox 左 `[539,935,777,1344]`（238×409）／右 `[791,935,1019,1344]`（228×409）；wrist_row 283、wrist_center 103.92／106.17、tip_src `[643,1343]`／`[896.5,1343]`；paw_tip 對 pivot dx 0.08／0.67px；wrist_band_deg +18.47°／−17.73°、wrist_axis_off_deg 18.44°／−17.43°。
+- 測試：`_test_loonbao_ip.py` 28 OK（掌尺寸上限更新為寬≤270、高≤430、掌底寬 >190、tip/pivot 容差 1px）；action parity PASS、史太龍 7 OK；ZIP check_package Failures: 0。

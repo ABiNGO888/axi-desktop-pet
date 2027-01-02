@@ -1877,7 +1877,7 @@ class LoonbaoTests(unittest.TestCase):
             # r50: the pasted user paw is upright (tip directly under the wrist
             # pivot) instead of being tilted along the slanted sleeve band, so
             # wrist_axis_off_deg == wrist_band_deg by design (sprite_deg == -base_deg).
-            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 0.6, side)
+            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 1.0, side)
             self.assertAlmostEqual(float(tpl[side].wrist_axis_off_deg), float(tpl[side].wrist_band_deg), delta=0.5, msg=side)
             self.assertLess(abs(float(tpl[side].wrist_band_half_src) - 51.2), 1.5, side)
         import animation_rig as rig
@@ -2047,12 +2047,12 @@ class LoonbaoTests(unittest.TestCase):
         for side in ('left', 'right'):
             tv = meta['arms'][side]['variants']['type_rig']
             bx0, by0, bx1, by1 = tv['bbox']
-            self.assertLessEqual(bx1 - bx0, 215, (side, 'paw must stay compact like 圖1/圖3'))
-            self.assertLessEqual(by1 - by0, 402, side)
+            self.assertLessEqual(bx1 - bx0, 270, (side, 'r51 enlarged paw: still compact, no giant redraw'))
+            self.assertLessEqual(by1 - by0, 430, side)
             # r50 keeps the wrist geometry of the original type arm exactly
             # (band tilt unchanged); the user's paw is pasted upright in the
             # sleeve axis, so axis_off == band_deg and the tip sits under the pivot.
-            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 0.6, side)
+            self.assertLess(abs(float(tpl[side].paw_tip[0]) - float(tpl[side].paw_pivot[0])), 1.0, side)
             self.assertAlmostEqual(float(tpl[side].wrist_axis_off_deg), float(tpl[side].wrist_band_deg), delta=0.5, msg=side)
             # silhouette at the wrist seam matches the original arm art (`type`)
             # within 1px on every band row: no step between arm and palm.
@@ -2079,7 +2079,7 @@ class LoonbaoTests(unittest.TestCase):
             # 3 fingers + thumb fan out below the wrist band.
             paw_a = new[by0 + wr + 10:by1, :, 3] > 128
             paw_w = int(np.where(paw_a.any(axis=0))[0].max() - np.where(paw_a.any(axis=0))[0].min() + 1)
-            self.assertGreater(paw_w, 145, (side, paw_w))
+            self.assertGreater(paw_w, 190, (side, paw_w))
 
 
 if __name__ == '__main__':
