@@ -424,6 +424,22 @@
             657.0,
             1332.07
           ]
+        },
+        "hug_rig": {
+          "file": "arm_left_hug_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            539,
+            935,
+            713,
+            1322
+          ],
+          "wrist_row": 283,
+          "wrist_center": 104.11,
+          "tip_src": [
+            657.0,
+            1320.5
+          ]
         }
       },
       "hand": {
@@ -508,6 +524,22 @@
           "tip_src": [
             883.0,
             1332.07
+          ]
+        },
+        "hug_rig": {
+          "file": "arm_right_hug_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            828,
+            935,
+            1002,
+            1322
+          ],
+          "wrist_row": 283,
+          "wrist_center": 68.89,
+          "tip_src": [
+            883.0,
+            1320.5
           ]
         }
       },

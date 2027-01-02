@@ -1344,18 +1344,30 @@ _HUG_ARM_TEMPLATES = None
 
 
 def _hug_arm_templates(meta: dict) -> dict:
-    """Curved hold-head templates: original type paw at 0.80 (same as mouse hand), shared style."""
+    """Curved hold-head templates: hand-drawn ``hug_rig`` paw at 0.80, shared style.
+
+    Round 37 (兩隻手掌的拇指變形、線條順一下): the hold-head arm now uses its OWN
+    hand-drawn hug paw (meta variant ``hug_rig``, baked by
+    ``_build_loonbao_idle_assets.build_hug_rig_arms``): chubby palm, three short
+    fingers fanning toward the head and a clean rounded thumb lobe on the face
+    side — one continuous ink outline, no tucked-thumb curl stroke / no squashed
+    wedge, wrist band identical to the reference sleeve cut. Falls back to the
+    shared ``type`` sleeve for old meta files that do not ship the variant yet.
+    """
     global _HUG_ARM_TEMPLATES
     if _HUG_ARM_TEMPLATES is None:
         out = {}
         for side in ('left', 'right'):
-            tv = meta['arms'][side]['variants']['type']
+            variants = meta['arms'][side]['variants']
+            tv = variants.get('hug_rig') or variants['type']
             full = Image.open(_IP_DIR / tv['file']).convert('RGBA')
             bx0, by0, bx1, by1 = tv['bbox']
             arr = np.array(full.crop((bx0, by0, bx1, by1)).convert('RGBA'))
+            tip = tv.get('tip_src')
+            tip_xy = (float(tip[0]) - bx0, float(tip[1]) - by0) if tip else None
             out[side] = rig.BoneArmTemplate(
                 arr, int(tv['wrist_row']), float(tv['wrist_center']),
-                style=rig.HUG_ARM_STYLE)
+                style=rig.HUG_ARM_STYLE, tip_xy=tip_xy)
         _HUG_ARM_TEMPLATES = out
     return _HUG_ARM_TEMPLATES
 

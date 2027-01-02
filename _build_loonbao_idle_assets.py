@@ -504,6 +504,149 @@ def build_mouse_rig_arms():
 
 
 # ---------------------------------------------------------------------------
+# round 37: hold-head / dizzy hug paw (抱頭手掌) baked onto the reference sleeve
+# ---------------------------------------------------------------------------
+# User's brief: "兩隻手掌的拇指的地方好像變形了，你把它順一下線條". The shared
+# ``type`` paw carries a tucked thumb (a nub + an interior curl stroke on the
+# wrist side). Rotated ~204 deg into the hold-head pose that curl turns into a
+# hook-shaped blob and the nub reads as a squashed dark wedge — both hands.
+# The hug arm now gets its OWN hand-drawn paw (same toolkit as the round-18
+# grip paw): chubby palm, three short fingers fanning toward the head, and a
+# clean rounded thumb lobe on the face side (one continuous ink outline, no
+# inner curl stroke), wrist band drawn identical to the sleeve cut rows.
+#
+# Frame: local (u, v) attached to the wrist band of the LEFT reference sleeve
+# (+v away from the wrist along the band axis, +u across the band toward the
+# outer side in the hold-head render; -u = face side, where the thumb sits).
+# The right arm art is the mirror image (mirror_rgba), so both arms end up
+# exactly symmetric in the hug pose.
+HUG_INK_R = 8.2
+HUG_PAW = {
+    # flare: wrist band half-width -> palm half-width
+    'flare_v0': 15.0, 'flare_v1': 40.0, 'flare_start': 8.0,
+    'r_wrist': 41.55, 'r_palm': 50.0,
+    'palm_u': 0.0, 'palm_v': 41.0, 'palm_rv': 18.5,
+    # three short chubby fingers, tips leaning toward the head (-u)
+    'fingers': [
+        ((28.0, 38.0), (19.0, 72.0), 15.5, 14.5),     # outer (+u) finger
+        ((0.0, 40.0), (-11.0, 80.0), 16.0, 15.0),     # middle (longest, = paw_tip)
+        ((-24.0, 38.0), (-32.0, 68.0), 15.0, 14.0),   # face-side finger
+    ],
+    # thumb: clear chubby lobe on the face side (-u), part of the same mask
+    # (union silhouette -> the ink outline flows around it continuously)
+    'th_root': -40.0, 'th_v': 32.0, 'th_tip_u': -68.0, 'th_tip_v': 46.0,
+    'th_r0': 15.5, 'th_r1': 15.0,
+}
+
+
+def _hug_build_paw_local(paw, band_poly, g):
+    """Draw the hug paw in the local (u, v) grid -> premultiplied float RGBA clip."""
+    fm = g.new()
+    cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
+    v0, v1 = paw['flare_v0'], paw['flare_v1']
+    r_w, r_p = paw['r_wrist'], paw['r_palm']
+    cu_p = paw['palm_u']
+    vs = np.linspace(paw['flare_start'], v1, 49)
+    tt = np.clip((vs - v0) / max(1e-6, v1 - v0), 0.0, 1.0)
+    tt = tt * tt * (3.0 - 2.0 * tt)
+    rr = r_w + (r_p - r_w) * tt
+    cc = cu_p * tt
+    g.profile(fm, vs, cc - rr, cc + rr)
+    g.ell(fm, cu_p, paw['palm_v'], r_p, paw['palm_rv'])
+    g.cap(fm, (paw['th_root'], paw['th_v']), (paw['th_tip_u'], paw['th_tip_v']),
+          paw['th_r0'], paw['th_r1'])
+    for (b, t, r0, r1) in paw['fingers']:
+        g.cap(fm, b, t, r0, r1)
+    # ink rim per grid row: sleeve-band ink on the cut rows ramping to the
+    # paw stroke below the wrist (same rim model as the grip paw).
+    vv = g.v0 + (np.arange(g.h, dtype=np.float64) + 0.5) / g.ss
+    t = np.clip((vv - MR_RIM_V0) / max(1e-6, MR_RIM_V1 - MR_RIM_V0), 0.0, 1.0)
+    t = t * t * (3.0 - 2.0 * t)
+    ink_rows = (MR_BAND_INK + (HUG_INK_R - MR_BAND_INK) * t) * g.ss
+    return _mr_cell_rgba(fm, MR_SS, HUG_INK_R, MR_FILL, MR_INK, ink_r_rows=ink_rows)
+
+
+def _canvas_tip(canvas):
+    """Bottom-most fingertip contact point of a baked arm canvas (canvas px)."""
+    a = np.asarray(canvas)[..., 3]
+    ys, xs = np.where(a > 128)
+    ymax = int(ys.max())
+    sel = ys >= ymax - 3
+    return float(xs[sel].mean()), float(ymax) + 0.5
+
+
+def build_hug_rig_arms():
+    """Round 37: bake the drawn hug paw onto the reference sleeve -> arm_{side}_hug_rig.png."""
+    import json
+    meta_path = IP / 'meta.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    tv_l = meta['arms']['left']['variants']['type']
+    bx0, by0, bx1, by1 = tv_l['bbox']
+    wr, wc = int(tv_l['wrist_row']), float(tv_l['wrist_center'])
+    hy0 = wr - 14
+    full = np.array(Image.open(IP / tv_l['file']).convert('RGBA'))
+    arr = full[by0:by1, bx0:bx1].copy()
+    al = arr[..., 3]
+    rows = np.arange(hy0, wr, dtype=np.float64)
+    cents = [(np.where(al[r] > 128)[0].min() + np.where(al[r] > 128)[0].max()) * 0.5 for r in range(hy0, wr)]
+    slope = float(np.polyfit(rows, np.asarray(cents), 1)[0])
+    band_poly = _mr_collar_poly(al, wc, wr, slope, MR_CUT_ROW)
+    (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
+
+    g = _MrGrid(*MR_GRID)
+    local = _hug_build_paw_local(HUG_PAW, band_poly, g)
+
+    fwd = np.array([[eu_x / g.ss, ev_x / g.ss, wc + eu_x * g.u0 + ev_x * g.v0],
+                    [eu_y / g.ss, ev_y / g.ss, wr + eu_y * g.u0 + ev_y * g.v0],
+                    [0.0, 0.0, 1.0]], dtype=np.float64)
+    inv = np.linalg.inv(fwd)[:2].astype(np.float64)
+    arm = arr.astype(np.float32) / 255.0
+    arm[..., :3] *= arm[..., 3:4]
+    h0, w0 = arm.shape[:2]
+    h_new = max(h0, wr + int(140 * ev_y) + 8)
+    w_new = w0 + 60                                     # thumb side room past the old paw bbox
+    pad = np.zeros((h_new, w_new, 4), dtype=np.float32)
+    pad[:h0, :w0] = arm
+    arm = pad
+    warped = cv2.warpAffine(local, inv, (w_new, h_new), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    arm[hy0:] = warped[hy0:]                            # replace the old type paw below the seam
+    out = np.clip(np.rint(arm * 255.0), 0, 255)
+    alpha = out[..., 3:4] / 255.0
+    rgba = np.zeros_like(out, dtype=np.uint8)
+    nz = alpha[..., 0] > 0
+    rgba[..., :3][nz] = np.clip(np.rint(out[..., :3][nz] / alpha[nz]), 0, 255).astype(np.uint8)
+    rgba[..., 3] = out[..., 3]
+    canvas = Image.new('RGBA', (C, C), (0, 0, 0, 0))
+    canvas.paste(Image.fromarray(rgba, 'RGBA'), (bx0, by0))
+    canvas.save(IP / 'arm_left_hug_rig.png')
+    canvas_r = mirror_rgba(canvas)
+    canvas_r.save(IP / 'arm_right_hug_rig.png')
+
+    for side, cv in (('left', canvas), ('right', canvas_r)):
+        im = np.array(cv)
+        ys, xs = np.where(im[..., 3] > 8)
+        sbx0, sby0, sbx1, sby1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        swr = int(by0 + wr - sby0)
+        wc_rows = []
+        for ry in range(max(0, swr - 6), min(sby1 - sby0, swr + 3)):
+            nzr = np.where(im[sby0 + ry, :, 3] > 60)[0]
+            if len(nzr):
+                wc_rows.append((float(nzr.min()) + float(nzr.max())) * 0.5 - sbx0)
+        swc = float(np.mean(wc_rows)) if wc_rows else (sbx1 - sbx0) * 0.5
+        tx, ty = _canvas_tip(cv)
+        meta['arms'][side]['variants']['hug_rig'] = {
+            'file': f'arm_{side}_hug_rig.png',
+            'extend_src': 80,
+            'bbox': [sbx0, sby0, sbx1, sby1],
+            'wrist_row': swr,
+            'wrist_center': round(swc, 2),
+            'tip_src': [round(tx, 2), round(ty, 2)],
+        }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+# ---------------------------------------------------------------------------
 # folded arms / hugging chest pose
 # ---------------------------------------------------------------------------
 def _catmull(points, radii, steps=56):
@@ -857,6 +1000,7 @@ def main():
     EXPR.mkdir(parents=True, exist_ok=True)
     build_type_arms()
     build_mouse_rig_arms()
+    build_hug_rig_arms()
     build_crossed_arms()
     build_mouth_whistle()
     build_idea_bulb()

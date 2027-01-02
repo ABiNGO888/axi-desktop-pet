@@ -204,9 +204,12 @@ class IdleLogicTests(unittest.TestCase):
             self.assertLessEqual(sh[1], 990)
         self.assertEqual(meta['skeleton']['arms']['left']['shoulder'], [591, 970])
         self.assertEqual(meta['skeleton']['arms']['right']['shoulder'], [948, 970])
-        # Round 16 hold-head anchor stays at y 996: canonical 970 + hug drop 26.
+        # Round 16 hold-head anchor: canonical 970 + hug drop 26 = 996 on the left;
+        # Round 37 raises ONLY the on-screen right shoulder 8 src px (drop 18 -> 988,
+        # style override ``hug_style_by_side['right']``) so the right hold-head
+        # sleeve overlaps the cheek exactly like the left arm.
         self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'left', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
-        self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'right', loonbao_ip.rig.HUG_ARM_STYLE)[1], 996.0)
+        self.assertEqual(loonbao_ip.rig.hug_shoulder(meta, 'right', loonbao_ip.rig.HUG_ARM_STYLE)[1], 988.0)
 
     def test_assets_exist_with_three_finger_hand_and_thumb(self):
         base = ROOT / 'assets/ips/loonbao'
@@ -590,8 +593,9 @@ class IdleSceneTests(unittest.TestCase):
             self.assertIn('drawImage', code_only)  # blitted straight onto the top layer
             for side, S, K, b in seen:
                 sh = meta['skeleton']['arms'][side]['shoulder']
-                # Round 14: fixed hug anchor = canonical shoulder dropped by the style drop.
-                drop = float(rig.HUG_ARM_STYLE['hug_anchor_drop_src'])
+                # Round 14: fixed hug anchor = canonical shoulder dropped by the style drop
+                # (Round 37: per-side merged style — right shoulder sits 8 src px higher).
+                drop = float(rig.hug_side_style(rig.HUG_ARM_STYLE, side)['hug_anchor_drop_src'])
                 self.assertAlmostEqual(S[0], float(sh[0]), places=5)
                 self.assertAlmostEqual(S[1], float(sh[1]) + drop, places=5)
                 self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
@@ -608,8 +612,10 @@ class IdleSceneTests(unittest.TestCase):
                     hs = meta['skeleton']['head_sides'][side]
                     sgn = -1.0 if side == 'left' else 1.0
                     # Round 12: hold tip reaches slightly longer/higher than raw head_sides.
-                    self.assertAlmostEqual(K[0], float(hs[0]) + sgn * rig.HUG_ARM_STYLE['hug_reach_out_src'], places=4)
-                    self.assertAlmostEqual(K[1], float(hs[1]) - rig.HUG_ARM_STYLE['hug_reach_up_src'], places=4)
+                    # (Round 37: per-side style overrides — right paw reaches 18 src px inward.)
+                    sst = rig.hug_side_style(rig.HUG_ARM_STYLE, side)
+                    self.assertAlmostEqual(K[0], float(hs[0]) + sgn * sst['hug_reach_out_src'], places=4)
+                    self.assertAlmostEqual(K[1], float(hs[1]) - sst['hug_reach_up_src'], places=4)
             for S_r, kw in reveal_calls:
                 self.assertEqual(kw.get('pad_px'), loonbao_ip._ARM_ROOT_PAD_PX)
                 self.assertEqual(kw.get('fade_px'), loonbao_ip._ARM_ROOT_FADE_PX)
@@ -677,14 +683,16 @@ class IdleSceneTests(unittest.TestCase):
                 sh = meta['skeleton']['arms'][side]['shoulder']
                 hs = meta['skeleton']['head_sides'][side]
                 # Round 14: fixed hug anchor (canonical shoulder + style drop) NEVER moves with the nod.
-                drop = float(rig.HUG_ARM_STYLE['hug_anchor_drop_src'])
+                # (Round 37: per-side style override — right shoulder raised 8 src px.)
+                sst = rig.hug_side_style(rig.HUG_ARM_STYLE, side)
+                drop = float(sst['hug_anchor_drop_src'])
                 self.assertAlmostEqual(S[0], float(sh[0]), places=5)
                 self.assertAlmostEqual(S[1], float(sh[1]) + drop, places=5)
                 self.assertAlmostEqual(float(b['S'][0]), float(sh[0]), places=4)
                 self.assertAlmostEqual(float(b['S'][1]), float(sh[1]) + drop, places=4)
                 # Paw target = hold target + head-nod offset; the rigid paw tip lands on it.
-                expK = np.array([float(hs[0]) + sgn[side] * rig.HUG_ARM_STYLE['hug_reach_out_src'],
-                                 float(hs[1]) - rig.HUG_ARM_STYLE['hug_reach_up_src']], dtype=float) + exp_off
+                expK = np.array([float(hs[0]) + sgn[side] * sst['hug_reach_out_src'],
+                                 float(hs[1]) - sst['hug_reach_up_src']], dtype=float) + exp_off
                 self.assertLess(float(np.hypot(K[0] - expK[0], K[1] - expK[1])), 1e-3, (side, K, expK))
                 self.assertLess(math.hypot(b['tip_actual'][0] - expK[0], b['tip_actual'][1] - expK[1]), 0.05)
                 # Still a single smooth C1 arc, rigid paw 0.80, when the target moves under the nod.

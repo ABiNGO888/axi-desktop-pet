@@ -105,7 +105,15 @@ for side in ('left', 'right'):
     tv = meta_lb['arms'][side]['variants']['type']
     arr = np.array(Image.open(loon_dir / tv['file']).convert('RGBA').crop(tuple(tv['bbox'])))
     tpl_type[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']))
-    tpl_hug[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']), style=rig.HUG_ARM_STYLE)
+    # Round 37: the hold-head arm uses its own hand-drawn hug paw (`hug_rig`
+    # variant, explicit tip_src) — same fallback rule as loonbao_ip._hug_arm_templates.
+    hv = meta_lb['arms'][side]['variants'].get('hug_rig') or tv
+    hbx0, hby0, hbx1, hby1 = hv['bbox']
+    harr = np.array(Image.open(loon_dir / hv['file']).convert('RGBA').crop((hbx0, hby0, hbx1, hby1)))
+    htip = hv.get('tip_src')
+    tpl_hug[side] = rig.BoneArmTemplate(
+        harr, int(hv['wrist_row']), float(hv['wrist_center']), style=rig.HUG_ARM_STYLE,
+        tip_xy=(float(htip[0]) - hbx0, float(htip[1]) - hby0) if htip else None)
 
 # Typing: every representative key, fixed S, rigid hand scale 0.88, exact fingertip contact, C1 smooth.
 keys_probe = {
@@ -127,7 +135,8 @@ print('PASS straight typing BoneArmTemplate: fixed S, hand_scale=0.88 constant, 
 
 # Hug: sweep t in [0,1] from rest_tip to head_sides, shoulder fixed, paw scale 0.80 constant, smooth curve.
 for side in ('left', 'right'):
-    S0 = np.asarray(r.skeleton_arm(meta_lb, side)['shoulder'], dtype=float)
+    # Round 37: per-side hold-head style (right shoulder raised 8 src px) — anchor = hug_shoulder.
+    S0 = np.asarray(r.hug_shoulder(meta_lb, side), dtype=float)
     hs = np.asarray(meta_lb['skeleton']['head_sides'][side], dtype=float)
     rads = []
     for u in np.linspace(0.0, 1.0, 11):
@@ -142,9 +151,16 @@ for side in ('left', 'right'):
     # u=1 lands on head_sides + round-12 reach offset (手可以稍微長些): out 6 px, up 42 px.
     K_end, _, _ = r.hug_bone_params(meta_lb, side, 1.0)
     sgn = -1.0 if side == 'left' else 1.0
-    reach = np.array([sgn * r.HUG_ARM_STYLE['hug_reach_out_src'],
-                      -r.HUG_ARM_STYLE['hug_reach_up_src']], dtype=float)
-    assert reach[1] < 0.0 and reach[0] * sgn > 0.0, reach
+    sst = r.hug_side_style(r.HUG_ARM_STYLE, side)
+    reach = np.array([sgn * sst['hug_reach_out_src'],
+                      -sst['hug_reach_up_src']], dtype=float)
+    assert reach[1] < 0.0, reach
+    if side == 'left':
+        assert reach[0] * sgn > 0.0, reach
+    else:
+        # Round 37: right paw reaches INWARD (toward the face) instead of outward,
+        # so the right hold-head sleeve overlaps the cheek exactly like the left arm.
+        assert -40.0 < reach[0] < 0.0, reach
     assert np.allclose(K_end, hs + reach, atol=1e-4), (K_end, hs, reach)
     # the extended hold arm is a little longer than the raw head_sides reach (手稍微長些, ~+11%)
     raw_len = math.hypot(hs[0] - S0[0], hs[1] - S0[1])

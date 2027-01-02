@@ -1294,6 +1294,80 @@ class LoonbaoTests(unittest.TestCase):
                     self.assertFalse(any(g >= 1 for g in gaps),
                                      ('right cheek/arm gap', angle, phase, sy, gaps))
 
+    def test_round37_hug_rig_paw_and_right_shoulder_cheek_overlap(self):
+        """Round 37: ①「兩隻手掌的拇指變形、線條順一下」→ 抱頭改用專用 hug_rig 手繪爪
+        （左右鏡像、三指＋朝向臉頰的圓潤拇指、單一連續墨線、tip_src 對稱 1540）；
+        ②「面對畫面的右手肩膀不要有縫、稍微調高一點遮住一點點臉」→ 右臂 per-side style
+        （hug_shoulder 988、reach_out −12）後，直立抱頭姿態下右袖內緣對臉頰的重疊量
+        （身體輪廓邊緣 − 臂內緣）在頰列 580–880 與左臂相差 ≤14 源px 且每列 ≥22 源px
+        （修正前右臂 640–760 只有 2–24、比左臂少 20–30）。"""
+        meta = loonbao_ip._load_meta()
+        rig_ = loonbao_ip.rig
+        # ① hug_rig variant present for both sides, symmetric mirror pair
+        for side in ('left', 'right'):
+            hv = meta['arms'][side]['variants'].get('hug_rig')
+            self.assertIsNotNone(hv, side)
+            self.assertEqual(hv['file'], f'arm_{side}_hug_rig.png')
+            self.assertTrue((loonbao_ip._IP_DIR / hv['file']).is_file())
+        hl = meta['arms']['left']['variants']['hug_rig']
+        hr = meta['arms']['right']['variants']['hug_rig']
+        self.assertAlmostEqual(hl['tip_src'][0] + hr['tip_src'][0], 1540.0, delta=0.5)  # MIRROR_SUM
+        self.assertAlmostEqual(hl['tip_src'][1], hr['tip_src'][1], delta=0.01)
+        loonbao_ip._HUG_ARM_TEMPLATES = None
+        tpls = loonbao_ip._hug_arm_templates(meta)
+        for side in ('left', 'right'):
+            hv = meta['arms'][side]['variants']['hug_rig']
+            self.assertAlmostEqual(tpls[side].wc, float(hv['wrist_center']), places=3)
+            self.assertEqual(tpls[side].wr, int(hv['wrist_row']))
+        # paw_tip (canvas px relative to bbox left / hy0=wr-14): explicit tip_src honoured
+        self.assertAlmostEqual(tpls['left'].paw_tip[0], 657.0 - 539, delta=0.01)
+        self.assertAlmostEqual(tpls['right'].paw_tip[0], 883.0 - 828, delta=0.01)
+        self.assertAlmostEqual(tpls['left'].paw_tip[1], 1320.5 - 935 - (283 - 14), delta=0.01)
+        # ② per-side hold-head style: left (reference) untouched, right shoulder up 8 px & inward
+        st_l = rig_.hug_side_style(rig_.HUG_ARM_STYLE, 'left')
+        st_r = rig_.hug_side_style(rig_.HUG_ARM_STYLE, 'right')
+        self.assertEqual(st_l['hug_anchor_drop_src'], 26.0)
+        self.assertEqual(st_l['hug_reach_out_src'], 6.0)
+        self.assertEqual(st_r['hug_anchor_drop_src'], 18.0)
+        self.assertEqual(st_r['hug_reach_out_src'], -12.0)
+        self.assertEqual(st_r['hug_reach_up_src'], 42.0)
+        self.assertEqual(tuple(rig_.hug_shoulder(meta, 'left', rig_.HUG_ARM_STYLE)), (591.0, 996.0))
+        self.assertEqual(tuple(rig_.hug_shoulder(meta, 'right', rig_.HUG_ARM_STYLE)), (948.0, 988.0))
+        # cheek overlap: body contour edge − sleeve inner edge, upright hold pose (t=1)
+        sil = loonbao_ip._body_silhouette() > 0.5
+        hh, ww = sil.shape
+        Ledge, Redge = {}, {}
+        for y in range(400, hh):
+            xs = np.nonzero(sil[y])[0]
+            if len(xs):
+                Ledge[y] = int(xs.min()); Redge[y] = int(xs.max())
+        ov = {}
+        for side in ('left', 'right'):
+            S = tuple(float(v) for v in rig_.hug_shoulder(meta, side, rig_.HUG_ARM_STYLE))
+            K, fdeg, eoff = rig_.hug_bone_params(meta, side, 1.0, style=rig_.HUG_ARM_STYLE)
+            arr, (x0, y0), b = tpls[side].render(S, K, side, style=rig_.HUG_ARM_STYLE,
+                                                 finger_deg=fdeg, elbow_offset=eoff)
+            h, w = arr.shape[:2]
+            arr = rig_.reveal_straight_arm_root(
+                arr, (x0, y0, w, h), S, b.get('pts'),
+                pad_px=loonbao_ip._ARM_ROOT_PAD_PX, fade_px=loonbao_ip._ARM_ROOT_FADE_PX)
+            arr = rig_.hide_hug_inner_root(
+                arr, (x0, y0, w, h), sil.astype(np.float32), S, K, side,
+                rig_.HUG_ARM_STYLE['hug_inner_hide_zone_src'][side])
+            solid = arr[..., 3] > 128
+            ov[side] = {}
+            for y in range(580, 881, 20):
+                xs = np.nonzero(solid[y - y0])[0]
+                self.assertGreater(len(xs), 0, (side, y))
+                if side == 'right':
+                    ov[side][y] = Redge[y] - (x0 + int(xs.min()))
+                else:
+                    ov[side][y] = (x0 + int(xs.max())) - Ledge[y]
+        for y in range(580, 881, 20):
+            self.assertGreaterEqual(ov['right'][y], 22, ('right sleeve cheek overlap too small', y, ov['right'][y]))
+            self.assertGreaterEqual(ov['right'][y], ov['left'][y] - 14,
+                                    ('right sleeve hugs cheek less than left', y, ov['left'][y], ov['right'][y]))
+
     def test_round35_wink_tongue_short_and_root_as_wide_as_tongue(self):
         """Round 35: 主吐舌 mouth_wink_tongue.png（wink/curious 共用）——用戶「舌頭收回去些，長度少一半」
         後再要求「這個表情舌根要寬一些，和舌頭一樣寬」：閉嘴微笑弧線（mouth_neutral）保持不變；

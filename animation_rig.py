@@ -1089,7 +1089,32 @@ HUG_ARM_STYLE = {
     # ~24 src px outside the torso contour, leaving an orange background wedge
     # between arm and cheek/armpit. With the cap both arms hug the body tight.
     'arc_bow_max_src': 56.0,
+    # Round 37 (畫面右邊的抱頭手臂不要有縫 + 肩膀稍微調高、剛好遮住一點點臉):
+    # the hand-drawn body is not mirror-symmetric around the skeleton axis (left
+    # shoulder sits ~23 src px closer to the body centre than the right one, and
+    # blush centre = 758 vs skeleton centre = 769.5), so with identical style
+    # values the RIGHT sleeve overlapped the face/cheek ~20-30 src px LESS than
+    # the left arm (cheek rows 640-760 dipped to +2..+10 px -> background sliver).
+    # Per-side style overrides keep the left (reference) arm untouched and pull
+    # the right hold-head paw 18 src px further onto the cheek + raise the right
+    # shoulder anchor 8 src px (drop 26 -> 18): right arm now hugs the cheek like
+    # the left one (overlap at cheek rows 620-740 now 24..45 px, was 2..24).
+    'hug_style_by_side': {
+        'right': {'hug_reach_out_src': -12.0, 'hug_anchor_drop_src': 18.0},
+    },
 }
+
+
+def hug_side_style(style, side):
+    """Round 37: merged hug style for one side (applies ``hug_style_by_side``)."""
+    st = dict(HUG_ARM_STYLE)
+    if style:
+        st.update(style)
+    per = st.get('hug_style_by_side') or {}
+    over = per.get(str(side))
+    if over:
+        st.update(over)
+    return st
 
 
 # Round 7: straight typing sleeve (手都不要弯曲) — same shared rig/proportions as
@@ -1169,9 +1194,7 @@ def hug_shoulder(meta, side, style=None):
     so the arm/torso junction is a little lower on the shoulder. The canonical
     shoulder itself is untouched for rest / typing / mouse / sign.
     """
-    st = dict(HUG_ARM_STYLE)
-    if style:
-        st.update(style)
+    st = hug_side_style(style, side)
     S = np.asarray(skeleton_arm(meta, side)['shoulder'], dtype=np.float64).copy()
     S[1] += float(st.get('hug_anchor_drop_src', 0.0))
     return S
@@ -1201,9 +1224,7 @@ def hug_bone_params(meta, side, t, style=None, hold_offset=(0.0, 0.0)):
     Round 14: S comes from ``hug_shoulder`` (fixed anchor dropped below the
     canonical shoulder); the hold target and the rest tip are unchanged.
     """
-    st = dict(HUG_ARM_STYLE)
-    if style:
-        st.update(style)
+    st = hug_side_style(style, side)
     sk_arm = skeleton_arm(meta, side)
     S = hug_shoulder(meta, side, st)
     rest_tip = np.asarray(sk_arm['rest_tip'], dtype=np.float64)
