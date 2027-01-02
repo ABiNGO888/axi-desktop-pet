@@ -656,8 +656,22 @@ BONE_ARM_STYLE = {
     # it is tucked behind the head (round 38 user screenshot: screen-right
     # arm reaching KeyS under the chin line).
     'root_cap': False,
-    'root_cap_ext_src': 0.0,       # straight extension behind S (src px)
+    # Round 41 (肩部銜接處要是封閉線條): SIGNED.  >0 extends the two sleeve ink
+    # lines straight behind S by ``ext`` px before closing with the semicircle;
+    # <0 pushes the cap centre BELOW S (C = S + dir*|ext|) so the round cap
+    # bulges out as a shoulder ball whose apex sits only (R - |ext|) above S.
+    # Needed because the chin ink band bottom sits only ~46-50 src px above the
+    # shoulder anchors: with ext > 0 and the r40 taper (R 52.6) the cap apex
+    # climbed into that band and the cap arc merged with the chin line again
+    # (looked "open"); ext = -10 puts the apex ~8 src px clear below the band
+    # for every typing/mouse pose (all keys are within +/-37 deg of straight down).
+    'root_cap_ext_src': 0.0,
     'root_cap_ink_src': 0.0,       # 0 = measured strip ink width (12 src px)
+    # Round 40 (手臂要有些些粗細分別，越上臂越粗一些些，不是生硬的柱狀体): the
+    # sleeve cross-section tapers linearly from half_wrist (== paw wrist band at
+    # hand_scale) at the wrist to half_wrist * sleeve_taper at the fixed shoulder
+    # S. 1.0 = the old constant-width cylinder.
+    'sleeve_taper': 1.0,
 }
 
 
@@ -1158,7 +1172,12 @@ TYPE_ARM_STYLE = {
     # Round 38: closed capsule shoulder root drawn topmost over the body/chin
     # (replaces the old root fade + silhouette clip + inner ink melt chain).
     'root_cap': True,
-    'root_cap_ext_src': 22.0,
+    # Round 41: apex = S - dir*(R + ext).  R = half_root = 52.6 (r40 taper 1.16)
+    # and the chin ink band bottom is ~46-50 src above S, so ext is negative
+    # (-10): the cap centre sits 10 px BELOW S, apex only 42.6 px above S →
+    # the whole closed cap arc stays ~8 src px clear under the chin line for
+    # every key pose (also flattens the r40 "sausage end" into a shoulder ball).
+    'root_cap_ext_src': -14.0,
     # Round 39 (手指是平的往下方向 / 手變長時保持圖層在上面): the typing paw no
     # longer rotates with the arm chord.  The rigid paw keeps the REST artwork's
     # orientation — fingers flat, pointing straight DOWN (finger_deg == 0) — while
@@ -1170,6 +1189,11 @@ TYPE_ARM_STYLE = {
     'force_finger_deg': True,
     'wrist_ball_joint': True,
     'cuff_overlap_src': 0.0,
+    # Round 40 (手臂要有些些粗細分別，越上臂越粗一些些，不是生硬的柱狀体): the
+    # straight sleeve is a gentle cone — shoulder end 16 % wider than the wrist
+    # end (wrist half width stays == paw band at hand_scale so the closed palm
+    # dome still tucks the sleeve end in completely).
+    'sleeve_taper': 1.16,
 }
 
 
@@ -1216,7 +1240,7 @@ MOUSE_ARM_STYLE = {
     # Round 38: same closed capsule shoulder root as typing (arm drawn
     # topmost over the body/chin outline, no root fade / silhouette clip).
     'root_cap': True,
-    'root_cap_ext_src': 22.0,
+    'root_cap_ext_src': -14.0,
 }
 
 
@@ -1854,7 +1878,9 @@ class BoneArmTemplate:
         S = np.asarray(b['S'], dtype=np.float64)
         pts = np.asarray(b['pts'], dtype=np.float64)
         d0 = _unit(pts[1] - pts[0])
-        ext = max(0.0, float(st.get('root_cap_ext_src', 0.0) or 0.0))
+        # Round 41: ext is SIGNED — C = S - d0*ext (ext < 0 → centre below S,
+        # apex = S - d0*(R + ext) sits lower on the shoulder, clear of the chin).
+        ext = float(st.get('root_cap_ext_src', 0.0) or 0.0)
         R = float(half_out)
         ink_w = float(st.get('root_cap_ink_src', 0.0) or 0.0) or float(self.root_cap_ink_w)
         ink_w = max(2.0, min(ink_w, R - 4.0))
@@ -1890,29 +1916,44 @@ class BoneArmTemplate:
         return comp
 
     def _apply_wrist_ball(self, arr, st):
-        """Round 15: prepend an opaque half-disk wrist cap above the wrist row.
+        """Round 40: ONE closed-dome paw sprite (手掌封閉線條) — replaces the r39
+        half-disk cap.
 
-        The cap (radius R = wrist band half width, yellow fill + ink rim matching
-        the thickened paw outline) is centered on the wrist pivot. The sleeve
-        ends exactly at the pivot (cuff_overlap 0) so its two outline lines are
-        tangent to the cap circle; whatever angle the paw is rotated by, the
-        sleeve outline flows into the cap arc and on into the paw outline — a
-        clean bent wrist with no V notch / poke-through.
+        r39 prepended a HALF disk above the wrist row: its ink rim drew an arc
+        straight across the wrist (reads like a cuff line cutting the palm), the
+        cap circle was narrower than the paw's own wrist rows (a step at the
+        junction) and with the paw kept vertical the diagonal sleeve's cut
+        corners poked out beside the cap (notch/stub) — the palm was not one
+        closed line.  Round 40 rebuilds the sprite as ONE closed silhouette:
+
+          * a FULL round dome (yellow fill + ink rim of the paw stroke width)
+            centred on the wrist pivot, radius == the paw's own wrist-row
+            silhouette half width (+0.4 src AA margin), so the dome's ink ring
+            continues the paw's side ink lines seamlessly into its flanks;
+          * the untouched original paw pixels from wrist_row down composited ON
+            TOP of the dome (the dome's lower half hides behind them; no chord
+            line, no interior ink across the palm).
+        The dome is a full disk, so the sleeve end (any angle, tapered cone) is
+        hidden completely under the opaque paw at ANY reach — sleeve corners
+        lie inside the dome radius and under its ink ring.  Band slope/centre
+        (rows hy0..wr) are untouched, wrist_to_tip/wrist_axis_off_deg are
+        re-derived from the shifted fingertip.
         """
-        R = float(self.wrist_band_half_src)
+        h, w = self.h, self.w
+        wr, wc = self.wr, self.wc
         a = arr[..., 3].astype(np.float32) / 255.0
         rgb = arr[..., :3].astype(np.float32)
         lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
         ink = (lum < 105.0) & (a > 0.5)
         runs = []
-        for r in range(max(0, self.wr - 10), min(self.h, self.wr + 16)):
+        for r in range(max(0, wr - 10), min(h, wr + 16)):
             row = ink[r]
             xs = np.where(row)[0]
             if xs.size == 0:
                 continue
             i0 = int(xs[0])
             k0 = i0
-            while k0 < self.w and row[k0]:
+            while k0 < w and row[k0]:
                 k0 += 1
             i1 = int(xs[-1])
             k1 = i1
@@ -1920,41 +1961,61 @@ class BoneArmTemplate:
                 k1 -= 1
             runs.extend([k0 - i0, i1 - k1])
         ink_w = float(np.median(runs)) if runs else 12.0
-        ink_w = max(4.0, min(ink_w, 0.45 * R))
         paw_ink = ink.copy()
-        paw_ink[:max(0, self.wr - 12), :] = False
+        paw_ink[:max(0, wr - 12), :] = False
         ink_col = np.median(rgb[paw_ink], axis=0) if paw_ink.any() else np.array([42.0, 36.0, 34.0], dtype=np.float32)
-        c0 = int(max(0, self.wc - 0.35 * R))
-        c1 = int(min(self.w, self.wc + 0.35 * R))
-        r0 = min(self.h - 1, self.wr + 8)
-        r1 = min(self.h, self.wr + 34)
+        c0 = int(max(0, wc - 0.35 * float(self.wrist_band_half_src)))
+        c1 = int(min(w, wc + 0.35 * float(self.wrist_band_half_src)))
+        r0 = min(h - 1, wr + 8)
+        r1 = min(h, wr + 34)
         sub = arr[r0:r1, c0:c1]
         sa = sub[..., 3] > 200
         yel = np.median(sub[..., :3][sa].reshape(-1, 3), axis=0).astype(np.float32) if sa.any() \
             else np.array([253.0, 204.0, 70.0], dtype=np.float32)
-        extra = max(1, int(round(R)) - 14)      # rows prepended above the wrist row
-        pivot_row = extra + 14                   # same pivot as before, shifted down
-        w = self.w
-        ball = np.zeros((extra, w, 4), dtype=np.float32)
-        ys = (np.arange(extra, dtype=np.float32) + 0.5) - float(pivot_row)
-        xs = (np.arange(w, dtype=np.float32) + 0.5) - float(self.wc)
-        rr = np.sqrt(xs[None, :] ** 2 + ys[:, None] ** 2)
-        a_out = np.clip(R + 0.5 - rr, 0.0, 1.0)
-        a_in = np.clip((R - ink_w) + 0.5 - rr, 0.0, 1.0)
-        col = ink_col[None, None, :] * (1.0 - a_in[..., None]) + yel[None, None, :] * a_in[..., None]
-        ball[..., :3] = (col / 255.0) * a_out[..., None]
-        ball[..., 3] = a_out
-        old = self.pm[self.hy0:self.h, :, :]
-        paw = np.concatenate([ball, old[14:]], axis=0)
+        # Dome radius / centre == the paw's own silhouette at the wrist rows, so
+        # the dome equator flows tangentially into the paw's side ink lines.
+        mask = arr[..., 3] > 128
+        half_rows, cent_rows = [], []
+        for r in range(wr, min(h, wr + 2)):
+            xs_m = np.where(mask[r])[0]
+            if xs_m.size:
+                half_rows.append((float(xs_m.max()) - float(xs_m.min())) * 0.5)
+                cent_rows.append((float(xs_m.min()) + float(xs_m.max())) * 0.5)
+        R = (float(np.mean(half_rows)) if half_rows else float(self.wrist_band_half_src)) + 0.4
+        ink_w = max(4.0, min(ink_w, 0.45 * R))
+        cx = float(np.mean(cent_rows)) if cent_rows else float(wc)
+        pivot_row = int(math.ceil(R)) + 1
+        ss = 3
+        new_h = pivot_row + (h - wr)
+        H2, W2 = new_h * ss, w * ss
+        yy, xx = np.mgrid[0:H2, 0:W2].astype(np.float32)
+        rr = np.hypot(xx + 0.5 - cx * ss, yy + 0.5 - pivot_row * ss) / ss
+        a_out = np.clip((R - rr) * ss + 0.5, 0.0, 1.0)
+        a_in = np.clip((R - ink_w - rr) * ss + 0.5, 0.0, 1.0)
+        ik = ink_col.astype(np.float32) / 255.0
+        yl = yel.astype(np.float32) / 255.0
+        disk = np.zeros((H2, W2, 4), dtype=np.float32)
+        disk[..., :3] = (ik[None, None, :] * (1.0 - a_in[..., None])
+                         + yl[None, None, :] * a_in[..., None]) * a_out[..., None]
+        disk[..., 3] = a_out
+        src = self.pm[wr:h]
+        hi = np.zeros((H2, W2, 4), dtype=np.float32)
+        up = np.repeat(np.repeat(src, ss, axis=0), ss, axis=1)
+        hi[pivot_row * ss:pivot_row * ss + (h - wr) * ss] = up
+        comp = hi + disk * (1.0 - hi[..., 3:4])
+        paw = comp.reshape(new_h, ss, w, ss, 4).mean(axis=(1, 3)).astype(np.float32)
         self.paw_pm = np.ascontiguousarray(paw, dtype=np.float32)
-        self.paw_h, self.paw_w = int(paw.shape[0]), int(w)
-        self.paw_pivot = (float(self.wc), float(pivot_row))
-        self.paw_tip = (float(self.paw_tip[0]), float(self.paw_tip[1]) + float(extra))
+        self.paw_h, self.paw_w = int(new_h), int(w)
+        self.paw_pivot = (cx, float(pivot_row))
+        # paw_tip was in the old r39 sprite frame (art row wr == row 14)
+        self.paw_tip = (float(self.paw_tip[0]), float(self.paw_tip[1]) - 14.0 + float(pivot_row))
         self.wrist_to_tip_src = np.array(
             [self.paw_tip[0] - self.paw_pivot[0], self.paw_tip[1] - self.paw_pivot[1]],
             dtype=np.float64)
+        self.wrist_axis_off_deg = self.wrist_band_deg - angle_from_down_deg(self.wrist_to_tip_src)
         self.ball_radius_src = R
         self.ball_ink_src = ink_w
+        self.wrist_closed_cap = True
 
     def solve(self, shoulder, target_src, side, press=0.0, style=None,
               finger_deg=None, elbow_offset=None):
@@ -2021,9 +2082,10 @@ class BoneArmTemplate:
 
         Returns (premult_rgba_uint8, origin_xy_in_source_coords, bones_dict).
         Sleeve follows the centreline from S to W_sleeve (one joint-free smooth
-        cubic arc, or one straight line when arc_straight is set), constant
-        cross-section, and never emits pixels before S (no semicircular cap /
-        black line spike).
+        cubic arc, or one straight line when arc_straight is set); its
+        cross-section is constant on curved styles and gently tapered (round 40:
+        half width sleeve_taper × wider at the shoulder than at the wrist) when
+        ``sleeve_taper`` > 1.
         """
         st = _bstyle(style)
         b = self.solve(shoulder, target_src, side, press=press, style=st,
@@ -2032,11 +2094,35 @@ class BoneArmTemplate:
         nrm = b['normals']
         s_arc = b['s_arc']
         n = len(pts)
-        # Constant cross-section half-width on curve (sleeve never thickens with bend).
+        # Wrist-end cross-section half-width (== paw band at hand_scale).
         # Interior strip ink half-width = strip_hw * sleeve_scale + margin_src.
-        half_out = self.strip_hw * float(self.sleeve_scale)
-        # L, R are EXACT ink boundaries (strip u=-1/+1 map to strip x = strip_c -/+ strip_hw)
-        hw_arr = np.full(n, half_out, dtype=np.float64)
+        half_wrist = self.strip_hw * float(self.sleeve_scale)
+        # Round 40: gentle cone — shoulder end half width = half_wrist * taper
+        # (1.0 == the old constant-width cylinder).
+        taper = max(0.5, float(st.get('sleeve_taper', 1.0) or 1.0))
+        half_root = half_wrist * taper
+        s_tot = max(1e-6, float(s_arc[-1]))
+        cap_on = bool(st.get('root_cap', False))
+        cap_ext = float(st.get('root_cap_ext_src', 0.0) or 0.0) if cap_on else 0.0
+        # Round 41: when the shoulder cap centre is pushed BELOW S (cap_ext < 0)
+        # the sleeve must reproduce the ball's own cross-section over [0, s_eq]
+        # (hw = sqrt(R^2 - (s_eq - s)^2)) before it starts to taper, otherwise
+        # the sleeve's square start shows a ledge next to the round cap.
+        s_eq = max(0.0, -cap_ext) if cap_on else 0.0
+
+        def _hw_at(sv, _R=float(half_root), _hw=float(half_wrist),
+                   _st=float(s_tot), _seq=float(s_eq)):
+            sv = np.asarray(sv, dtype=np.float64)
+            if _seq > 1e-6:
+                d = _seq - sv
+                ball = np.sqrt(np.maximum(0.0, _R * _R - d * d))
+                t = np.clip((sv - _seq) / max(1e-6, _st - _seq), 0.0, 1.0)
+                cone = _R + (_hw - _R) * t
+                return np.where(sv < _seq, ball, cone)
+            t = np.clip(sv / _st, 0.0, 1.0)
+            return _R + (_hw - _R) * t
+
+        hw_arr = _hw_at(s_arc)
         L = pts - nrm * hw_arr[:, None]
         R = pts + nrm * hw_arr[:, None]
 
@@ -2052,13 +2138,14 @@ class BoneArmTemplate:
         all_x = np.concatenate([L[:, 0], R[:, 0], corners[:, 0]])
         all_y = np.concatenate([L[:, 1], R[:, 1], corners[:, 1]])
         cap_on = bool(st.get('root_cap', False))
-        cap_ext = max(0.0, float(st.get('root_cap_ext_src', 0.0) or 0.0)) if cap_on else 0.0
+        cap_ext = float(st.get('root_cap_ext_src', 0.0) or 0.0) if cap_on else 0.0
         if cap_on:
-            # Round 38: ROI must also cover the capsule shoulder root behind S.
+            # Round 38/41: ROI must also cover the capsule shoulder root around S
+            # (C = S - dir*ext, signed: ext<0 puts C below S).
             S0 = np.asarray(b['S'], dtype=np.float64)
             d0r = _unit(pts[1] - pts[0])
             Cc = S0 - d0r * cap_ext
-            padc = float(half_out) + 4.0
+            padc = float(half_root) + 4.0
             all_x = np.concatenate([all_x, [Cc[0] - padc, S0[0] + padc, Cc[0] + padc, S0[0] - padc]])
             all_y = np.concatenate([all_y, [Cc[1] - padc, S0[1] + padc, Cc[1] + padc, S0[1] - padc]])
         cw, ch = int(canvas_wh[0]), int(canvas_wh[1])
@@ -2074,8 +2161,7 @@ class BoneArmTemplate:
         # overlapping inner-bend quads never leave holes, never fold branch crossings, and never
         # mix arc-lengths from unrelated curve parts. UV comes from exact quad bilinear split.
         pad_q = 4.0  # extra quad half-width beyond ink so strip's own AA ramp renders smoothly
-        half_quad = half_out + pad_q
-        hw_q = np.full(n, half_quad, dtype=np.float64)
+        hw_q = hw_arr + pad_q
         Lq = pts - nrm * hw_q[:, None]
         Rq = pts + nrm * hw_q[:, None]
         sx0 = int(max(x0, math.floor(float(min(Lq[:, 0].min(), Rq[:, 0].min()))) - 2))
@@ -2129,7 +2215,11 @@ class BoneArmTemplate:
                 wb0 = 1.0 - wb1 - wb2
                 uu[nb] = 2.0 * wb1 - 1.0
                 ss[nb] = s0[nb] + (1.0 - wb0) * ds[nb]
-            u_ink = uu * np.float32(half_quad / half_out)
+            # Round 40/41: per-pixel strip u scale uses the LOCAL sleeve half width so
+            # the tapered cone (and the ball-matched root zone) keeps the strip's ink
+            # boundary at the real edge.
+            hw_s = _hw_at(np.clip(ss, 0.0, s_tot)).astype(np.float32)
+            u_ink = uu * ((hw_s + np.float32(pad_q)) / hw_s)
             s_ink = ss.astype(np.float32)
             rgba = self._sample_strip(u_ink, s_ink)
             if float(st.get('root_fade_src', 0.0)) > 0.01:
@@ -2164,15 +2254,18 @@ class BoneArmTemplate:
             wa = warped[..., 3:4]
             comp[qy0:qy1, qx0:qx1] = warped + sub * (1.0 - wa)
         if cap_on:
-            # Round 38: closed rounded shoulder root UNDER sleeve+cuff+paw.
-            comp = self._paint_root_cap(comp, x0, y0, b, half_out, st)
+            # Round 38/40: closed rounded shoulder root UNDER sleeve+paw; radius
+            # == half_root so the capsule is tangent to the tapered cone at S.
+            comp = self._paint_root_cap(comp, x0, y0, b, half_root, st)
         comp = np.clip(comp, 0.0, 1.0, out=comp)
         u8 = cv2.convertScaleAbs(comp, alpha=255.0)
         b['hand_scale_effective'] = self.hand_scale
         b['hand_height_src_px'] = float(self.paw_h) * self.hand_scale
         b['tip_error'] = float(np.hypot(*(b['tip_actual'] - np.asarray(target_src, dtype=np.float64)))) if not press else None
         b['kappa_max'] = float(np.max(np.abs(b['kappa'])))
-        b['sleeve_half_width_src'] = float(half_out)
+        b['sleeve_half_width_src'] = float(half_wrist)
+        b['sleeve_half_root_src'] = float(half_root)
+        b['sleeve_taper'] = float(taper)
         b['curve_radius_min_src'] = float(1.0 / max(1e-9, b['kappa_max']))
-        b['inner_clear_radius_src'] = float(b['curve_radius_min_src'] - half_out)
+        b['inner_clear_radius_src'] = float(b['curve_radius_min_src'] - half_root)
         return u8, (x0, y0), b

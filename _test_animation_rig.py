@@ -320,10 +320,26 @@ def _assert_straight_arm(tpl, b, tag):
     assert abs(float(b['wrist_axis_deg']) - float(tpl.wrist_axis_off_deg)) < 1e-6, (
         tag, 'wrist axis must follow the vertical paw', b['wrist_axis_deg'])
     assert hasattr(tpl, 'ball_radius_src'), (tag, 'round 39 needs the ball-joint cap')
-    assert abs(float(tpl.ball_radius_src) - float(tpl.wrist_band_half_src)) < 1e-9, tag
+    # Round 40 (手掌封閉線條): the paw is ONE closed dome sprite — the ball
+    # radius is measured from the paw's own wrist column silhouette (+0.4 src)
+    # instead of the old exact wrist_band_half_src, and the dome flag is set.
+    assert getattr(tpl, 'wrist_closed_cap', False) is True, (tag, 'round 40 closed dome paw')
+    assert float(tpl.ball_radius_src) >= float(tpl.wrist_band_half_src) - 0.05, (
+        tag, tpl.ball_radius_src, tpl.wrist_band_half_src)
+    assert abs(float(tpl.ball_radius_src) - float(tpl.wrist_band_half_src)) < 4.0, (
+        tag, 'dome radius must hug the wrist band', tpl.ball_radius_src, tpl.wrist_band_half_src)
     # sleeve ink half width == cap radius at hand_scale -> outlines tangent, no step
     assert abs(b['sleeve_half_width_src'] - tpl.wrist_band_half_src * tpl.hand_scale) < 0.05, (
         tag, b['sleeve_half_width_src'], tpl.wrist_band_half_src * tpl.hand_scale)
+    # Round 40/41 (手臂要有些粗細 / 肩部銜接處封閉線條): the sleeve is a gentle
+    # cone — shoulder end (half_root) wider than the wrist end — and the
+    # closed shoulder cap is tangent to it; its centre is pushed BELOW S
+    # (signed root_cap_ext_src < 0) so the cap arc stays under the chin ink.
+    assert float(b['sleeve_taper']) > 1.05, (tag, b['sleeve_taper'])
+    assert abs(float(b['sleeve_half_root_src'])
+               - float(b['sleeve_half_width_src']) * float(b['sleeve_taper'])) < 0.05, tag
+    assert r.TYPE_ARM_STYLE.get('root_cap') and float(r.TYPE_ARM_STYLE.get('root_cap_ext_src', 0.0)) < 0.0, (
+        tag, 'round 41: shoulder cap centre below S')
     assert b['tip_error'] < 0.05, (tag, b['tip_error'])
 
 

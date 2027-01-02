@@ -1420,9 +1420,12 @@ class LoonbaoTests(unittest.TestCase):
         import cv2
         import animation_rig as rig
         # style flags: typing + mouse use the closed capsule root; base stays opt-in
+        # (round 41: the extension is SIGNED — negative pushes the cap centre
+        # below S so the r40 taper's wider shoulder cap stays under the chin ink)
         for name, base in (('TYPE', rig.TYPE_ARM_STYLE), ('MOUSE', rig.MOUSE_ARM_STYLE)):
             self.assertTrue(base.get('root_cap'), name)
-            self.assertGreater(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
+            self.assertNotEqual(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
+            self.assertLess(float(base.get('root_cap_ext_src', 0.0)), 0.0, name)
         self.assertFalse(rig.BONE_ARM_STYLE.get('root_cap', False))
         for fn in (loonbao_ip._draw_rig_arm, loonbao_ip._draw_mouse_arm):
             src = inspect.getsource(fn)
@@ -1454,7 +1457,7 @@ class LoonbaoTests(unittest.TestCase):
             pts = np.asarray(b['pts'], dtype=np.float64)
             d0 = pts[1] - pts[0]
             d0 = d0 / max(1e-9, float(np.hypot(d0[0], d0[1])))
-            R = float(b['sleeve_half_width_src'])
+            R = float(b['sleeve_half_root_src'])
             ext = float(style['root_cap_ext_src'])
             ink_w = float(tpl[side].root_cap_ink_w)
             self.assertGreaterEqual(ink_w, 9.0)
@@ -1534,12 +1537,19 @@ class LoonbaoTests(unittest.TestCase):
         self.assertFalse(M.get('force_finger_deg'))
         self.assertEqual(float(M.get('cuff_overlap_src')), 6.0)
         # -- templates built with the runtime style carry the ball cap -------
+        # Round 40 (手掌封閉線條): the paw is now ONE closed dome sprite whose
+        # radius is measured from the paw's own wrist column silhouette (+0.4),
+        # so it hugs (not equals) wrist_band_half_src; round 41 adds the cone.
         st = loonbao_ip._assets(315, 386, 255)
         tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        self.assertAlmostEqual(float(rig.TYPE_ARM_STYLE.get('sleeve_taper', 1.0)), 1.16, places=6)
         for side in ('left', 'right'):
             self.assertTrue(hasattr(tpl[side], 'ball_radius_src'), side)
-            self.assertAlmostEqual(float(tpl[side].ball_radius_src),
-                                   float(tpl[side].wrist_band_half_src), places=9)
+            self.assertTrue(getattr(tpl[side], 'wrist_closed_cap', False), side)
+            self.assertLess(abs(float(tpl[side].ball_radius_src)
+                               - float(tpl[side].wrist_band_half_src)), 4.0, side)
+            self.assertGreaterEqual(float(tpl[side].ball_radius_src),
+                                    float(tpl[side].wrist_band_half_src) - 0.05, side)
         # -- source contract --------------------------------------------------
         rig_src = inspect.getsource(loonbao_ip._draw_rig_arm)
         self.assertIn('_arm_mode_resolve(', rig_src)
@@ -1637,6 +1647,115 @@ class LoonbaoTests(unittest.TestCase):
             loonbao_ip._render_front(petM, p, st, PM, 600.0)
             p.end()
         self.assertEqual(calls2, ['right', 'left'])
+
+    def test_round40_41_tapered_sleeve_closed_paw_and_shoulder_cap_under_chin(self):
+        """Round 40/41（手掌也不是封閉線條 / 手臂要有些粗細 / 肩部銜接處不是封閉線條）:
+
+        ① 袖管是溫和錐形：肩端半寬 = 腕端半寬 × sleeve_taper（1.16），沿臂
+           單調收窄（不是等寬柱狀体）。
+        ② 手掌是一張封閉圓頂貼圖（wrist_closed_cap，dome 半徑量自掌腕列自身
+           剪影半寬 +0.4）——袖口端被圓頂完全蓋住，掌輪廓封閉無弦線。
+        ③ 肩帽是封閉膠囊圓頂，且 root_cap_ext_src 為「有號」−14：帽心落在 S
+           下方 14 src，帽頂只高出 S (R − 14)= 38.6 src——全部 60 鍵（含幾乎
+           垂直的 Space / Enter）帽頂都停在下巴墨線下緣之下 ≥ 3 src px（不再
+           埋進下巴墨線裡被吞掉，肩部輪廓讀起來是封閉的）；S..帽心之間袖管
+           半寬改成與圓帽同截面（sqrt(R²−(s_eq−s)²)），圓帽與袖線相切無台階。"""
+        import inspect
+        import animation_rig as rig
+
+        T = rig.TYPE_ARM_STYLE
+        M = rig.MOUSE_ARM_STYLE
+        self.assertAlmostEqual(float(T.get('sleeve_taper', 1.0)), 1.16, places=6)
+        for base in (T, M):
+            self.assertTrue(base.get('root_cap'))
+            self.assertLess(float(base.get('root_cap_ext_src', 0.0)), 0.0)
+        # signed ext is honoured by both the cap painter and the sleeve profile
+        src = inspect.getsource(rig.BoneArmTemplate._paint_root_cap)
+        self.assertNotIn('max(0.0, float(st.get(\'root_cap_ext_src\'', src)
+        rsrc = inspect.getsource(rig.BoneArmTemplate.render)
+        self.assertIn('_hw_at(', rsrc)
+        self.assertIn('s_eq = max(0.0, -cap_ext)', rsrc)
+
+        st = loonbao_ip._assets(315, 386, 255)
+        s, dx, dy = st['scale'], st['dx'], st['dy']
+        kb = loonbao_ip._keyboard_prop_cfg()
+        kw = max(8, int(round(255 * float(kb.get('scale_w', 0.56)))))
+        kh = max(6, int(round(386 * float(kb.get('scale_h', 0.102)))))
+        kb_left = round(float(kb.get('x', 0.5)) * 255 - kw / 2.0)
+        kb_top = round(float(kb.get('y', 0.912)) * 386 - kh / 2.0)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+
+        # -- ① taper + ② closed dome + ③ cap apex on a straight-down right arm --
+        S = np.asarray(rig.skeleton_arm(st['meta'], 'right')['shoulder'], dtype=np.float64)
+        style = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, 'right')
+        K = (float(S[0]), float(S[1]) + 520.0)
+        u8, (x0, y0), b = tpl['right'].render(S, K, 'right', press=0.0, style=style, finger_deg=0.0)
+        al = u8[..., 3]
+        R = float(b['sleeve_half_root_src'])
+        Rw = float(b['sleeve_half_width_src'])
+        ext = float(style['root_cap_ext_src'])
+        self.assertAlmostEqual(R, Rw * 1.16, delta=0.05)
+        self.assertAlmostEqual(R, float(tpl['right'].ball_radius_src), delta=4.0)
+        self.assertTrue(getattr(tpl['right'], 'wrist_closed_cap', False))
+        # apex: topmost opaque row == S.y - (R + ext) (straight down)
+        ys, xs = np.where(al >= 128)
+        top = int((ys + y0).min())
+        self.assertLessEqual(abs(top - (S[1] - (R + ext))), 1.6, (top, S[1] - (R + ext)))
+        # widths shrink monotonically shoulder -> wrist (hand zone excluded)
+        ws = []
+        for dyv in (70, 110, 160, 210, 260, 310):
+            row = int(round(S[1] + dyv)) - y0
+            cols = np.where(al[row] >= 128)[0]
+            ws.append(float(cols.max() - cols.min() + 1) if len(cols) else 0.0)
+        for a, c in zip(ws[:-1], ws[1:]):
+            self.assertGreaterEqual(a, c, ws)
+        self.assertGreater(ws[0] - ws[-1], 6.0, ws)
+        # dome rim at the shoulder apex is ink, yellow inside; nothing above apex
+        ax = int(round(S[0])) - x0
+        ay = top - y0
+        self.assertLess(float(u8[ay + 4, ax, :3].astype(np.float32).mean()), 110.0, 'cap apex rim not ink')
+        self.assertGreater(float(u8[ay + 18, ax, :3].astype(np.float32).mean()), 150.0, 'cap inside not yellow')
+        self.assertLessEqual(int(al[ay - 3, ax]), 8, 'pixels above the cap apex')
+
+        # -- ③ every one of the 60 keys: cap apex stays under the chin ink band --
+        from PIL import Image
+        body = np.array(Image.open(os.path.join(loonbao_ip._IP_DIR, 'body.png')).convert('RGBA')).astype(np.float32)
+        lum = body[..., :3] @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+        dark = (lum < 120) & (body[..., 3] > 128)
+
+        def band_bottom(x):
+            ys_ = np.where(dark[820:1000, int(round(x))])[0] + 820
+            if not len(ys_):
+                return None
+            grp = [ys_[0]]
+            for y in ys_[1:]:
+                if y - grp[-1] <= 2:
+                    grp.append(y)
+                else:
+                    break
+            return int(grp[-1])
+
+        gaps = []
+        n = 0
+        for code, (u, v) in kb['key_centers'].items():
+            side = 'right' if u >= 0.5 else 'left'
+            # key centre in 315-window px -> src (same mapping as round 39 test)
+            tx, ty = kb_left + u * kw, kb_top + v * kh
+            K_src = ((tx - dx) / s, (ty - dy) / s)
+            Ss = np.asarray(rig.skeleton_arm(st['meta'], side)['shoulder'], dtype=np.float64)
+            sty = loonbao_ip._arm_out_style(st, rig.TYPE_ARM_STYLE, side)
+            arr, (ax0, ay0), bb = tpl[side].render(Ss, K_src, side, press=0.0, style=sty, finger_deg=0.0)
+            a3 = arr[..., 3]
+            yy, xx = np.where(a3 >= 128)
+            m = (np.abs((xx + ax0) - Ss[0]) <= 90) & (np.abs((yy + ay0) - Ss[1]) <= 110)
+            t_row = int((yy[m] + ay0).min())
+            colx = float(np.median((xx[m & ((yy + ay0) == t_row)]) + ax0))
+            bot = band_bottom(colx)
+            if bot is not None:
+                gaps.append(t_row - bot)
+            n += 1
+        self.assertEqual(n, 60)
+        self.assertGreaterEqual(min(gaps), 4.0, ('shoulder cap buried in chin ink', min(gaps)))
 
 
 if __name__ == '__main__':
