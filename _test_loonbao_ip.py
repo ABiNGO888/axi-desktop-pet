@@ -1158,6 +1158,78 @@ class LoonbaoTests(unittest.TestCase):
         # after the wake animation the normal idle face returns (no "?" fx)
         self.assertFalse(bool((w0 - w2)[..., 3].sum() == 0))
 
+    def test_round31_tongue_open_mouth_and_dizzy_right_arm_no_gap(self):
+        """Round 31: ① 吐舌頭時嘴巴要張開（不再是閉唇微笑透鏡 + 舌頭掛在下面）;
+        ② 暈頭抱頭時畫面右邊手臂內側墨線要壓在身體剪影內（腋下不再露背景縫）."""
+        from PIL import Image as _Im
+        import animation_rig as rig
+        # --- ① mouth_wink_tongue.png = open (laugh) mouth base + big tongue ---
+        d = ROOT / 'assets/ips/loonbao/expr'
+        arr = np.asarray(_Im.open(d / 'mouth_wink_tongue.png').convert('RGBA')).astype(int)
+        al = arr[..., 3] > 128
+        ys, xs = np.nonzero(al)
+        # big tongue still reaches well below the mouth (tip ~y 1051)
+        self.assertGreaterEqual(int(ys.max()), 1040)
+        # open-mouth bowl: opaque span in the mouth rows is ~222 px wide
+        # (the old closed-smile lens topped out at ~149 px)
+        span = al[800:871].sum(axis=1).max()
+        self.assertGreaterEqual(int(span), 200)
+        dark = (arr[..., 0] < 70) & (arr[..., 1] < 60) & (arr[..., 2] < 50) & al
+        self.assertGreaterEqual(int(dark[800:871].sum(axis=1).max()), 190)
+        # pink interior = big tongue + open-mouth tongue floor
+        pink = (arr[..., 0] > 200) & (arr[..., 1] < 170) & (arr[..., 2] < 170) & al
+        self.assertGreater(int(pink.sum()), 11500)
+
+        # --- ② hold-head arm arc sagitta cap -> right sleeve hugs the torso ---
+        self.assertEqual(float(rig.HUG_ARM_STYLE.get('arc_bow_max_src', 0.0)), 56.0)
+        self.assertEqual(float(rig.BONE_ARM_STYLE.get('arc_bow_max_src', -1.0)), 0.0)
+        meta = loonbao_ip._load_meta()
+        tpls = loonbao_ip._hug_arm_templates(meta)
+        sil = loonbao_ip._body_silhouette() > 0.5
+        right_edge = {}
+        for y in range(780, 1000):
+            r = 768
+            while r < sil.shape[1] - 1 and sil[y, r + 1]:
+                r += 1
+            right_edge[y] = r
+        style = rig.HUG_ARM_STYLE
+        bows = {}
+        for dy in (0.0, -8.0, -15.0, -22.0):
+            for side in ('left', 'right'):
+                S = tuple(float(v) for v in rig.hug_shoulder(meta, side, style))
+                K, fdeg, eoff = rig.hug_bone_params(meta, side, 1.0, style=style,
+                                                    hold_offset=(0.0, dy))
+                arr_u8, (x0, y0), b = tpls[side].render(
+                    S, K, side, style=style, finger_deg=fdeg, elbow_offset=eoff)
+                c = b['W_sleeve'] - b['S']
+                L = float(np.hypot(*c))
+                uc = c / L
+                no = np.array([-uc[1], uc[0]])
+                if no[0] * (-1.0 if side == 'left' else 1.0) < 0:
+                    no = -no
+                bow = float(((b['pts'] - b['S']) @ no).max())
+                bows.setdefault(side, []).append(bow)
+                self.assertLessEqual(bow, 56.5, (side, dy))
+                if side == 'right':
+                    h_im, w_im = arr_u8.shape[:2]
+                    arr_u8 = rig.reveal_straight_arm_root(
+                        arr_u8, (x0, y0, w_im, h_im), S, b.get('pts'),
+                        pad_px=0.0, fade_px=8.0)
+                    arr_u8 = rig.hide_hug_inner_root(
+                        arr_u8, (x0, y0, w_im, h_im), sil.astype(np.float32),
+                        S, K, side, style['hug_inner_hide_zone_src'][side])
+                    a = arr_u8[..., 3] > 128
+                    for y in range(860, 961, 5):
+                        ry = y - y0
+                        xs_a = np.nonzero(a[ry])[0]
+                        self.assertGreater(len(xs_a), 0, (dy, y))
+                        inner = x0 + int(xs_a.min())
+                        # right sleeve inner ink must sit INSIDE the torso edge
+                        self.assertGreaterEqual(right_edge[y] - inner, 4,
+                                                ('gap at right armpit', dy, y, inner, right_edge[y]))
+        # both arms now bow within a few px of each other (was 53 vs 85)
+        self.assertLessEqual(abs(max(bows['left']) - max(bows['right'])), 8.0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -616,6 +616,14 @@ BONE_ARM_STYLE = {
     'arc_R_target_src': 600.0,     # target bend radius (src px): gentle slight bow (微微弯曲), never a big arc
     'arc_min_R_src': 155.0,        # hard floor on centreline bend radius (inner clearance >110 src px)
     'arc_bow_min_src': 14.0,       # minimum sagitta target (capped to 0.13*chord): keeps a slight bow, never stiff
+    # Round 31 (畫面右邊的抱頭手臂不要有縫): optional cap on the outward sagitta
+    # (src px, 0 = disabled). The single-arc search is an argmax over a discrete
+    # (psi, a0, a1) grid, so tiny left/right paw-art asymmetries (the rigid paw
+    # cuff axis differs between the mirrored paws) could tip the right arm to a
+    # candidate ~32 src px MORE bowed than the left — its sleeve inner ink then
+    # stands outside the torso silhouette and shows a wedge of background at the
+    # armpit. Capping the bow keeps both arms hugging the body equally tight.
+    'arc_bow_max_src': 0.0,
     # Round 15 (手每次变形后黑边太细): stroke thickening raised from 2.2 so the
     # rendered sleeve / paw outline (~12-13 src px at 684 window) matches the
     # untouched rest-arm artwork (arm_left/right.png ink 11-13 src px).
@@ -832,6 +840,19 @@ def solve_single_arc_centerline(S, W_sleeve, wrist_tangent_deg, side, style=None
         pool = k_valid
     else:
         pool = np.ones_like(k_valid)
+    bow_cap = float(st.get('arc_bow_max_src', 0.0) or 0.0)
+    if bow_cap > 0.0:
+        # Round 31: keep the arc within a maximum outward sagitta. Widen the
+        # pool step by step (best -> good -> smooth -> valid) until a capped
+        # candidate exists, so the result NEVER flips back to the wide bow on
+        # frames where the dense pool happens to have no candidate under the
+        # cap (that flicker showed up at one nod offset). Only the mid-arc
+        # path changes; shoulder S, wrist W_sleeve and rigid paw stay untouched.
+        for base in (pool, good, smooth, k_valid, np.ones_like(k_valid)):
+            cand = base & (bow <= bow_cap)
+            if np.any(cand):
+                pool = cand
+                break
     if np.any(k_valid):
         score = -np.abs(kmax - k_target) * 80000.0 - rev * 300.0 - np.abs(ext - 1.12) * 30.0
     else:
@@ -1062,6 +1083,12 @@ HUG_ARM_STYLE = {
     # a second line across it; tuned so the fade ends inside the torso outline /
     # chin-shadow band on each side.
     'hug_inner_hide_zone_src': {'left': (76.0, 96.0), 'right': (58.0, 76.0)},
+    # Round 31 (畫面右邊的抱頭手臂不要有縫): cap the hold-head arc sagitta at the
+    # left arm's solved bow (~53 src px). Without it the right arm picked an
+    # 85 src bow (paw cuff-axis asymmetry) and its sleeve inner ink floated
+    # ~24 src px outside the torso contour, leaving an orange background wedge
+    # between arm and cheek/armpit. With the cap both arms hug the body tight.
+    'arc_bow_max_src': 56.0,
 }
 
 
