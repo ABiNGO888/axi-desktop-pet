@@ -440,6 +440,22 @@
             657.0,
             1320.5
           ]
+        },
+        "type_rig": {
+          "file": "arm_left_type_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            539,
+            935,
+            773,
+            1341
+          ],
+          "wrist_row": 283,
+          "wrist_center": 104.11,
+          "tip_src": [
+            680.8,
+            1335.8
+          ]
         }
       },
       "hand": {
@@ -540,6 +556,22 @@
           "tip_src": [
             883.0,
             1320.5
+          ]
+        },
+        "type_rig": {
+          "file": "arm_right_type_rig.png",
+          "extend_src": 80,
+          "bbox": [
+            768,
+            935,
+            1002,
+            1341
+          ],
+          "wrist_row": 283,
+          "wrist_center": 128.89,
+          "tip_src": [
+            859.2,
+            1335.8
           ]
         }
       },

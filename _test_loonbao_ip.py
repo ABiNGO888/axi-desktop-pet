@@ -1854,6 +1854,40 @@ class LoonbaoTests(unittest.TestCase):
         # outline weight: template ink (~9-10 px) + 2k -> body contour 12-14 px.
         self.assertGreaterEqual(2.0 * float(T['outline_add_src']) + 9.0, 13.0)
 
+    def test_round46_redrawn_round_type_paw(self):
+        """Round 46 (v2.6.55): typing paw redrawn as rounded downward fingers
+        (type_rig variant) with declared middle-fingertip anchor so the paw
+        stands upright (band vertical) instead of twisting onto the outer pinky."""
+        import json
+        meta = json.loads((ROOT / 'assets' / 'ips' / 'loonbao' / 'meta.json').read_text(encoding='utf-8'))
+        st = loonbao_ip._assets(315, 386, 255)
+        tpl = loonbao_ip._bone_arm_templates(st['meta'])
+        for side in ('left', 'right'):
+            tv = meta['arms'][side]['variants'].get('type_rig')
+            self.assertIsNotNone(tv, side)
+            self.assertTrue((ROOT / 'assets' / 'ips' / 'loonbao' / tv['file']).exists(), side)
+            bx0, by0 = tv['bbox'][0], tv['bbox'][1]
+            self.assertAlmostEqual(float(tpl[side].paw_tip[0]), float(tv['tip_src'][0]) - bx0, places=3)
+            hy0 = int(tv['wrist_row']) - 14          # template paw crop excludes hy0 rows
+            self.assertAlmostEqual(float(tpl[side].paw_tip[1]), float(tv['tip_src'][1]) - by0 - hy0, places=3)
+            self.assertLess(abs(float(tpl[side].wrist_axis_off_deg)), 0.5, side)
+            self.assertLess(abs(float(tpl[side].wrist_band_half_src) - 51.2), 1.5, side)
+        import animation_rig as rig
+        import cv2
+        T = rig.TYPE_ARM_STYLE
+        for side in ('left', 'right'):
+            S = np.asarray(loonbao_ip._type_shoulder_src(st, side, T), dtype=np.float64)
+            sty = loonbao_ip._arm_out_style(st, T, side)
+            for dx in (0.0, 120.0 if side == 'right' else -120.0):
+                K = (float(S[0]) + dx, float(S[1]) + 500.0)
+                arr, _, b = tpl[side].render(S, K, side, press=0.0, style=sty, finger_deg=0.0)
+                self.assertLess(float(b['tip_error']), 0.05, side)
+                # paw sprite rotation cancels the band tilt -> fingers point straight down
+                self.assertLess(abs(float(b['sprite_deg']) + float(b['base_deg'])), 0.05, side)
+                al = arr[..., 3] > 40
+                nlab, _ = cv2.connectedComponents(al.astype(np.uint8), connectivity=8)
+                self.assertEqual(nlab - 1, 1, (side, dx, 'paw + sleeve severed'))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

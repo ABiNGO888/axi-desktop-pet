@@ -1336,18 +1336,29 @@ _BONE_ARM_TEMPLATES = None
 
 
 def _bone_arm_templates(meta: dict) -> dict:
-    """Shared two-bone arm templates built once from original reference arm art."""
+    """Shared two-bone arm templates built once from original reference arm art.
+
+    Round 46 (打字手指很奇怪、重新畫圓潤往下按的手): typing now uses the
+    hand-drawn ``type_rig`` paw (baked by
+    ``_build_loonbao_idle_assets.build_type_rig_arms``): round chubby palm,
+    three round capsule fingers all pointing straight down the band axis
+    (pressing the key) and a little round thumb lobe peeking on the inner side.
+    Falls back to the shared ``type`` art for old meta files without the variant.
+    """
     global _BONE_ARM_TEMPLATES
     if _BONE_ARM_TEMPLATES is None:
         out = {}
         for side in ('left', 'right'):
-            tv = meta['arms'][side]['variants']['type']
+            variants = meta['arms'][side]['variants']
+            tv = variants.get('type_rig') or variants['type']
             full = Image.open(_IP_DIR / tv['file']).convert('RGBA')
             bx0, by0, bx1, by1 = tv['bbox']
             arr = np.array(full.crop((bx0, by0, bx1, by1)).convert('RGBA'))
+            tip = tv.get('tip_src')
+            tip_xy = (float(tip[0]) - bx0, float(tip[1]) - by0) if tip else None
             out[side] = rig.BoneArmTemplate(
                 arr, int(tv['wrist_row']), float(tv['wrist_center']),
-                style=rig.TYPE_ARM_STYLE)
+                style=rig.TYPE_ARM_STYLE, tip_xy=tip_xy)
         _BONE_ARM_TEMPLATES = out
     return _BONE_ARM_TEMPLATES
 

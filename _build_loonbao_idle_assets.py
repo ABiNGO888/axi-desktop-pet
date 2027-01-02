@@ -390,7 +390,7 @@ def _mr_tip_bbox(paw, wc, wr, slope):
     return (wc + u * eu_x + v * ev_x, wr + u * eu_y + v * ev_y)
 
 
-def _mr_build_paw_local(paw, band_poly, g):
+def _mr_build_paw_local(paw, band_poly, g, ink_r=None):
     """Draw the grip paw in the local (u, v) grid -> premultiplied float RGBA clip.
 
     Round 18: the thumb is drawn INSIDE the same mask as the palm (union
@@ -398,7 +398,12 @@ def _mr_build_paw_local(paw, band_poly, g):
     got crossed by the palm's ink rim and read as a broken-off segment
     ("大拇指中间有一截断掉"). Now it is a clear chubby thumb lobe sticking out
     on the +u (inner) side, seamlessly joined to the palm.
+
+    ``ink_r`` overrides the full paw rim radius (default MR_INK_R) so other
+    hand-drawn paws (hug, round-46 typing paw) share the same toolkit.
     """
+    if ink_r is None:
+        ink_r = MR_INK_R
     fm = g.new()
     cv2.fillPoly(fm, [np.array([g.px(u, v) for (u, v) in band_poly], np.int32)], 255, cv2.LINE_AA)
     v0, v1 = paw['flare_v0'], paw['flare_v1']
@@ -421,8 +426,8 @@ def _mr_build_paw_local(paw, band_poly, g):
     vv = g.v0 + (np.arange(g.h, dtype=np.float64) + 0.5) / g.ss
     t = np.clip((vv - MR_RIM_V0) / max(1e-6, MR_RIM_V1 - MR_RIM_V0), 0.0, 1.0)
     t = t * t * (3.0 - 2.0 * t)
-    ink_rows = (MR_BAND_INK + (MR_INK_R - MR_BAND_INK) * t) * g.ss
-    return _mr_cell_rgba(fm, MR_SS, MR_INK_R, MR_FILL, MR_INK, ink_r_rows=ink_rows)
+    ink_rows = (MR_BAND_INK + (ink_r - MR_BAND_INK) * t) * g.ss
+    return _mr_cell_rgba(fm, MR_SS, ink_r, MR_FILL, MR_INK, ink_r_rows=ink_rows)
 
 
 def build_mouse_rig_arms():
@@ -499,6 +504,123 @@ def build_mouse_rig_arms():
             'wrist_row': swr,
             'wrist_center': round(swc, 2),
             'tip_src': [round(tip_x, 2), round(tip_y, 2)],
+        }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+# ---------------------------------------------------------------------------
+# round 46: redrawn typing paw (打字手指往下按、圓潤不要方形)
+# ---------------------------------------------------------------------------
+# User's brief (r46): "手臂都 OK 了，但他那个手指很奇怪。你都检查一下重新画呀，
+# 看看有没有必要重新画。你尽量手指头都往下按按钮的姿势好不好？然后圆润一点，
+# 不要画成方形的手。"
+# The old ``type`` paw art was drawn as squarish prongs; at hand_scale 0.71 plus
+# the r45 outline thickening they collapsed into dark wedges.  Round 46 redraws
+# the typing paw with the round-18 toolkit: a round chubby palm flaring from the
+# exact sleeve wrist band (same band rows as ``type`` so the rig reads the same
+# wrist slope/width), three round capsule fingers pointing straight down the
+# band axis (all pressing the key, middle longest = contact finger; outer
+# fingers only +-2 raw px of fan), and a small round thumb lobe peeking on the
+# inner (+u) side beside the index finger.  Baked as variant ``type_rig`` on
+# arm_{side}_type_rig.png; original ``type`` art stays untouched for hug/mouse
+# fallbacks and older meta files.
+TYPE_INK_R = 8.2
+TYPE_PAW = {
+    # flare: wrist band half-width (41.55, identical to the cut sleeve rows) ->
+    # round palm; starts right below the band so there is no step at the cuff.
+    'flare_v0': 22.0, 'flare_v1': 44.0, 'flare_start': 8.0,
+    'r_wrist': 41.55, 'r_palm': 57.0,
+    'palm_u': 0.0, 'palm_v': 50.0, 'palm_rv': 23.0,
+    # three round fingers, all pointing DOWN the band axis (= pressing the key):
+    # outer (pinky) / middle (longest, contact finger) / inner (index).  Root is
+    # buried in the palm; only the round tips separate below it.
+    'fingers': [
+        ((-63.0, 54.0), (-65.0, 82.0), 18.0, 16.5),   # outer / pinky side
+        ((0.0, 58.0), (0.0, 94.0), 20.0, 18.5),       # middle (longest, contact)
+        ((63.0, 54.0), (65.0, 82.0), 18.0, 16.5),     # inner / index
+    ],
+    # small round thumb peeking on the inner (+u) side beside the index finger
+    # (side view shows a bit of thumb) — same union silhouette / continuous ink.
+    'th_root': 74.0, 'th_v': 50.0, 'th_tip_u': 94.0, 'th_tip_v': 62.0,
+    'th_r0': 13.5, 'th_r1': 12.5,
+}
+
+
+def build_type_rig_arms():
+    """Round 46: bake the redrawn round typing paw -> arm_{side}_type_rig.png."""
+    import json
+    meta_path = IP / 'meta.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    tv_l = meta['arms']['left']['variants']['type']
+    bx0, by0, bx1, by1 = tv_l['bbox']
+    wr, wc = int(tv_l['wrist_row']), float(tv_l['wrist_center'])
+    hy0 = wr - 14                                     # same seam the rig uses
+    full = np.array(Image.open(IP / tv_l['file']).convert('RGBA'))
+    arr = full[by0:by1, bx0:bx1].copy()
+    al = arr[..., 3]
+    rows = np.arange(hy0, wr, dtype=np.float64)
+    cents = [(np.where(al[r] > 128)[0].min() + np.where(al[r] > 128)[0].max()) * 0.5 for r in range(hy0, wr)]
+    slope = float(np.polyfit(rows, np.asarray(cents), 1)[0])
+    band_poly = _mr_collar_poly(al, wc, wr, slope, MR_CUT_ROW)
+    (eu_x, eu_y), (ev_x, ev_y) = _mr_frame(slope, wc, wr)
+
+    g = _MrGrid(*MR_GRID)
+    local = _mr_build_paw_local(TYPE_PAW, band_poly, g, ink_r=TYPE_INK_R)
+
+    fwd = np.array([[eu_x / g.ss, ev_x / g.ss, wc + eu_x * g.u0 + ev_x * g.v0],
+                    [eu_y / g.ss, ev_y / g.ss, wr + eu_y * g.u0 + ev_y * g.v0],
+                    [0.0, 0.0, 1.0]], dtype=np.float64)
+    inv = np.linalg.inv(fwd)[:2].astype(np.float64)
+    arm = arr.astype(np.float32) / 255.0
+    arm[..., :3] *= arm[..., 3:4]
+    h0, w0 = arm.shape[:2]
+    h_new = max(h0, wr + int(140 * ev_y) + 8)
+    w_new = w0 + 80                                     # room for the inner thumb lobe
+    pad = np.zeros((h_new, w_new, 4), dtype=np.float32)
+    pad[:h0, :w0] = arm
+    arm = pad
+    warped = cv2.warpAffine(local, inv, (w_new, h_new), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    arm[hy0:] = warped[hy0:]                            # replace the old prong paw below the seam
+    out = np.clip(np.rint(arm * 255.0), 0, 255)
+    alpha = out[..., 3:4] / 255.0
+    rgba = np.zeros_like(out, dtype=np.uint8)
+    nz = alpha[..., 0] > 0
+    rgba[..., :3][nz] = np.clip(np.rint(out[..., :3][nz] / alpha[nz]), 0, 255).astype(np.uint8)
+    rgba[..., 3] = out[..., 3]
+    canvas = Image.new('RGBA', (C, C), (0, 0, 0, 0))
+    canvas.paste(Image.fromarray(rgba, 'RGBA'), (bx0, by0))
+    canvas.save(IP / 'arm_left_type_rig.png')
+    canvas_r = mirror_rgba(canvas)
+    canvas_r.save(IP / 'arm_right_type_rig.png')
+
+    # Declared contact anchor = middle fingertip pressing point (along the band
+    # axis, local u=0).  Without this the rig auto-picks the bottom-most pixel,
+    # which on the tilted band is the outer pinky corner (tilted down by the +-u
+    # shear) and wrongly twists wrist_axis_off_deg / the upright paw pose.
+    _b, _t, _r0, _r1 = TYPE_PAW['fingers'][1]
+    v_tip = float(_t[1]) + float(_r1) + TYPE_INK_R + 2.9      # + shared template ink boost
+    tip_l = (bx0 + wc + ev_x * v_tip, by0 + wr + ev_y * v_tip)
+
+    for side, cv in (('left', canvas), ('right', canvas_r)):
+        im = np.array(cv)
+        ys, xs = np.where(im[..., 3] > 8)
+        sbx0, sby0, sbx1, sby1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        swr = int(by0 + wr - sby0)
+        wc_rows = []
+        for ry in range(max(0, swr - 6), min(sby1 - sby0, swr + 3)):
+            nzr = np.where(im[sby0 + ry, :, 3] > 60)[0]
+            if len(nzr):
+                wc_rows.append((float(nzr.min()) + float(nzr.max())) * 0.5 - sbx0)
+        swc = float(np.mean(wc_rows)) if wc_rows else (sbx1 - sbx0) * 0.5
+        tip_x = tip_l[0] if side == 'left' else MIRROR_SUM - tip_l[0]
+        meta['arms'][side]['variants']['type_rig'] = {
+            'file': f'arm_{side}_type_rig.png',
+            'extend_src': 80,
+            'bbox': [sbx0, sby0, sbx1, sby1],
+            'wrist_row': swr,
+            'wrist_center': round(swc, 2),
+            'tip_src': [round(float(tip_x), 2), round(float(tip_l[1]), 2)],
         }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
@@ -999,6 +1121,7 @@ def build_idea_bulb():
 def main():
     EXPR.mkdir(parents=True, exist_ok=True)
     build_type_arms()
+    build_type_rig_arms()
     build_mouse_rig_arms()
     build_hug_rig_arms()
     build_crossed_arms()

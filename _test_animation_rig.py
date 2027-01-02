@@ -102,12 +102,21 @@ meta_lb = json.loads((ROOT / 'assets/ips/loonbao/meta.json').read_text(encoding=
 loon_dir = ROOT / 'assets/ips/loonbao'
 tpl_type, tpl_hug = {}, {}
 for side in ('left', 'right'):
-    tv = meta_lb['arms'][side]['variants']['type']
+    # Round 46: the runtime typing arm uses the redrawn round finger-down paw
+    # (`type_rig` variant) — mirror loonbao_ip._bone_arm_templates' fallback.
+    _vars = meta_lb['arms'][side]['variants']
+    tv = _vars.get('type_rig') or _vars['type']
     arr = np.array(Image.open(loon_dir / tv['file']).convert('RGBA').crop(tuple(tv['bbox'])))
     # Round 39: built with the runtime TYPE style — the template carries the
     # half-disk ball-joint wrist cap (finger_deg 0 vertical paws need it).
+    # Round 46: `type_rig` also declares tip_src (middle fingertip) — pass it
+    # exactly like the runtime so the paw stands upright (no pinky twist).
+    _tx0, _ty0 = tv['bbox'][0], tv['bbox'][1]
+    ttip = tv.get('tip_src')
     tpl_type[side] = rig.BoneArmTemplate(arr, int(tv['wrist_row']), float(tv['wrist_center']),
-                                         style=rig.TYPE_ARM_STYLE)
+                                         style=rig.TYPE_ARM_STYLE,
+                                         tip_xy=((float(ttip[0]) - _tx0, float(ttip[1]) - _ty0)
+                                                 if ttip else None))
     # Round 37: the hold-head arm uses its own hand-drawn hug paw (`hug_rig`
     # variant, explicit tip_src) — same fallback rule as loonbao_ip._hug_arm_templates.
     hv = meta_lb['arms'][side]['variants'].get('hug_rig') or tv
