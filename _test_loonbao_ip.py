@@ -1158,27 +1158,28 @@ class LoonbaoTests(unittest.TestCase):
         # after the wake animation the normal idle face returns (no "?" fx)
         self.assertFalse(bool((w0 - w2)[..., 3].sum() == 0))
 
-    def test_round31_tongue_open_mouth_and_dizzy_right_arm_no_gap(self):
-        """Round 31: ① 吐舌頭時嘴巴要張開（不再是閉唇微笑透鏡 + 舌頭掛在下面）;
-        ② 暈頭抱頭時畫面右邊手臂內側墨線要壓在身體剪影內（腋下不再露背景縫）."""
+    def test_round31_tongue_closed_smile_and_dizzy_right_arm_no_gap(self):
+        """Round 31/32: ① 吐舌頭＝「閉嘴微笑」的嘴型＋大舌頭（用戶：閉嘴微笑吐出舌頭比較可愛，
+        不要張口大笑的嘴）；② 暈頭抱頭時畫面右邊手臂內側墨線要壓在身體剪影內（腋下不再露背景縫）."""
         from PIL import Image as _Im
         import animation_rig as rig
-        # --- ① mouth_wink_tongue.png = open (laugh) mouth base + big tongue ---
+        # --- ① mouth_wink_tongue.png = closed-smile lens + big tongue (r30 art) ---
         d = ROOT / 'assets/ips/loonbao/expr'
         arr = np.asarray(_Im.open(d / 'mouth_wink_tongue.png').convert('RGBA')).astype(int)
         al = arr[..., 3] > 128
         ys, xs = np.nonzero(al)
-        # big tongue still reaches well below the mouth (tip ~y 1051)
-        self.assertGreaterEqual(int(ys.max()), 1040)
-        # open-mouth bowl: opaque span in the mouth rows is ~222 px wide
-        # (the old closed-smile lens topped out at ~149 px)
-        span = al[800:871].sum(axis=1).max()
-        self.assertGreaterEqual(int(span), 200)
+        # big tongue still hangs well below the closed smile (tip ~y 1019)
+        self.assertGreaterEqual(int(ys.max()), 1012)
+        self.assertLessEqual(int(ys.max()), 1030)
+        # closed-smile lens: narrow mouth rows (~149 px max), NOT a wide-open mouth (>=200)
+        span = int(al[800:871].sum(axis=1).max())
+        self.assertLessEqual(span, 165)
+        self.assertGreaterEqual(span, 120)
         dark = (arr[..., 0] < 70) & (arr[..., 1] < 60) & (arr[..., 2] < 50) & al
-        self.assertGreaterEqual(int(dark[800:871].sum(axis=1).max()), 190)
-        # pink interior = big tongue + open-mouth tongue floor
+        self.assertLessEqual(int(dark[800:871].sum(axis=1).max()), 165)
+        # big pink tongue kept (r30: 9395 pink px; original small tongue only a few thousand)
         pink = (arr[..., 0] > 200) & (arr[..., 1] < 170) & (arr[..., 2] < 170) & al
-        self.assertGreater(int(pink.sum()), 11500)
+        self.assertGreater(int(pink.sum()), 8500)
 
         # --- ② hold-head arm arc sagitta cap -> right sleeve hugs the torso ---
         self.assertEqual(float(rig.HUG_ARM_STYLE.get('arc_bow_max_src', 0.0)), 56.0)
